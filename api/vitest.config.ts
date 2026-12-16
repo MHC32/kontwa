@@ -1,0 +1,11 @@
+import { existsSync } from 'node:fs'
+import { defineConfig } from 'vitest/config'
+
+if (existsSync('.env')) process.loadEnvFile('.env')
+
+export default defineConfig({
+  test: {
+    env: { DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres:///kontwa_test' },
+    fileParallelism: false,
+  },
+})
