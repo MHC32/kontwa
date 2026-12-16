@@ -14,11 +14,9 @@ export type Report = SalesTotals & {
  * `commissionRate` is a percentage, e.g. 5 for 5 %.
  */
 export function computeReport(totals: SalesTotals, commissionRate: number): Report {
-  // TODO(Hantz): compute commissionCents and balanceCents.
-  // Rules to decide:
-  // - commission is a percentage of totalCents; deleted tickets never count.
-  // - amounts are integers in cents: how do you round a commission like 3 750,5 cents?
-  //   (Math.round, Math.floor in favour of the store, or Math.ceil in favour of the seller?)
-  // - balance = what the seller owes the store after keeping the commission.
-  throw new Error('computeReport not implemented')
+  // Commission is computed once on the period total, not per ticket, so rounding errors
+  // cannot add up across hundreds of sales. Half a cent rounds up (commercial rounding).
+  const commissionCents = Math.round((totals.totalCents * commissionRate) / 100)
+  // Balance is derived from the rounded commission, so commission + balance always equals the total.
+  return { ...totals, commissionCents, balanceCents: totals.totalCents - commissionCents }
 }
