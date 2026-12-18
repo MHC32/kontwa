@@ -104,7 +104,7 @@ describe('payments', () => {
 
   it('lists the payment methods for the till', async () => {
     const res = await request(app).get('/payment-methods').set(auth())
-    expect(res.body.paymentMethods.map((m: { kind: string }) => m.kind)).toEqual(['cash', 'card'])
+    expect(res.body.paymentMethods.map((m: { kind: string }) => m.kind)).toEqual(['cash', 'card', 'mobile'])
   })
 
   it('splits a ticket between card and cash, change only on cash', async () => {

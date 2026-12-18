@@ -13,6 +13,8 @@ import { computeReport } from '../report.js'
 const paymentInput = z.union([
   z.object({ methodId: z.number().int().positive(), tenderedCents: z.number().int().nonnegative() }).strict(),
   z.object({ methodId: z.number().int().positive(), amountCents: z.number().int().positive() }).strict(),
+  // Mobile money: an already accepted payment intent (see payments/mobile.ts), never a typed amount.
+  z.object({ methodId: z.number().int().positive(), intentId: z.number().int().positive() }).strict(),
 ])
 
 const createBody = z.object({
@@ -48,32 +50,40 @@ type Ticket = {
   roundingCents: number
   changeCents: number
   items: Array<{ productId: number; quantity: number; name: string; unitPriceCents: number }>
-  payments: Array<{ methodId: number; name: string; kind: string; amountCents: number; tenderedCents: number | null; changeCents: number; status: string }>
+  payments: Array<{ methodId: number; name: string; kind: string; amountCents: number; tenderedCents: number | null; changeCents: number; status: string; intentId: number | null }>
 }
 
 type Method = { id: number; name: string; kind: 'cash' | 'mobile' | 'card' | 'other'; rounding_step_cents: number | null; rounding_rule: RoundingRule }
-type PaymentRow = { method: Method; amountCents: number; tenderedCents: number | null; changeCents: number }
+type PaymentRow = { method: Method; amountCents: number; tenderedCents: number | null; changeCents: number; intentId: number | null }
+type Intent = { id: number; method_id: number; status: string; amount_cents: number; used: boolean }
+const FIELD_BY_KIND = { cash: 'tenderedCents', mobile: 'intentId', card: 'amountCents', other: 'amountCents' } as const
 
 /**
  * Splits the bill between methods. Non-cash amounts are taken as given; cash pays what is left,
  * rounded to the coins in circulation. Returns the rows to store and the rounding difference.
  */
-function settle(totalCents: number, input: SaleBody['payments'], methods: Map<number, Method>) {
+function settle(totalCents: number, input: SaleBody['payments'], methods: Map<number, Method>, intents: Map<number, Intent>) {
   const rows: PaymentRow[] = []
   let cash: { method: Method; tenderedCents: number } | undefined
   let nonCashCents = 0
   for (const p of input) {
     const method = methods.get(p.methodId)
     if (!method) throw new HttpError(404, 'payment_method_not_found', `Moyen de paiement ${p.methodId} introuvable`)
-    if ((method.kind === 'cash') !== 'tenderedCents' in p) {
-      throw new HttpError(400, 'invalid_payment', `${method.name} : envoyer ${method.kind === 'cash' ? 'tenderedCents' : 'amountCents'}`)
-    }
+    const field = FIELD_BY_KIND[method.kind]
+    if (!(field in p)) throw new HttpError(400, 'invalid_payment', `${method.name} : envoyer ${field}`)
     if ('tenderedCents' in p) {
       if (cash) throw new HttpError(400, 'invalid_payment', 'Un seul paiement en espèces par ticket')
       cash = { method, tenderedCents: p.tenderedCents }
+    } else if ('intentId' in p) {
+      const intent = intents.get(p.intentId)
+      if (!intent || intent.method_id !== method.id) throw new HttpError(404, 'payment_not_found', 'Paiement mobile introuvable')
+      if (intent.status !== 'accepted') throw new HttpError(409, 'payment_not_accepted', `Paiement mobile ${intent.status}`)
+      if (intent.used) throw new HttpError(409, 'payment_already_used', 'Ce paiement a déjà servi pour un autre ticket')
+      nonCashCents += intent.amount_cents
+      rows.push({ method, amountCents: intent.amount_cents, tenderedCents: null, changeCents: 0, intentId: intent.id })
     } else {
       nonCashCents += p.amountCents
-      rows.push({ method, amountCents: p.amountCents, tenderedCents: null, changeCents: 0 })
+      rows.push({ method, amountCents: p.amountCents, tenderedCents: null, changeCents: 0, intentId: null })
     }
   }
 
@@ -86,7 +96,7 @@ function settle(totalCents: number, input: SaleBody['payments'], methods: Map<nu
   // Rounding only touches the cash part: a card pays to the cent.
   const dueCents = roundCash(leftCents, cash.method.rounding_step_cents, cash.method.rounding_rule)
   if (cash.tenderedCents < dueCents) throw new HttpError(422, 'amount_insufficient', 'Montant reçu insuffisant')
-  rows.push({ method: cash.method, amountCents: dueCents, tenderedCents: cash.tenderedCents, changeCents: cash.tenderedCents - dueCents })
+  rows.push({ method: cash.method, amountCents: dueCents, tenderedCents: cash.tenderedCents, changeCents: cash.tenderedCents - dueCents, intentId: null })
   return { rows, roundingCents: dueCents - leftCents }
 }
 
@@ -101,7 +111,7 @@ async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clie
              FROM ticket_items WHERE ticket_id = t.id) AS items,
             (SELECT json_agg(json_build_object('methodId', method_id, 'name', method_name, 'kind', kind,
                                                'amountCents', amount_cents, 'tenderedCents', tendered_cents,
-                                               'changeCents', change_cents, 'status', status) ORDER BY id)
+                                               'changeCents', change_cents, 'status', status, 'intentId', intent_id) ORDER BY id)
              FROM payments WHERE ticket_id = t.id) AS payments
      FROM tickets t
      WHERE t.store_id = $1 AND t.client_id = $2`,
@@ -115,8 +125,8 @@ function assertSameSale(ticket: Ticket, body: SaleBody): Ticket {
   const key = (items: Array<{ productId: number; quantity: number }>) =>
     items.map((i) => `${i.productId}x${i.quantity}`).sort().join(',')
   // What the till sent for each payment: the cash handed over, or the amount charged.
-  const paid = (payments: Array<{ methodId: number; tenderedCents?: number | null; amountCents?: number }>) =>
-    payments.map((p) => `${p.methodId}:${p.tenderedCents ?? p.amountCents}`).sort().join(',')
+  const paid = (payments: Array<{ methodId: number; tenderedCents?: number | null; amountCents?: number; intentId?: number | null }>) =>
+    payments.map((p) => `${p.methodId}:${p.tenderedCents ?? (p.intentId ? `intent${p.intentId}` : p.amountCents)}`).sort().join(',')
   if (key(ticket.items) !== key(body.items) || paid(ticket.payments) !== paid(body.payments)) {
     throw new HttpError(422, 'client_id_reused', 'Cet identifiant de vente a déjà servi pour une autre vente')
   }
@@ -161,7 +171,22 @@ ticketsRouter.post('/tickets', async (req, res) => {
       'SELECT id, name, kind, rounding_step_cents, rounding_rule FROM payment_methods WHERE store_id = $1 AND active',
       [storeId],
     )
-    const { rows: paymentRows, roundingCents } = settle(totalCents, body.payments, new Map(methodRows.map((m) => [m.id, m])))
+    // Lock the mobile payments used here, so another ticket cannot take the same one meanwhile.
+    const intentIds = body.payments.flatMap((p) => ('intentId' in p ? [p.intentId] : []))
+    const { rows: intentRows } = intentIds.length
+      ? await db.query<Intent>(
+          `SELECT i.id, i.method_id, i.status, i.amount_cents,
+                  EXISTS (SELECT 1 FROM payments WHERE intent_id = i.id) AS used
+           FROM payment_intents i WHERE i.store_id = $1 AND i.id = ANY($2::int[]) FOR UPDATE OF i`,
+          [storeId, intentIds],
+        )
+      : { rows: [] }
+    const { rows: paymentRows, roundingCents } = settle(
+      totalCents,
+      body.payments,
+      new Map(methodRows.map((m) => [m.id, m])),
+      new Map(intentRows.map((i) => [i.id, i])),
+    )
 
     const { rows } = await db.query<{ id: number }>(
       `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents)
@@ -171,9 +196,9 @@ ticketsRouter.post('/tickets', async (req, res) => {
     const created = rows[0]!
     for (const p of paymentRows) {
       await db.query(
-        `INSERT INTO payments (ticket_id, method_id, method_name, kind, amount_cents, tendered_cents, change_cents)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [created.id, p.method.id, p.method.name, p.method.kind, p.amountCents, p.tenderedCents, p.changeCents],
+        `INSERT INTO payments (ticket_id, method_id, method_name, kind, amount_cents, tendered_cents, change_cents, intent_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [created.id, p.method.id, p.method.name, p.method.kind, p.amountCents, p.tenderedCents, p.changeCents, p.intentId],
       )
     }
     for (const item of items) {
@@ -187,6 +212,10 @@ ticketsRouter.post('/tickets', async (req, res) => {
     return [201, (await findByClientId(db, storeId, clientId))!] as const
   }).catch(async (error) => {
     // Two copies sent at the same moment: both passed the check above, the UNIQUE constraint let one through.
+    // Backstop for the lock above: the UNIQUE constraint never lets one mobile payment pay two tickets.
+    if ((error as { constraint?: string }).constraint === 'payments_intent_key') {
+      throw new HttpError(409, 'payment_already_used', 'Ce paiement a déjà servi pour un autre ticket')
+    }
     if (!isDuplicateSale(error)) throw error
     return [200, assertSameSale((await findByClientId(pool, storeId, clientId))!, body)] as const
   })

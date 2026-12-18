@@ -18,4 +18,8 @@ export const config = {
   jwtSecret: required('JWT_SECRET', 'dev-only-secret'),
   // Separate from JWT_SECRET: rotating the token secret must not invalidate every PIN.
   pinSecret: required('PIN_SECRET', 'dev-only-pin-secret'),
+  // Signs mobile money provider callbacks (shared with the provider, never with the till).
+  mobileWebhookSecret: required('MOBILE_WEBHOOK_SECRET', 'dev-only-mobile-secret'),
+  // Simulated provider answer delay; 0 turns the simulator off (tests answer by calling the callback).
+  fakeMobileDelayMs: Number(process.env.FAKE_MOBILE_DELAY_MS ?? 3000),
 }

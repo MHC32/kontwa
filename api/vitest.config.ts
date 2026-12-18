@@ -5,7 +5,7 @@ if (existsSync('.env')) process.loadEnvFile('.env')
 
 export default defineConfig({
   test: {
-    env: { DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres:///kontwa_test' },
+    env: { DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres:///kontwa_test', FAKE_MOBILE_DELAY_MS: '0' },
     fileParallelism: false,
   },
 })

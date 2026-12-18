@@ -3,6 +3,7 @@ import express from 'express'
 import helmet from 'helmet'
 import { authRouter, requireAuth } from './auth.js'
 import { errorHandler } from './http.js'
+import { intentsRouter, providerRouter } from './payments/mobile.js'
 import { storeRouter } from './routes/store.js'
 import { ticketsRouter } from './routes/tickets.js'
 
@@ -16,7 +17,8 @@ export function createApp() {
     res.json({ ok: true })
   })
   app.use('/auth', authRouter)
-  app.use(requireAuth, storeRouter, ticketsRouter)
+  app.use('/provider', providerRouter) // before requireAuth: authenticated by its signature
+  app.use(requireAuth, storeRouter, ticketsRouter, intentsRouter)
 
   app.use(errorHandler)
   return app
