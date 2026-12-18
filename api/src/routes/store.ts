@@ -7,6 +7,7 @@ import { pinHmac } from '../pin.js'
 
 const productsQuery = z.object({
   search: z.string().trim().max(80).optional(),
+  categoryId: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 })
 
@@ -28,16 +29,29 @@ storeRouter.get('/me', async (_req, res) => {
 
 storeRouter.get('/products', async (req, res) => {
   const { storeId } = authOf(res.locals)
-  const { search, limit } = productsQuery.parse(req.query)
+  const { search, categoryId, limit } = productsQuery.parse(req.query)
   // Escape LIKE wildcards so a search for "50%" matches the text, not everything.
   const pattern = search ? `%${search.replace(/[\\%_]/g, '\\$&')}%` : null
+  // The till never sees the cost: a seller has no need to know the margin.
+  // A scanned barcode or a typed SKU matches exactly; a name matches in part. Archived items are out of sale.
   const { rows } = await pool.query(
-    `SELECT id, name, price_cents AS "priceCents", stock, track_stock AS "trackStock" FROM products
-     WHERE store_id = $1 AND ($2::text IS NULL OR name ILIKE $2)
-     ORDER BY name LIMIT $3`,
-    [storeId, pattern, limit],
+    `SELECT id, name, category_id AS "categoryId", sku, barcode, sold_by AS "soldBy", price_cents AS "priceCents",
+            stock::float AS stock, track_stock AS "trackStock"
+     FROM products
+     WHERE store_id = $1 AND archived_at IS NULL
+       AND ($2::text IS NULL OR name ILIKE $2 OR lower(sku) = lower($3) OR barcode = $3)
+       AND ($4::int IS NULL OR category_id = $4)
+     ORDER BY name LIMIT $5`,
+    [storeId, pattern, search ?? null, categoryId ?? null, limit],
   )
   res.json({ products: rows })
+})
+
+// What the till shows as tabs above the items.
+storeRouter.get('/categories', async (_req, res) => {
+  const { storeId } = authOf(res.locals)
+  const { rows } = await pool.query('SELECT id, name, color FROM categories WHERE store_id = $1 ORDER BY name', [storeId])
+  res.json({ categories: rows })
 })
 
 // What the till shows as payment buttons.

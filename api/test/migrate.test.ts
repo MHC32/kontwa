@@ -86,6 +86,22 @@ describe('migrate', () => {
     expect(rows).toEqual([{ status: 'cancelled', cancelled_by: 1, same_date: true }])
   })
 
+  it('0009 gives old ticket lines their total, and keeps whole quantities', async () => {
+    const before0009 = await mkdtemp(join(tmpdir(), 'kontwa-before-0009-'))
+    for (const f of real.filter((v) => v < '0009')) await cp(join(dir, `${f}.sql`), join(before0009, `${f}.sql`))
+    await migrate(before0009)
+    await pool.query(`INSERT INTO stores (name) VALUES ('Boutique')`)
+    await pool.query(`INSERT INTO employees (store_id, full_name, phone, password_hash) VALUES (1, 'Ancien', '+50900000002', 'x')`)
+    await pool.query(`INSERT INTO products (store_id, name, price_cents, stock) VALUES (1, 'Riz', 75000, 10)`)
+    await pool.query(`INSERT INTO tickets (code, store_id, employee_id, total_cents) VALUES ('OLD3', 1, 1, 150000)`)
+    await pool.query(`INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity) VALUES (1, 1, 'Riz', 75000, 2)`)
+    await rm(before0009, { recursive: true, force: true })
+
+    await migrate(dir)
+    const { rows } = await pool.query(`SELECT quantity::float AS quantity, line_total_cents FROM ticket_items`)
+    expect(rows).toEqual([{ quantity: 2, line_total_cents: 150_000 }])
+  })
+
   it('rolls back a failing migration entirely and does not record it', async () => {
     await writeFile(join(dir, '9999_broken.sql'), 'CREATE TABLE half (id int); SELECT no_such_function();')
     await expect(migrate(dir)).rejects.toThrow()

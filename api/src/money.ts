@@ -13,3 +13,13 @@ export function roundCash(cents: number, stepCents: number | null, rule: Roundin
   if (rule === 'up') return down + stepCents
   return remainder * 2 >= stepCents ? down + stepCents : down // nearest, a half goes up
 }
+
+/**
+ * Price of a ticket line, rounded to the cent (half a cent goes up).
+ * The quantity has at most 3 decimals (grams), so it is turned into whole thousandths first:
+ * the multiplication stays exact, and the ticket total is the sum of lines already rounded.
+ */
+export function lineTotalCents(unitPriceCents: number, quantity: number): number {
+  const thousandths = Math.round(quantity * 1000)
+  return Math.floor((unitPriceCents * thousandths + 500) / 1000)
+}

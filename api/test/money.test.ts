@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { roundCash } from '../src/money.js'
+import { lineTotalCents, roundCash } from '../src/money.js'
 
 describe('roundCash', () => {
   // [amount due, step, rule, expected] in cents. 500 = 5 HTG.
@@ -17,5 +17,17 @@ describe('roundCash', () => {
   ]
   it.each(cases)('%i, step %s, %s → %i', (cents, step, rule, expected) => {
     expect(roundCash(cents, step, rule)).toBe(expected)
+  })
+})
+
+describe('lineTotalCents', () => {
+  it.each([
+    [12_000, 0.75, 9_000], // 0,75 kg à 120 HTG/kg = 90 HTG
+    [75_000, 2, 150_000],
+    [33_333, 0.5, 16_667], // 166,665 HTG : le demi-centime monte
+    [10_000, 0.333, 3_330],
+    [12_345, 1.001, 12_357], // 123,57345 HTG
+  ])('%i cents × %f = %i cents', (unit, quantity, expected) => {
+    expect(lineTotalCents(unit, quantity)).toBe(expected)
   })
 })

@@ -17,7 +17,7 @@ let cashId = 0
 let cardId = 0
 const cash = (tenderedCents: number) => [{ methodId: cashId, tenderedCents }]
 const ticketCount = async () => Number((await pool.query('SELECT count(*) FROM tickets')).rows[0].count)
-const stockOf = async (id: number) => (await pool.query('SELECT stock FROM products WHERE id = $1', [id])).rows[0].stock as number
+const stockOf = async (id: number) => (await pool.query('SELECT stock::float AS stock FROM products WHERE id = $1', [id])).rows[0].stock as number
 
 beforeEach(async () => {
   await migrate()
@@ -53,7 +53,7 @@ describe('auth', () => {
 describe('products', () => {
   it('searches by name, case-insensitive', async () => {
     const res = await request(app).get('/products?search=riz').set(auth())
-    expect(res.body.products.map((p: { name: string }) => p.name)).toEqual(['Riz 5 lb'])
+    expect(res.body.products.map((p: { name: string }) => p.name)).toEqual(['Riz 5 lb', 'Riz en vrac (kg)'])
   })
 })
 
