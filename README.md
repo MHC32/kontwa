@@ -4,7 +4,7 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (105 tests). The **back-office** is in progress. The till app comes next.
+> Status: the **API is complete** (117 tests). The **back-office** is in progress. The till app comes next.
 
 ## Why it is not a generic POS
 
@@ -30,6 +30,7 @@ back-office (React) ──session cookie────┘        │
 
 ### Engineering choices worth a look
 - **Concurrency**: stock, refunds and mobile payments are checked **under row locks** (`SELECT ... FOR UPDATE`) inside the transaction that uses them; unique constraints act as the last line of defence.
+- **Back-office sessions** live in an `httpOnly`, `Secure`, `SameSite=Strict` cookie (`__Host-` prefix) and in the database, stored as a SHA-256 hash: page scripts cannot read them, logging out ends them on the server, and changes sent with the cookie must come from an allowed `Origin` (CSRF). The till keeps a Bearer token.
 - **Roles re-read on every request**: the token only says *who* you are; role and status come from the database, so a demotion or a deactivation applies at the next request.
 - **PIN codes** are stored as an HMAC (not bcrypt) so the database can enforce one PIN per person per shop; repeated failures lock the client out for 5 minutes.
 - **Migrations are tested with data**: the migrations that rewrite existing rows (`0004`, `0006`, `0009`) each have a test that loads data in the old shape and checks the result.
@@ -55,7 +56,7 @@ Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.a
 
 ```bash
 cd api
-npm test           # 105 tests, against the kontwa_test database
+npm test           # 117 tests, against the kontwa_test database
 npm run typecheck
 npm run lint       # Biome
 ```

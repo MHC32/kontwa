@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { type RequestHandler, Router } from 'express'
 import jwt from 'jsonwebtoken'
@@ -22,13 +23,30 @@ const loginBody = z.object({
 export const pinSchema = z.string().regex(/^\d{4}$/, 'PIN = 4 chiffres')
 const pinBody = z.object({ storeId: z.number().int().positive(), pin: pinSchema })
 
+const SESSION_COOKIE = '__Host-kontwa_session' // __Host-: the browser insists on Secure, Path=/ and no Domain
+const SESSION_DAYS = 7
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
+const cookieOptions = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' } as const
+
+/** Reads one cookie from the raw header; the API needs no other cookie, so no parser dependency. */
+function readCookie(header: string | undefined, name: string): string | undefined {
+  for (const part of header?.split(';') ?? []) {
+    const [key, ...value] = part.trim().split('=')
+    if (key === name) return value.join('=')
+  }
+  return undefined
+}
+
 const sign = (employeeId: number, expiresIn: '7d' | '12h') => jwt.sign({ employeeId } satisfies TokenPayload, config.jwtSecret, { expiresIn })
 
 export const authRouter = Router()
 
-// Back-office: email or phone + password, long session.
-authRouter.post('/login', async (req, res) => {
-  const { identifier, password } = loginBody.parse(req.body)
+type Account = { id: number; fullName: string; role: Role }
+
+/** Email or phone + password. Same error for an unknown account and a wrong password. */
+async function checkPassword(body: unknown): Promise<Account> {
+  const { identifier, password } = loginBody.parse(body)
   const { rows } = await pool.query<{ id: number; full_name: string; role: Role; password_hash: string; status: string }>(
     `SELECT id, full_name, role, password_hash, status FROM employees
      WHERE lower(email) = lower($1) OR phone = $1`,
@@ -40,7 +58,37 @@ authRouter.post('/login', async (req, res) => {
     throw new HttpError(401, 'invalid_credentials', 'Identifiant ou mot de passe incorrect')
   }
   if (employee.status !== 'active') throw new HttpError(403, 'inactive', 'Ce compte est désactivé')
-  res.json({ token: sign(employee.id, '7d'), employee: { id: employee.id, fullName: employee.full_name, role: employee.role } })
+  return { id: employee.id, fullName: employee.full_name, role: employee.role }
+}
+
+// API clients and tests: a Bearer token in the body.
+authRouter.post('/login', async (req, res) => {
+  const employee = await checkPassword(req.body)
+  res.json({ token: sign(employee.id, '7d'), employee })
+})
+
+// Back-office: the session lives in an httpOnly cookie that page scripts cannot read, and in the database,
+// so logging out or deactivating an employee ends it at once.
+authRouter.post('/session', async (req, res) => {
+  const employee = await checkPassword(req.body)
+  if (employee.role === 'seller')
+    throw new HttpError(403, 'back_office_forbidden', 'Le back-office est réservé aux responsables : utilisez la caisse')
+  const token = randomBytes(32).toString('base64url')
+  await pool.query('DELETE FROM sessions WHERE expires_at < now()') // ponytail: housekeeping at login; a scheduled job if logins get rare
+  await pool.query(`INSERT INTO sessions (token_hash, employee_id, expires_at) VALUES ($1, $2, now() + $3 * interval '1 day')`, [
+    hashToken(token),
+    employee.id,
+    SESSION_DAYS,
+  ])
+  res.cookie(SESSION_COOKIE, token, { ...cookieOptions, maxAge: SESSION_DAYS * 86_400_000 })
+  res.json({ employee })
+})
+
+authRouter.delete('/session', async (req, res) => {
+  const token = readCookie(req.headers.cookie, SESSION_COOKIE)
+  if (token) await pool.query('DELETE FROM sessions WHERE token_hash = $1', [hashToken(token)])
+  res.clearCookie(SESSION_COOKIE, cookieOptions)
+  res.status(204).end()
 })
 
 // Till: store + 4-digit PIN, one shift-long session.
@@ -73,16 +121,33 @@ authRouter.post('/pin', async (req, res) => {
   res.json({ token: sign(employee.id, '12h'), employee: { id: employee.id, fullName: employee.full_name, role: employee.role } })
 })
 
-/** Checks the token, then reads role and status from the database: a change takes effect at the next request. */
-export const requireAuth: RequestHandler = async (req, res, next) => {
-  const token = req.headers.authorization?.replace(/^Bearer /, '')
-  if (!token) throw new HttpError(401, 'unauthenticated', 'Connexion requise')
-  let employeeId: number
-  try {
-    employeeId = (jwt.verify(token, config.jwtSecret) as TokenPayload).employeeId
-  } catch {
-    throw new HttpError(401, 'unauthenticated', 'Session expirée, reconnectez-vous')
+/** Who is calling: the till's Bearer token, or the back-office session cookie. */
+async function callerOf(req: Parameters<RequestHandler>[0]): Promise<number> {
+  const bearer = req.headers.authorization?.replace(/^Bearer /, '')
+  if (bearer) {
+    try {
+      return (jwt.verify(bearer, config.jwtSecret) as TokenPayload).employeeId
+    } catch {
+      throw new HttpError(401, 'unauthenticated', 'Session expirée, reconnectez-vous')
+    }
   }
+  const token = readCookie(req.headers.cookie, SESSION_COOKIE)
+  if (!token) throw new HttpError(401, 'unauthenticated', 'Connexion requise')
+  const { rows } = await pool.query<{ employee_id: number }>('SELECT employee_id FROM sessions WHERE token_hash = $1 AND expires_at > now()', [
+    hashToken(token),
+  ])
+  if (!rows[0]) throw new HttpError(401, 'unauthenticated', 'Session expirée, reconnectez-vous')
+  // A browser sends the cookie whatever site starts the request: a change must come from the back-office itself.
+  // SameSite=Strict already blocks this; the Origin check is the second lock (CSRF).
+  if (!SAFE_METHODS.has(req.method) && !config.allowedOrigins.includes(req.headers.origin ?? '')) {
+    throw new HttpError(403, 'origin_forbidden', 'Requête refusée : origine non autorisée')
+  }
+  return rows[0].employee_id
+}
+
+/** Identifies the caller, then reads role and status from the database: a change takes effect at the next request. */
+export const requireAuth: RequestHandler = async (req, res, next) => {
+  const employeeId = await callerOf(req)
   const { rows } = await pool.query<{ store_id: number; role: Role; status: string }>('SELECT store_id, role, status FROM employees WHERE id = $1', [
     employeeId,
   ])

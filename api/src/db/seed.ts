@@ -46,7 +46,7 @@ const PRODUCTS: SeedProduct[] = [
 
 export async function seed(): Promise<void> {
   await pool.query(
-    'TRUNCATE categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employees, stores RESTART IDENTITY CASCADE',
+    'TRUNCATE sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employees, stores RESTART IDENTITY CASCADE',
   )
   const store = await pool.query<{ id: number }>(`INSERT INTO stores (name, address) VALUES ($1, $2) RETURNING id`, [
     'Boutik Kontwa (démo)',

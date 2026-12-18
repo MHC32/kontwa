@@ -2,6 +2,7 @@ import cors from 'cors'
 import express from 'express'
 import helmet from 'helmet'
 import { authRouter, requireAuth } from './auth.js'
+import { config } from './config.js'
 import { errorHandler } from './http.js'
 import { intentsRouter, providerRouter } from './payments/mobile.js'
 import { storeRouter } from './routes/store.js'
@@ -10,7 +11,8 @@ import { ticketsRouter } from './routes/tickets.js'
 export function createApp() {
   const app = express()
   app.use(helmet())
-  app.use(cors())
+  // Only the back-office may call with its cookie; the till sends a Bearer token and needs no CORS.
+  app.use(cors({ origin: config.allowedOrigins, credentials: true }))
   app.use(express.json({ limit: '100kb' }))
 
   app.get('/health', (_req, res) => {
