@@ -4,7 +4,7 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (117 tests). The **back-office** is in progress. The till app comes next.
+> Status: the **API is complete** (117 tests). The **back-office** has its login, layout and light/dark themes; its screens come one by one. The till app comes next.
 
 ## Why it is not a generic POS
 
@@ -26,7 +26,7 @@ back-office (React) ──session cookie────┘        │
 ```
 
 - `api/`: Express 5, `pg` (plain SQL, no ORM), zod validation, numbered SQL migrations run in one transaction each.
-- `back-office/`: Vite, React, TypeScript (in progress).
+- `back-office/`: Vite, React 19, TypeScript, React Router, TanStack Query, Tailwind CSS 4. In development, Vite serves `/api` on the same origin as the page, so the session cookie stays first-party; colours are CSS variables switched by `data-theme`.
 
 ### Engineering choices worth a look
 - **Concurrency**: stock, refunds and mobile payments are checked **under row locks** (`SELECT ... FOR UPDATE`) inside the transaction that uses them; unique constraints act as the last line of defence.
@@ -50,6 +50,14 @@ npm run db:seed                 # fictional shop, products and staff
 npm run dev                     # http://localhost:3000
 ```
 
+Then, in a second terminal:
+
+```bash
+cd back-office
+npm ci
+npm run dev                     # http://localhost:5173, the login screen fills in the demo account
+```
+
 Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.app`, password `kontwa-demo`.
 
 ## Quality checks
@@ -59,9 +67,13 @@ cd api
 npm test           # 117 tests, against the kontwa_test database
 npm run typecheck
 npm run lint       # Biome
+
+cd ../back-office
+npm test           # Vitest + Testing Library
+npm run typecheck && npm run lint && npm run build
 ```
 
-The same checks run on every push in GitHub Actions, against a PostgreSQL service.
+The same checks run on every push in GitHub Actions (the API against a PostgreSQL service).
 
 ## Known limits (marked `ponytail:` in the code)
 - Mobile money refunds are refused: payouts are not implemented yet; refunds go back in cash.

@@ -39,3 +39,21 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  back-office:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: back-office
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: back-office/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build

@@ -1,0 +1,63 @@
+@import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+
+/* Dark mode follows data-theme on <html> (set before the first paint in index.html). */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Colours taken from the UIHUT Banking kit, light and dark. Screens use these names only,
+   so switching theme changes the variables, never the components. */
+:root {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-muted: #f7f8fa;
+  --border: #eceef2;
+  --text: #1a1d1f;
+  --muted: #8a909c;
+  --primary: #1366f5;
+  --primary-hover: #0b55d6;
+  --primary-soft: #e8f0fe;
+  --success: #2fb36d;
+  --success-soft: #e8f8ef;
+  --warning: #f08a5d;
+  --warning-soft: #fff1eb;
+  --danger: #e5484d;
+  --danger-soft: #fdecec;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #121316;
+  --surface: #1b1c20;
+  --surface-muted: #222429;
+  --border: #2a2c32;
+  --text: #f5f6f8;
+  --muted: #8d929c;
+  --primary-soft: #262a31;
+  --success-soft: #1d3a2b;
+  --warning-soft: #3d2820;
+  --danger-soft: #3f2223;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Plus Jakarta Sans Variable", system-ui, sans-serif;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-border: var(--border);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+}
+
+body {
+  @apply bg-bg font-sans text-text antialiased;
+}
