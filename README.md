@@ -37,7 +37,7 @@ back-office (React) ──session cookie────┘        │
 
 ## Run it locally
 
-Requirements: Node.js 20+, and PostgreSQL 15+ (or Docker).
+Requirements: Node.js 24 (`nvm use` reads `.nvmrc`), and PostgreSQL 15+ (or Docker).
 
 ```bash
 docker compose up -d            # PostgreSQL with the kontwa and kontwa_test databases
