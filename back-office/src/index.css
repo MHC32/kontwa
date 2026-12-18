@@ -22,6 +22,11 @@
   --warning-soft: #fff1eb;
   --danger: #e5484d;
   --danger-soft: #fdecec;
+  /* The four coloured tiles of the kit */
+  --tile-pink: #ff6b93;
+  --tile-teal: #4fcdb8;
+  --tile-violet: #8f3cff;
+  --tile-yellow: #fdcb4f;
   color-scheme: light;
 }
 
@@ -56,6 +61,10 @@
   --color-warning-soft: var(--warning-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-tile-pink: var(--tile-pink);
+  --color-tile-teal: var(--tile-teal);
+  --color-tile-violet: var(--tile-violet);
+  --color-tile-yellow: var(--tile-yellow);
 }
 
 body {

@@ -48,7 +48,8 @@ describe('login', () => {
   it('sends someone without a session to the login screen', async () => {
     fakeApi({ status: 200 })
     const router = renderAt('/tickets')
-    expect(await screen.findByRole('heading', { name: 'Connexion' })).toBeInTheDocument()
+    // The lazy dashboard route makes the router's first start ~1.5 s slower in jsdom only (measured: same time in Chrome).
+    expect(await screen.findByRole('heading', { name: 'Connexion' }, { timeout: 5000 })).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/connexion')
   })
 

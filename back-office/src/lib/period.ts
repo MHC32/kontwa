@@ -1,0 +1,26 @@
+const HAITI = 'America/Port-au-Prince'
+
+/** A calendar day in Haiti as YYYY-MM-DD, whatever the time zone of the computer showing the page. */
+export const haitiDay = (date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: HAITI }).format(date)
+
+export const PERIODS = [
+  { id: 'today', label: "Aujourd'hui", days: 1 },
+  { id: '7d', label: '7 jours', days: 7 },
+  { id: '30d', label: '30 jours', days: 30 },
+] as const
+
+export type PeriodId = (typeof PERIODS)[number]['id']
+
+/** The last `days` days, today included. Days are counted on the calendar, so a DST change cannot shift them. */
+export function periodRange(id: PeriodId, today = haitiDay()) {
+  const days = PERIODS.find((p) => p.id === id)?.days ?? 7
+  const start = new Date(`${today}T00:00:00Z`)
+  start.setUTCDate(start.getUTCDate() - (days - 1))
+  return { from: start.toISOString().slice(0, 10), to: today }
+}
+
+/** Change from the previous period in %, or null when there is nothing to compare with. */
+export function percentChange(current: number, previous: number): number | null {
+  if (previous === 0) return null
+  return Math.round(((current - previous) / Math.abs(previous)) * 100)
+}

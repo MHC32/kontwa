@@ -24,7 +24,8 @@ export const routes = [
   {
     element: <RequireSession />,
     children: [
-      { index: true, element: <ComingSoon title="Tableau de bord" lot="lot 1" /> },
+      // Loaded on demand: the chart library stays out of the login screen's download.
+      { index: true, lazy: () => import('./dashboard/DashboardPage').then((m) => ({ Component: m.DashboardPage })) },
       { path: 'tickets', element: <ComingSoon title="Tickets" lot="lot 2" /> },
       { path: 'articles', element: <ComingSoon title="Articles" lot="lot 3" /> },
       { path: 'employes', element: <ComingSoon title="Employés" lot="lot 4" /> },

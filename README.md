@@ -4,7 +4,7 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (126 tests). The **back-office** has its login, layout and light/dark themes; its screens come one by one. The till app comes next.
+> Status: the **API is complete** (126 tests). The **back-office** has its login, light/dark themes and the **sales dashboard**; the other screens come one by one. The till app comes next.
 
 ## Why it is not a generic POS
 
