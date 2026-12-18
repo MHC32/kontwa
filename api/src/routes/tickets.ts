@@ -43,6 +43,8 @@ const newCode = () => `KT${Date.now().toString(36).toUpperCase()}${randomInt(36 
 type SaleBody = z.infer<typeof createBody>
 type Ticket = {
   id: number
+  kind: 'sale' | 'refund'
+  refundOf: number | null
   clientId: string
   code: string
   createdAt: Date
@@ -103,7 +105,7 @@ function settle(totalCents: number, input: SaleBody['payments'], methods: Map<nu
 /** The ticket as the API returns it, the same whether just created or already recorded. */
 async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clientId: string): Promise<Ticket | undefined> {
   const { rows } = await db.query<Ticket>(
-    `SELECT t.id, t.client_id AS "clientId", t.code, t.created_at AS "createdAt", t.total_cents AS "totalCents",
+    `SELECT t.id, t.kind, t.refund_of AS "refundOf", t.client_id AS "clientId", t.code, t.created_at AS "createdAt", t.total_cents AS "totalCents",
             t.rounding_cents AS "roundingCents",
             (SELECT coalesce(sum(change_cents), 0)::int FROM payments WHERE ticket_id = t.id) AS "changeCents",
             (SELECT json_agg(json_build_object('productId', product_id, 'quantity', quantity, 'name', name,
@@ -121,15 +123,26 @@ async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clie
 }
 
 /** A resent sale must be the same sale: a reused id with other content is a bug on the till, not a retry. */
+const itemsKey = (items: Array<{ productId: number; quantity: number }>) =>
+  items.map((i) => `${i.productId}x${i.quantity}`).sort().join(',')
+const clientIdReused = () => new HttpError(422, 'client_id_reused', 'Cet identifiant a déjà servi pour une autre opération')
+
 function assertSameSale(ticket: Ticket, body: SaleBody): Ticket {
+  if (ticket.kind !== 'sale') throw clientIdReused()
   const key = (items: Array<{ productId: number; quantity: number }>) =>
     items.map((i) => `${i.productId}x${i.quantity}`).sort().join(',')
   // What the till sent for each payment: the cash handed over, or the amount charged.
   const paid = (payments: Array<{ methodId: number; tenderedCents?: number | null; amountCents?: number; intentId?: number | null }>) =>
     payments.map((p) => `${p.methodId}:${p.tenderedCents ?? (p.intentId ? `intent${p.intentId}` : p.amountCents)}`).sort().join(',')
   if (key(ticket.items) !== key(body.items) || paid(ticket.payments) !== paid(body.payments)) {
-    throw new HttpError(422, 'client_id_reused', 'Cet identifiant de vente a déjà servi pour une autre vente')
+    throw clientIdReused()
   }
+  return ticket
+}
+
+/** Same rule for refunds: the same id must mean the same refund of the same sale. */
+function assertSameRefund(ticket: Ticket, saleId: number, body: RefundBody): Ticket {
+  if (ticket.kind !== 'refund' || ticket.refundOf !== saleId || itemsKey(ticket.items) !== itemsKey(body.items)) throw clientIdReused()
   return ticket
 }
 
@@ -226,7 +239,7 @@ ticketsRouter.get('/tickets', async (req, res) => {
   const { employeeId } = authOf(res.locals)
   const { before, limit } = listQuery.parse(req.query)
   const { rows } = await pool.query(
-    `SELECT id, code, total_cents AS "totalCents", status, created_at AS "createdAt"
+    `SELECT id, code, kind, total_cents AS "totalCents", status, created_at AS "createdAt"
      FROM tickets WHERE employee_id = $1 AND ($2::int IS NULL OR id < $2)
      ORDER BY id DESC LIMIT $3`,
     [employeeId, before ?? null, limit],
@@ -243,10 +256,20 @@ ticketsRouter.post('/tickets/:id/cancel', requireRole('manager'), async (req, re
   const { reason } = cancelBody.parse(req.body)
   const cancelled = await withTransaction(async (db) => {
     // FOR UPDATE: two managers cancelling at once cannot both put the stock back.
-    const { rows } = await db.query<{ status: string }>('SELECT status FROM tickets WHERE id = $1 AND store_id = $2 FOR UPDATE', [id, storeId])
-    if (!rows[0]) throw new HttpError(404, 'ticket_not_found', 'Ticket introuvable')
-    if (rows[0].status === 'cancelled') throw new HttpError(409, 'already_cancelled', 'Ce ticket est déjà annulé')
-    // ponytail: money already taken (mobile money, card) is returned by hand; lot 6 (refund) records it.
+    const { rows } = await db.query<{ status: string; kind: string; has_refunds: boolean }>(
+      `SELECT t.status, t.kind,
+              EXISTS (SELECT 1 FROM tickets r WHERE r.refund_of = t.id AND r.status = 'completed') AS has_refunds
+       FROM tickets t WHERE t.id = $1 AND t.store_id = $2 FOR UPDATE OF t`,
+      [id, storeId],
+    )
+    const ticket = rows[0]
+    if (!ticket) throw new HttpError(404, 'ticket_not_found', 'Ticket introuvable')
+    if (ticket.status === 'cancelled') throw new HttpError(409, 'already_cancelled', 'Ce ticket est déjà annulé')
+    // Cancelling a refund would take goods back off the shelf, and cancelling a refunded sale would put
+    // its stock back twice: in both cases the right move is another refund, not a cancel.
+    if (ticket.kind === 'refund') throw new HttpError(409, 'not_cancellable', 'Un remboursement ne s’annule pas')
+    if (ticket.has_refunds) throw new HttpError(409, 'has_refunds', 'Cette vente a déjà un remboursement : remboursez le reste')
+    // ponytail: cancelling returns no money by itself; money already taken is given back by hand or by a refund.
     await db.query(
       `UPDATE products p SET stock = p.stock + ti.quantity FROM ticket_items ti WHERE ti.ticket_id = $1 AND ti.product_id = p.id`,
       [id],
@@ -262,28 +285,121 @@ ticketsRouter.post('/tickets/:id/cancel', requireRole('manager'), async (req, re
   res.json(cancelled)
 })
 
+const refundBody = z.object({
+  clientId: z.uuid(), // created by the till, so a resent refund never pays out twice
+  items: createBody.shape.items,
+  methodId: z.number().int().positive().optional(), // how the money goes back; the store's cash by default
+})
+type RefundBody = z.infer<typeof refundBody>
+
+// A refund is a new ticket linked to the sale, at the sale's prices; the sale itself never changes.
+ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, res) => {
+  const { employeeId, storeId } = authOf(res.locals)
+  const saleId = z.coerce.number().int().positive().parse(req.params.id)
+  const body = refundBody.parse(req.body)
+
+  const existing = await findByClientId(pool, storeId, body.clientId)
+  if (existing) {
+    res.status(200).json(assertSameRefund(existing, saleId, body))
+    return
+  }
+
+  const [status, ticket] = await withTransaction(async (db) => {
+    // Locking the sale makes two refunds of it wait for each other, so together they never exceed it.
+    const { rows } = await db.query<{ status: string; kind: string }>(
+      'SELECT status, kind FROM tickets WHERE id = $1 AND store_id = $2 FOR UPDATE',
+      [saleId, storeId],
+    )
+    const sale = rows[0]
+    if (!sale) throw new HttpError(404, 'ticket_not_found', 'Ticket introuvable')
+    if (sale.kind !== 'sale' || sale.status !== 'completed') {
+      throw new HttpError(409, 'not_refundable', 'Seule une vente non annulée se rembourse')
+    }
+
+    // What is still refundable per product: sold, minus what earlier refunds already paid back.
+    const { rows: lines } = await db.query<{ product_id: number; name: string; unit_price_cents: number; left: number }>(
+      `SELECT ti.product_id, ti.name, ti.unit_price_cents,
+              ti.quantity - coalesce((SELECT sum(ri.quantity) FROM ticket_items ri JOIN tickets r ON r.id = ri.ticket_id
+                                      WHERE r.refund_of = $1 AND r.status = 'completed' AND ri.product_id = ti.product_id), 0)::int AS left
+       FROM ticket_items ti WHERE ti.ticket_id = $1`,
+      [saleId],
+    )
+    const byProduct = new Map(lines.map((l) => [l.product_id, l]))
+    let totalCents = 0
+    for (const item of body.items) {
+      const line = byProduct.get(item.productId)
+      if (!line || item.quantity > line.left) {
+        throw new HttpError(422, 'refund_exceeds_sale', `On ne peut pas rembourser plus que vendu (produit ${item.productId}, reste ${line?.left ?? 0})`)
+      }
+      totalCents += line.unit_price_cents * item.quantity
+    }
+
+    const { rows: methods } = await db.query<Method>(
+      `SELECT id, name, kind, rounding_step_cents, rounding_rule FROM payment_methods
+       WHERE store_id = $1 AND active AND ($2::int IS NULL AND kind = 'cash' OR id = $2) ORDER BY id LIMIT 1`,
+      [storeId, body.methodId ?? null],
+    )
+    const method = methods[0]
+    if (!method) throw new HttpError(404, 'payment_method_not_found', 'Moyen de remboursement introuvable')
+    if (method.kind === 'mobile') {
+      throw new HttpError(422, 'refund_method_unsupported', 'Le remboursement par paiement mobile n’existe pas encore : rendez en espèces')
+    }
+    // Cash goes back rounded to the coins in circulation, like a sale.
+    const amountCents = method.kind === 'cash' ? roundCash(totalCents, method.rounding_step_cents, method.rounding_rule) : totalCents
+
+    const { rows: created } = await db.query<{ id: number }>(
+      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, kind, refund_of)
+       VALUES ($1, $2, $3, $4, $5, $6, 'refund', $7) RETURNING id`,
+      [body.clientId, newCode(), storeId, employeeId, totalCents, amountCents - totalCents, saleId],
+    )
+    const refundId = created[0]!.id
+    await db.query(
+      `INSERT INTO payments (ticket_id, method_id, method_name, kind, amount_cents) VALUES ($1, $2, $3, $4, $5)`,
+      [refundId, method.id, method.name, method.kind, amountCents],
+    )
+    for (const item of body.items) {
+      const line = byProduct.get(item.productId)!
+      await db.query(
+        `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity) VALUES ($1, $2, $3, $4, $5)`,
+        [refundId, item.productId, line.name, line.unit_price_cents, item.quantity],
+      )
+      await db.query('UPDATE products SET stock = stock + $1 WHERE id = $2', [item.quantity, item.productId])
+    }
+    return [201, (await findByClientId(db, storeId, body.clientId))!] as const
+  }).catch(async (error) => {
+    if (!isDuplicateSale(error)) throw error
+    return [200, assertSameRefund((await findByClientId(pool, storeId, body.clientId))!, saleId, body)] as const
+  })
+  res.status(status).json(ticket)
+})
+
 ticketsRouter.get('/reports', async (req, res) => {
   const { employeeId } = authOf(res.locals)
   const { from, to } = reportQuery.parse(req.query)
   if (from > to) throw new HttpError(400, 'invalid_range', 'La date de début doit précéder la date de fin')
 
   // Dates are calendar days in Haiti, inclusive on both ends.
-  const { rows } = await pool.query<{ sold: string; cancelled: string; total: string; rate: string }>(
+  // A refund counts against the seller who made the sale, on the day it is paid back.
+  const { rows } = await pool.query<{ sold: string; cancelled: string; sales: string; refunds: string; refunded: string; rate: string }>(
     `SELECT
-       count(*) FILTER (WHERE t.status = 'completed') AS sold,
-       count(*) FILTER (WHERE t.status = 'cancelled') AS cancelled,
-       coalesce(sum(t.total_cents) FILTER (WHERE t.status = 'completed'), 0) AS total,
+       count(*) FILTER (WHERE t.kind = 'sale' AND t.status = 'completed' AND t.employee_id = $1) AS sold,
+       count(*) FILTER (WHERE t.kind = 'sale' AND t.status = 'cancelled' AND t.employee_id = $1) AS cancelled,
+       coalesce(sum(t.total_cents) FILTER (WHERE t.kind = 'sale' AND t.status = 'completed' AND t.employee_id = $1), 0) AS sales,
+       count(*) FILTER (WHERE t.kind = 'refund' AND t.status = 'completed' AND s.employee_id = $1) AS refunds,
+       coalesce(sum(t.total_cents) FILTER (WHERE t.kind = 'refund' AND t.status = 'completed' AND s.employee_id = $1), 0) AS refunded,
        (SELECT commission_rate FROM employees WHERE id = $1) AS rate
-     FROM tickets t
-     WHERE t.employee_id = $1
+     FROM tickets t LEFT JOIN tickets s ON s.id = t.refund_of
+     WHERE (t.employee_id = $1 OR s.employee_id = $1)
        AND t.created_at >= ($2::date)::timestamp AT TIME ZONE $4
        AND t.created_at <  ($3::date + 1)::timestamp AT TIME ZONE $4`,
     [employeeId, from, to, TIMEZONE],
   )
   const row = rows[0]!
+  const refundedCents = Number(row.refunded)
+  // ponytail: refunds of an earlier period can make the net (and the commission) negative: that is a claw-back.
   const report = computeReport(
-    { soldCount: Number(row.sold), cancelledCount: Number(row.cancelled), totalCents: Number(row.total) },
+    { soldCount: Number(row.sold), cancelledCount: Number(row.cancelled), totalCents: Number(row.sales) - refundedCents },
     Number(row.rate),
   )
-  res.json({ from, to, ...report })
+  res.json({ from, to, refundCount: Number(row.refunds), refundedCents, ...report })
 })
