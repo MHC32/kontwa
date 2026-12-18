@@ -66,6 +66,14 @@ describe('refund', () => {
     expect((await refund(id, [{ productId: 1, quantity: 1 }])).body.totalCents).toBe(75_000)
   })
 
+  it('an item without stock tracking is refunded without touching its stock', async () => {
+    const id = await sale()
+    await pool.query('UPDATE products SET track_stock = false WHERE id = 1')
+    const before = await stockOf(1)
+    expect((await refund(id, [{ productId: 1, quantity: 1 }])).status).toBe(201)
+    expect(await stockOf(1)).toBe(before)
+  })
+
   it('a seller cannot refund', async () => {
     expect((await refund(await sale(), [{ productId: 1, quantity: 1 }], seller)).status).toBe(403)
   })

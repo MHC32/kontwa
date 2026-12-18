@@ -32,7 +32,7 @@ storeRouter.get('/products', async (req, res) => {
   // Escape LIKE wildcards so a search for "50%" matches the text, not everything.
   const pattern = search ? `%${search.replace(/[\\%_]/g, '\\$&')}%` : null
   const { rows } = await pool.query(
-    `SELECT id, name, price_cents AS "priceCents", stock FROM products
+    `SELECT id, name, price_cents AS "priceCents", stock, track_stock AS "trackStock" FROM products
      WHERE store_id = $1 AND ($2::text IS NULL OR name ILIKE $2)
      ORDER BY name LIMIT $3`,
     [storeId, pattern, limit],

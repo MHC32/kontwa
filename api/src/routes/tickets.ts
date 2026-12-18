@@ -163,20 +163,22 @@ ticketsRouter.post('/tickets', async (req, res) => {
   }
 
   const [status, ticket] = await withTransaction(async (db) => {
-    // FOR UPDATE locks the rows: two sellers cannot sell the last unit at the same time.
-    const { rows: products } = await db.query<{ id: number; name: string; price_cents: number; stock: number }>(
-      `SELECT id, name, price_cents, stock FROM products
+    // FOR UPDATE locks the rows: two sales at once read the right stock, so each warning is accurate.
+    const { rows: products } = await db.query<{ id: number; name: string; price_cents: number; stock: number; track_stock: boolean }>(
+      `SELECT id, name, price_cents, stock, track_stock FROM products
        WHERE store_id = $1 AND id = ANY($2::int[]) ORDER BY id FOR UPDATE`,
       [storeId, items.map((i) => i.productId)],
     )
     const byId = new Map(products.map((p) => [p.id, p]))
 
     let totalCents = 0
+    const warnings: Array<{ productId: number; name: string; available: number }> = []
     for (const item of items) {
       const product = byId.get(item.productId)
       if (!product) throw new HttpError(404, 'product_not_found', `Produit ${item.productId} introuvable`)
-      if (product.stock < item.quantity) {
-        throw new HttpError(409, 'insufficient_stock', `Stock insuffisant pour ${product.name} (reste ${product.stock})`)
+      // Never block: the customer already holds the goods. The till shows the warning, the stock goes negative.
+      if (product.track_stock && product.stock < item.quantity) {
+        warnings.push({ productId: product.id, name: product.name, available: product.stock })
       }
       totalCents += product.price_cents * item.quantity
     }
@@ -216,13 +218,15 @@ ticketsRouter.post('/tickets', async (req, res) => {
     }
     for (const item of items) {
       const product = byId.get(item.productId)!
-      await db.query('UPDATE products SET stock = stock - $1 WHERE id = $2', [item.quantity, product.id])
+      await db.query('UPDATE products SET stock = stock - $1 WHERE id = $2 AND track_stock', [item.quantity, product.id])
       await db.query(
         `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity) VALUES ($1, $2, $3, $4, $5)`,
         [created.id, product.id, product.name, product.price_cents, item.quantity],
       )
     }
-    return [201, (await findByClientId(db, storeId, clientId))!] as const
+    const ticket = (await findByClientId(db, storeId, clientId))!
+    // ponytail: warnings are only in the first answer; a replay returns the ticket without them.
+    return [201, warnings.length ? { ...ticket, warnings } : ticket] as const
   }).catch(async (error) => {
     // Two copies sent at the same moment: both passed the check above, the UNIQUE constraint let one through.
     // Backstop for the lock above: the UNIQUE constraint never lets one mobile payment pay two tickets.
@@ -271,7 +275,7 @@ ticketsRouter.post('/tickets/:id/cancel', requireRole('manager'), async (req, re
     if (ticket.has_refunds) throw new HttpError(409, 'has_refunds', 'Cette vente a déjà un remboursement : remboursez le reste')
     // ponytail: cancelling returns no money by itself; money already taken is given back by hand or by a refund.
     await db.query(
-      `UPDATE products p SET stock = p.stock + ti.quantity FROM ticket_items ti WHERE ti.ticket_id = $1 AND ti.product_id = p.id`,
+      `UPDATE products p SET stock = p.stock + ti.quantity FROM ticket_items ti WHERE ti.ticket_id = $1 AND ti.product_id = p.id AND p.track_stock`,
       [id],
     )
     const updated = await db.query(
@@ -363,7 +367,7 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
         `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity) VALUES ($1, $2, $3, $4, $5)`,
         [refundId, item.productId, line.name, line.unit_price_cents, item.quantity],
       )
-      await db.query('UPDATE products SET stock = stock + $1 WHERE id = $2', [item.quantity, item.productId])
+      await db.query('UPDATE products SET stock = stock + $1 WHERE id = $2 AND track_stock', [item.quantity, item.productId])
     }
     return [201, (await findByClientId(db, storeId, body.clientId))!] as const
   }).catch(async (error) => {

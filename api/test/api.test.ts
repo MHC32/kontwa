@@ -67,11 +67,32 @@ describe('tickets', () => {
     expect(await stockOf(1)).toBe(before - 2)
   })
 
-  it('refuses to sell more than the stock and changes nothing', async () => {
-    const before = await stockOf(6) // Lait en poudre, stock 15
-    const res = await sell({ items: [{ productId: 6, quantity: 16 }], payments: cash(10_000_000) })
-    expect(res.status).toBe(409)
-    expect(await stockOf(6)).toBe(before)
+  it('sells beyond the stock with a warning: the goods are in the customer’s hands', async () => {
+    const res = await sell({ items: [{ productId: 6, quantity: 16 }], payments: cash(10_000_000) }) // Lait en poudre, stock 15
+    expect(res.status).toBe(201)
+    expect(res.body.warnings).toEqual([{ productId: 6, name: 'Lait en poudre 400 g', available: 15 }])
+    expect(await stockOf(6)).toBe(-1)
+  })
+
+  it('no warning when the stock is enough', async () => {
+    const res = await sell({ items: [{ productId: 6, quantity: 15 }], payments: cash(10_000_000) })
+    expect(res.body.warnings).toBeUndefined()
+    expect(await stockOf(6)).toBe(0)
+  })
+
+  it('an item without stock tracking never moves its stock, nor warns', async () => {
+    await pool.query('UPDATE products SET track_stock = false, stock = 0 WHERE id = 7')
+    const res = await sell({ items: [{ productId: 7, quantity: 3 }], payments: cash(30_000) })
+    expect(res.status).toBe(201)
+    expect(res.body.warnings).toBeUndefined()
+    expect(await stockOf(7)).toBe(0)
+    await request(app).post(`/tickets/${res.body.id}/cancel`).set({ Authorization: `Bearer ${ownerToken}` }).send({ reason: 'Test' })
+    expect(await stockOf(7)).toBe(0)
+  })
+
+  it('shows the stock tracking of each product', async () => {
+    const res = await request(app).get('/products?search=riz').set(auth())
+    expect(res.body.products[0]).toMatchObject({ name: 'Riz 5 lb', trackStock: true })
   })
 
   it('refuses an insufficient amount', async () => {
