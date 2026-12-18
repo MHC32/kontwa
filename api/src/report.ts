@@ -1,6 +1,6 @@
 export type SalesTotals = {
   soldCount: number // completed tickets in the period
-  deletedCount: number // deleted tickets in the period
+  cancelledCount: number // cancelled tickets in the period, kept out of the total
   totalCents: number // sum of completed tickets, in HTG cents
 }
 

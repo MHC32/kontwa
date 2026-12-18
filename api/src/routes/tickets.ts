@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto'
 import { Router } from 'express'
 import { z } from 'zod'
-import { authOf } from '../auth.js'
+import { authOf, requireRole } from '../auth.js'
 import type pg from 'pg'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
@@ -234,24 +234,32 @@ ticketsRouter.get('/tickets', async (req, res) => {
   res.json({ tickets: rows, nextBefore: rows.length === limit ? rows.at(-1)!.id : null })
 })
 
-ticketsRouter.delete('/tickets/:id', async (req, res) => {
-  const { employeeId } = authOf(res.locals)
+const cancelBody = z.object({ reason: z.string().trim().min(1).max(200) })
+
+// Only a manager or the owner cancels a sale. The ticket stays, marked with who, when and why.
+ticketsRouter.post('/tickets/:id/cancel', requireRole('manager'), async (req, res) => {
+  const { employeeId, storeId } = authOf(res.locals)
   const id = z.coerce.number().int().positive().parse(req.params.id)
-  await withTransaction(async (db) => {
-    const { rowCount } = await db.query(
-      `UPDATE tickets SET status = 'deleted', deleted_at = now()
-       WHERE id = $1 AND employee_id = $2 AND status = 'completed'`,
-      [id, employeeId],
-    )
-    if (!rowCount) throw new HttpError(404, 'ticket_not_found', 'Ticket introuvable ou déjà supprimé')
-    // Deleting a sale puts the goods back on the shelf.
+  const { reason } = cancelBody.parse(req.body)
+  const cancelled = await withTransaction(async (db) => {
+    // FOR UPDATE: two managers cancelling at once cannot both put the stock back.
+    const { rows } = await db.query<{ status: string }>('SELECT status FROM tickets WHERE id = $1 AND store_id = $2 FOR UPDATE', [id, storeId])
+    if (!rows[0]) throw new HttpError(404, 'ticket_not_found', 'Ticket introuvable')
+    if (rows[0].status === 'cancelled') throw new HttpError(409, 'already_cancelled', 'Ce ticket est déjà annulé')
+    // ponytail: money already taken (mobile money, card) is returned by hand; lot 6 (refund) records it.
     await db.query(
-      `UPDATE products p SET stock = p.stock + ti.quantity FROM ticket_items ti
-       WHERE ti.ticket_id = $1 AND ti.product_id = p.id`,
+      `UPDATE products p SET stock = p.stock + ti.quantity FROM ticket_items ti WHERE ti.ticket_id = $1 AND ti.product_id = p.id`,
       [id],
     )
+    const updated = await db.query(
+      `UPDATE tickets SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancel_reason = $3
+       WHERE id = $1
+       RETURNING id, status, cancelled_at AS "cancelledAt", cancelled_by AS "cancelledBy", cancel_reason AS "cancelReason"`,
+      [id, employeeId, reason],
+    )
+    return updated.rows[0]
   })
-  res.status(204).end()
+  res.json(cancelled)
 })
 
 ticketsRouter.get('/reports', async (req, res) => {
@@ -260,10 +268,10 @@ ticketsRouter.get('/reports', async (req, res) => {
   if (from > to) throw new HttpError(400, 'invalid_range', 'La date de début doit précéder la date de fin')
 
   // Dates are calendar days in Haiti, inclusive on both ends.
-  const { rows } = await pool.query<{ sold: string; deleted: string; total: string; rate: string }>(
+  const { rows } = await pool.query<{ sold: string; cancelled: string; total: string; rate: string }>(
     `SELECT
        count(*) FILTER (WHERE t.status = 'completed') AS sold,
-       count(*) FILTER (WHERE t.status = 'deleted') AS deleted,
+       count(*) FILTER (WHERE t.status = 'cancelled') AS cancelled,
        coalesce(sum(t.total_cents) FILTER (WHERE t.status = 'completed'), 0) AS total,
        (SELECT commission_rate FROM employees WHERE id = $1) AS rate
      FROM tickets t
@@ -274,7 +282,7 @@ ticketsRouter.get('/reports', async (req, res) => {
   )
   const row = rows[0]!
   const report = computeReport(
-    { soldCount: Number(row.sold), deletedCount: Number(row.deleted), totalCents: Number(row.total) },
+    { soldCount: Number(row.sold), cancelledCount: Number(row.cancelled), totalCents: Number(row.total) },
     Number(row.rate),
   )
   res.json({ from, to, ...report })

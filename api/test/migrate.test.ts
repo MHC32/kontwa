@@ -70,6 +70,22 @@ describe('migrate', () => {
     expect(rows).toEqual([{ method_name: 'Espèces', kind: 'cash', amount_cents: 75000, tendered_cents: 100000, change_cents: 25000 }])
   })
 
+  it('0006 turns an old deleted ticket into a cancelled one, keeping its date', async () => {
+    const before0006 = await mkdtemp(join(tmpdir(), 'kontwa-before-0006-'))
+    for (const f of real.filter((v) => v < '0006')) await cp(join(dir, `${f}.sql`), join(before0006, `${f}.sql`))
+    await migrate(before0006)
+    await pool.query(`INSERT INTO stores (name) VALUES ('Boutique')`)
+    await pool.query(`INSERT INTO employees (store_id, full_name, phone, password_hash) VALUES (1, 'Ancien', '+50900000002', 'x')`)
+    await pool.query(
+      `INSERT INTO tickets (code, store_id, employee_id, total_cents, status, deleted_at) VALUES ('OLD2', 1, 1, 75000, 'deleted', '2026-12-01T12:00:00Z')`,
+    )
+    await rm(before0006, { recursive: true, force: true })
+
+    await migrate(dir)
+    const { rows } = await pool.query(`SELECT status, cancelled_by, cancelled_at = '2026-12-01T12:00:00Z' AS same_date FROM tickets`)
+    expect(rows).toEqual([{ status: 'cancelled', cancelled_by: 1, same_date: true }])
+  })
+
   it('rolls back a failing migration entirely and does not record it', async () => {
     await writeFile(join(dir, '9999_broken.sql'), 'CREATE TABLE half (id int); SELECT no_such_function();')
     await expect(migrate(dir)).rejects.toThrow()

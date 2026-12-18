@@ -4,10 +4,11 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from '../src/app.js'
 import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
-import { DEMO_EMAIL, DEMO_PASSWORD, DEMO_PHONE, seed } from '../src/db/seed.js'
+import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_PASSWORD, DEMO_PHONE, seed } from '../src/db/seed.js'
 
 const app = createApp()
 let token = ''
+let ownerToken = ''
 
 const auth = () => ({ Authorization: `Bearer ${token}` })
 // Each sale gets a fresh id, as the till app will do. Pass clientId to resend the same sale.
@@ -23,6 +24,7 @@ beforeEach(async () => {
   await seed()
   const res = await request(app).post('/auth/login').send({ identifier: DEMO_EMAIL, password: DEMO_PASSWORD })
   token = res.body.token
+  ownerToken = (await request(app).post('/auth/login').send({ identifier: DEMO_OWNER_EMAIL, password: DEMO_PASSWORD })).body.token
   const methods = (await pool.query<{ id: number; kind: string }>('SELECT id, kind FROM payment_methods')).rows
   cashId = methods.find((m) => m.kind === 'cash')!.id
   cardId = methods.find((m) => m.kind === 'card')!.id
@@ -78,13 +80,6 @@ describe('tickets', () => {
     expect(res.body.error.code).toBe('amount_insufficient')
   })
 
-  it('deleting a ticket puts the stock back, once', async () => {
-    const created = await sell({ items: [{ productId: 3, quantity: 4 }], payments: cash(50_000) })
-    const before = await stockOf(3)
-    expect((await request(app).delete(`/tickets/${created.body.id}`).set(auth())).status).toBe(204)
-    expect(await stockOf(3)).toBe(before + 4)
-    expect((await request(app).delete(`/tickets/${created.body.id}`).set(auth())).status).toBe(404)
-  })
 
   it('lists tickets newest first', async () => {
     for (const quantity of [1, 2]) {
@@ -92,6 +87,59 @@ describe('tickets', () => {
     }
     const res = await request(app).get('/tickets').set(auth())
     expect(res.body.tickets.map((t: { totalCents: number }) => t.totalCents)).toEqual([15_000, 7_500])
+  })
+})
+
+describe('cancelling a sale', () => {
+  const cancel = (id: number, as: string, body: object = { reason: 'Erreur de saisie' }) =>
+    request(app).post(`/tickets/${id}/cancel`).set({ Authorization: `Bearer ${as}` }).send(body)
+  const sale = async () => (await sell({ items: [{ productId: 3, quantity: 4 }], payments: cash(50_000) })).body.id as number
+
+  it('a seller cannot cancel, not even their own sale', async () => {
+    const res = await cancel(await sale(), token)
+    expect(res.status).toBe(403)
+  })
+
+  it('the owner cancels: stock back, who, when and why recorded', async () => {
+    const id = await sale()
+    const before = await stockOf(3)
+    const res = await cancel(id, ownerToken)
+    expect(res.status).toBe(200)
+    expect(res.body).toMatchObject({ id, status: 'cancelled', cancelReason: 'Erreur de saisie' })
+    expect(await stockOf(3)).toBe(before + 4)
+    const row = (await pool.query(
+      `SELECT t.cancelled_at IS NOT NULL AS dated, e.role FROM tickets t JOIN employees e ON e.id = t.cancelled_by WHERE t.id = $1`,
+      [id],
+    )).rows[0]
+    expect(row).toEqual({ dated: true, role: 'owner' })
+  })
+
+  it('cancels once only, and the stock comes back once', async () => {
+    const id = await sale()
+    await cancel(id, ownerToken)
+    const after = await stockOf(3)
+    const again = await cancel(id, ownerToken)
+    expect(again.status).toBe(409)
+    expect(again.body.error.code).toBe('already_cancelled')
+    expect(await stockOf(3)).toBe(after)
+  })
+
+  it('requires a reason', async () => {
+    expect((await cancel(await sale(), ownerToken, {})).status).toBe(400)
+    expect((await cancel(await sale(), ownerToken, { reason: '  ' })).status).toBe(400)
+  })
+
+  it('cannot reach another store ticket', async () => {
+    const id = await sale()
+    await pool.query(`INSERT INTO stores (name) VALUES ('Autre')`)
+    await pool.query(`UPDATE tickets SET store_id = (SELECT max(id) FROM stores) WHERE id = $1`, [id])
+    expect((await cancel(id, ownerToken)).status).toBe(404)
+  })
+
+  it('a ticket can no longer be deleted', async () => {
+    const id = await sale()
+    expect((await request(app).delete(`/tickets/${id}`).set(auth())).status).toBe(404)
+    expect(await ticketCount()).toBe(1)
   })
 })
 
@@ -189,15 +237,15 @@ describe('sending the same sale twice', () => {
 })
 
 describe('report', () => {
-  it('counts sold and deleted tickets and applies the 5 % commission', async () => {
+  it('counts cancelled tickets apart and applies the 5 % commission to sales only', async () => {
     const sale = { items: [{ productId: 1, quantity: 2 }], payments: cash(150_000) }
     await sell(sale)
-    const deleted = await sell(sale)
-    await request(app).delete(`/tickets/${deleted.body.id}`).set(auth())
+    const cancelled = await sell(sale)
+    await request(app).post(`/tickets/${cancelled.body.id}/cancel`).set({ Authorization: `Bearer ${ownerToken}` }).send({ reason: 'Test' })
 
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Port-au-Prince' }).format(new Date())
     const res = await request(app).get(`/reports?from=${today}&to=${today}`).set(auth())
     expect(res.status).toBe(200)
-    expect(res.body).toMatchObject({ soldCount: 1, deletedCount: 1, totalCents: 150_000, commissionCents: 7_500, balanceCents: 142_500 })
+    expect(res.body).toMatchObject({ soldCount: 1, cancelledCount: 1, totalCents: 150_000, commissionCents: 7_500, balanceCents: 142_500 })
   })
 })

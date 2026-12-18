@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { computeReport } from '../src/report.js'
 
-const totals = (totalCents: number) => ({ soldCount: 3, deletedCount: 1, totalCents })
+const totals = (totalCents: number) => ({ soldCount: 3, cancelledCount: 1, totalCents })
 
 describe('computeReport', () => {
   it('applies the percentage to the total', () => {
