@@ -2,11 +2,13 @@ import { randomInt } from 'node:crypto'
 import { Router } from 'express'
 import { z } from 'zod'
 import { authOf } from '../auth.js'
+import type pg from 'pg'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
 import { computeReport } from '../report.js'
 
 const createBody = z.object({
+  clientId: z.uuid(), // created by the till, one per sale: resending it never sells twice
   items: z
     .array(z.object({ productId: z.number().int().positive(), quantity: z.number().int().positive() }))
     .min(1)
@@ -28,13 +30,60 @@ const TIMEZONE = 'America/Port-au-Prince'
 
 const newCode = () => `KT${Date.now().toString(36).toUpperCase()}${randomInt(36 ** 3).toString(36).toUpperCase().padStart(3, '0')}`
 
+type SaleBody = z.infer<typeof createBody>
+type Ticket = {
+  id: number
+  clientId: string
+  code: string
+  createdAt: Date
+  totalCents: number
+  amountReceivedCents: number
+  changeCents: number
+  items: Array<{ productId: number; quantity: number; name: string; unitPriceCents: number }>
+}
+
+/** The ticket as the API returns it, the same whether just created or already recorded. */
+async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clientId: string): Promise<Ticket | undefined> {
+  const { rows } = await db.query<Ticket>(
+    `SELECT t.id, t.client_id AS "clientId", t.code, t.created_at AS "createdAt", t.total_cents AS "totalCents",
+            t.amount_received_cents AS "amountReceivedCents", t.change_cents AS "changeCents",
+            json_agg(json_build_object('productId', ti.product_id, 'quantity', ti.quantity, 'name', ti.name,
+                                       'unitPriceCents', ti.unit_price_cents) ORDER BY ti.product_id) AS items
+     FROM tickets t JOIN ticket_items ti ON ti.ticket_id = t.id
+     WHERE t.store_id = $1 AND t.client_id = $2
+     GROUP BY t.id`,
+    [storeId, clientId],
+  )
+  return rows[0]
+}
+
+/** A resent sale must be the same sale: a reused id with other content is a bug on the till, not a retry. */
+function assertSameSale(ticket: Ticket, body: SaleBody): Ticket {
+  const key = (items: Array<{ productId: number; quantity: number }>) =>
+    items.map((i) => `${i.productId}x${i.quantity}`).sort().join(',')
+  if (ticket.amountReceivedCents !== body.amountReceivedCents || key(ticket.items) !== key(body.items)) {
+    throw new HttpError(422, 'client_id_reused', 'Cet identifiant de vente a déjà servi pour une autre vente')
+  }
+  return ticket
+}
+
+const isDuplicateSale = (error: unknown) => (error as { constraint?: string }).constraint === 'tickets_store_client_key'
+
 export const ticketsRouter = Router()
 
 ticketsRouter.post('/tickets', async (req, res) => {
   const { employeeId, storeId } = authOf(res.locals)
-  const { items, amountReceivedCents } = createBody.parse(req.body)
+  const body = createBody.parse(req.body)
+  const { clientId, items, amountReceivedCents } = body
 
-  const ticket = await withTransaction(async (db) => {
+  // Already recorded (the till resent it after losing the answer): same answer, nothing sold twice.
+  const existing = await findByClientId(pool, storeId, clientId)
+  if (existing) {
+    res.status(200).json(assertSameSale(existing, body))
+    return
+  }
+
+  const [status, ticket] = await withTransaction(async (db) => {
     // FOR UPDATE locks the rows: two sellers cannot sell the last unit at the same time.
     const { rows: products } = await db.query<{ id: number; name: string; price_cents: number; stock: number }>(
       `SELECT id, name, price_cents, stock FROM products
@@ -56,10 +105,10 @@ ticketsRouter.post('/tickets', async (req, res) => {
       throw new HttpError(422, 'amount_insufficient', 'Montant reçu insuffisant')
     }
 
-    const { rows } = await db.query<{ id: number; code: string; created_at: Date }>(
-      `INSERT INTO tickets (code, store_id, employee_id, total_cents, amount_received_cents, change_cents)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, code, created_at`,
-      [newCode(), storeId, employeeId, totalCents, amountReceivedCents, amountReceivedCents - totalCents],
+    const { rows } = await db.query<{ id: number }>(
+      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, amount_received_cents, change_cents)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+      [clientId, newCode(), storeId, employeeId, totalCents, amountReceivedCents, amountReceivedCents - totalCents],
     )
     const created = rows[0]!
     for (const item of items) {
@@ -70,17 +119,13 @@ ticketsRouter.post('/tickets', async (req, res) => {
         [created.id, product.id, product.name, product.price_cents, item.quantity],
       )
     }
-    return {
-      id: created.id,
-      code: created.code,
-      createdAt: created.created_at,
-      totalCents,
-      amountReceivedCents,
-      changeCents: amountReceivedCents - totalCents,
-      items: items.map((i) => ({ ...i, name: byId.get(i.productId)!.name, unitPriceCents: byId.get(i.productId)!.price_cents })),
-    }
+    return [201, (await findByClientId(db, storeId, clientId))!] as const
+  }).catch(async (error) => {
+    // Two copies sent at the same moment: both passed the check above, the UNIQUE constraint let one through.
+    if (!isDuplicateSale(error)) throw error
+    return [200, assertSameSale((await findByClientId(pool, storeId, clientId))!, body)] as const
   })
-  res.status(201).json(ticket)
+  res.status(status).json(ticket)
 })
 
 ticketsRouter.get('/tickets', async (req, res) => {
