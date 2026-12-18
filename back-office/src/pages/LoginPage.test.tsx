@@ -3,7 +3,10 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
-import { routes } from '../App'
+import { routes } from '../routes'
+
+// These tests are about signing in: the real dashboard has its own, and its chart library is slow to load.
+vi.mock('../dashboard/DashboardPage', () => ({ DashboardPage: () => <h1>Tableau de bord</h1> }))
 
 type Reply = { status: number; body?: unknown }
 const json = ({ status, body }: Reply) => new Response(body === undefined ? null : JSON.stringify(body), { status })
@@ -48,8 +51,7 @@ describe('login', () => {
   it('sends someone without a session to the login screen', async () => {
     fakeApi({ status: 200 })
     const router = renderAt('/tickets')
-    // The lazy dashboard route makes the router's first start ~1.5 s slower in jsdom only (measured: same time in Chrome).
-    expect(await screen.findByRole('heading', { name: 'Connexion' }, { timeout: 5000 })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Connexion' })).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/connexion')
   })
 

@@ -1,9 +1,11 @@
 import { Loader2 } from 'lucide-react'
-import { createBrowserRouter, Navigate, RouterProvider } from 'react-router'
+import { Navigate } from 'react-router'
 import { useMe } from './auth/session'
 import { AppShell } from './layout/AppShell'
 import { ComingSoon } from './pages/ComingSoon'
 import { LoginPage } from './pages/LoginPage'
+import { TicketPage } from './tickets/TicketPage'
+import { TicketsPage } from './tickets/TicketsPage'
 
 /** Every screen but the login needs a session; without one, back to the login. */
 function RequireSession() {
@@ -26,7 +28,8 @@ export const routes = [
     children: [
       // Loaded on demand: the chart library stays out of the login screen's download.
       { index: true, lazy: () => import('./dashboard/DashboardPage').then((m) => ({ Component: m.DashboardPage })) },
-      { path: 'tickets', element: <ComingSoon title="Tickets" lot="lot 2" /> },
+      { path: 'tickets', element: <TicketsPage /> },
+      { path: 'tickets/:id', element: <TicketPage /> },
       { path: 'articles', element: <ComingSoon title="Articles" lot="lot 3" /> },
       { path: 'employes', element: <ComingSoon title="Employés" lot="lot 4" /> },
       { path: 'reglages', element: <ComingSoon title="Réglages" lot="lot 5" /> },
@@ -34,9 +37,3 @@ export const routes = [
     ],
   },
 ]
-
-const router = createBrowserRouter(routes)
-
-export function App() {
-  return <RouterProvider router={router} />
-}

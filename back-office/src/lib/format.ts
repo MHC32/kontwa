@@ -12,3 +12,13 @@ export const initials = (fullName: string) =>
     .slice(0, 2)
     .map((word) => word[0]?.toUpperCase())
     .join('')
+
+const dateTime = new Intl.DateTimeFormat('fr-HT', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Port-au-Prince' })
+
+/** Date and time in Haiti, whatever the time zone of the computer. */
+export const formatDateTime = (iso: string) => dateTime.format(new Date(iso))
+
+export const formatQuantity = (quantity: number) => quantity.toLocaleString('fr-HT', { maximumFractionDigits: 3 })
+
+/** Same rounding as the API (whole thousandths, half a cent up), to show an amount before it is confirmed. */
+export const lineTotalCents = (unitPriceCents: number, quantity: number) => Math.floor((unitPriceCents * Math.round(quantity * 1000) + 500) / 1000)
