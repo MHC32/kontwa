@@ -5,6 +5,7 @@ import { authRouter, requireAuth } from './auth.js'
 import { config } from './config.js'
 import { errorHandler } from './http.js'
 import { intentsRouter, providerRouter } from './payments/mobile.js'
+import { catalogRouter } from './routes/catalog.js'
 import { reportsRouter } from './routes/reports.js'
 import { storeRouter } from './routes/store.js'
 import { storeTicketsRouter } from './routes/store-tickets.js'
@@ -22,7 +23,7 @@ export function createApp() {
   })
   app.use('/auth', authRouter)
   app.use('/provider', providerRouter) // before requireAuth: authenticated by its signature
-  app.use(requireAuth, storeRouter, ticketsRouter, storeTicketsRouter, reportsRouter, intentsRouter)
+  app.use(requireAuth, storeRouter, catalogRouter, ticketsRouter, storeTicketsRouter, reportsRouter, intentsRouter)
 
   app.use(errorHandler)
   return app

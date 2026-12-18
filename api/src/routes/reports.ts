@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { authOf, requireRole } from '../auth.js'
 import { pool } from '../db/pool.js'
 import { DAY_MS, dayMs, periodDays, TIMEZONE } from '../period.js'
+import { LOW_STOCK } from './catalog.js'
 
 export const reportsRouter = Router()
 
@@ -108,7 +109,7 @@ reportsRouter.get('/reports/summary', requireRole('manager'), async (req, res) =
     pool.query(
       `SELECT id AS "productId", name, stock::float AS stock, low_stock_at::float AS "lowStockAt"
        FROM products
-       WHERE store_id = $1 AND track_stock AND archived_at IS NULL AND stock <= coalesce(low_stock_at, 0)
+       WHERE store_id = $1 AND ${LOW_STOCK}
        ORDER BY stock - coalesce(low_stock_at, 0), name LIMIT 10`,
       [storeId],
     ),
