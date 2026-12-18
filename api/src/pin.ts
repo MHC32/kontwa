@@ -8,5 +8,4 @@ import { config } from './config.js'
  * does not protect a 10,000-value space anyway. Here, guessing offline needs PIN_SECRET, and
  * guessing online is stopped by the attempt limit in auth.ts.
  */
-export const pinHmac = (storeId: number, pin: string): string =>
-  createHmac('sha256', config.pinSecret).update(`${storeId}:${pin}`).digest('hex')
+export const pinHmac = (storeId: number, pin: string): string => createHmac('sha256', config.pinSecret).update(`${storeId}:${pin}`).digest('hex')

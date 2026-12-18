@@ -11,18 +11,30 @@ let seller = ''
 let owner = ''
 let cashId = 0
 const as = (token: string) => ({ Authorization: `Bearer ${token}` })
-const login = async (identifier: string) => (await request(app).post('/auth/login').send({ identifier, password: DEMO_PASSWORD })).body.token as string
+const login = async (identifier: string) =>
+  (await request(app).post('/auth/login').send({ identifier, password: DEMO_PASSWORD })).body.token as string
 const stockOf = async (id: number) => (await pool.query('SELECT stock::float AS stock FROM products WHERE id = $1', [id])).rows[0].stock as number
 
 // Riz (750 HTG) x2 + Huile (450 HTG) x1 = 1 950 HTG, sold by the seller.
 const sale = async () =>
-  (await request(app).post('/tickets').set(as(seller)).send({
-    clientId: randomUUID(),
-    items: [{ productId: 1, quantity: 2 }, { productId: 2, quantity: 1 }],
-    payments: [{ methodId: cashId, tenderedCents: 200_000 }],
-  })).body.id as number
+  (
+    await request(app)
+      .post('/tickets')
+      .set(as(seller))
+      .send({
+        clientId: randomUUID(),
+        items: [
+          { productId: 1, quantity: 2 },
+          { productId: 2, quantity: 1 },
+        ],
+        payments: [{ methodId: cashId, tenderedCents: 200_000 }],
+      })
+  ).body.id as number
 const refund = (id: number, items: Array<{ productId: number; quantity: number }>, token = owner, extra: object = {}) =>
-  request(app).post(`/tickets/${id}/refund`).set(as(token)).send({ clientId: randomUUID(), items, ...extra })
+  request(app)
+    .post(`/tickets/${id}/refund`)
+    .set(as(token))
+    .send({ clientId: randomUUID(), items, ...extra })
 
 beforeEach(async () => {
   await migrate()
@@ -48,7 +60,14 @@ describe('refund', () => {
   it('refunds the rest later, but never more than was sold', async () => {
     const id = await sale()
     expect((await refund(id, [{ productId: 1, quantity: 1 }])).status).toBe(201)
-    expect((await refund(id, [{ productId: 1, quantity: 1 }, { productId: 2, quantity: 1 }])).status).toBe(201)
+    expect(
+      (
+        await refund(id, [
+          { productId: 1, quantity: 1 },
+          { productId: 2, quantity: 1 },
+        ])
+      ).status,
+    ).toBe(201)
     const tooMany = await refund(id, [{ productId: 1, quantity: 1 }])
     expect(tooMany.status).toBe(422)
     expect(tooMany.body.error.code).toBe('refund_exceeds_sale')

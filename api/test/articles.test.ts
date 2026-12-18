@@ -18,12 +18,19 @@ let owner = ''
 let cashId = 0
 let cardId = 0
 const as = (token: string) => ({ Authorization: `Bearer ${token}` })
-const login = async (identifier: string) => (await request(app).post('/auth/login').send({ identifier, password: DEMO_PASSWORD })).body.token as string
+const login = async (identifier: string) =>
+  (await request(app).post('/auth/login').send({ identifier, password: DEMO_PASSWORD })).body.token as string
 const sell = (items: object[], payments: object[] = [{ methodId: cashId, tenderedCents: 10_000_000 }], clientId = randomUUID()) =>
   request(app).post('/tickets').set(as(seller)).send({ clientId, items, payments })
 const stockOf = async (id: number) => (await pool.query('SELECT stock::float AS stock FROM products WHERE id = $1', [id])).rows[0].stock as number
 const search = async (q: string) =>
-  ((await request(app).get(`/products?search=${encodeURIComponent(q)}`).set(as(seller))).body.products as Array<{ id: number }>).map((p) => p.id)
+  (
+    (
+      await request(app)
+        .get(`/products?search=${encodeURIComponent(q)}`)
+        .set(as(seller))
+    ).body.products as Array<{ id: number }>
+  ).map((p) => p.id)
 
 beforeEach(async () => {
   await migrate()
@@ -49,7 +56,10 @@ describe('sold by weight', () => {
 
   it('the ticket total is the sum of the lines already rounded to the cent', async () => {
     // 0,333 kg × 120 HTG = 39,96 HTG, plus one Riz 5 lb.
-    const res = await sell([{ productId: BULK_RICE, quantity: 0.333 }, { productId: RICE, quantity: 1 }])
+    const res = await sell([
+      { productId: BULK_RICE, quantity: 0.333 },
+      { productId: RICE, quantity: 1 },
+    ])
     expect(res.body.totalCents).toBe(3_996 + 75_000)
   })
 
@@ -66,7 +76,10 @@ describe('sold by weight', () => {
   it('refunds part of a weighed line', async () => {
     const id = (await sell([{ productId: BULK_RICE, quantity: 0.75 }])).body.id
     const refund = (quantity: number) =>
-      request(app).post(`/tickets/${id}/refund`).set(as(owner)).send({ clientId: randomUUID(), items: [{ productId: BULK_RICE, quantity }] })
+      request(app)
+        .post(`/tickets/${id}/refund`)
+        .set(as(owner))
+        .send({ clientId: randomUUID(), items: [{ productId: BULK_RICE, quantity }] })
     const first = await refund(0.25)
     expect(first.status).toBe(201)
     expect(first.body.totalCents).toBe(3_000)
@@ -152,7 +165,13 @@ describe('catalogue at the till', () => {
 describe('cash rounding down to nothing', () => {
   it('writes no zero cash line when the card leaves less than half a coin', async () => {
     // 0,75 kg = 90 HTG ; the card pays 88,50 HTG, 1,50 HTG is left, rounded to the nearest 5 HTG = 0.
-    const res = await sell([{ productId: BULK_RICE, quantity: 0.75 }], [{ methodId: cardId, amountCents: 8_850 }, { methodId: cashId, tenderedCents: 0 }])
+    const res = await sell(
+      [{ productId: BULK_RICE, quantity: 0.75 }],
+      [
+        { methodId: cardId, amountCents: 8_850 },
+        { methodId: cashId, tenderedCents: 0 },
+      ],
+    )
     expect(res.status).toBe(201)
     expect(res.body.payments).toMatchObject([{ kind: 'card', amountCents: 8_850 }])
     expect(res.body.roundingCents).toBe(-150)

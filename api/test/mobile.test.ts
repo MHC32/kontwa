@@ -18,7 +18,10 @@ const newIntent = (amountCents = 150_000) => request(app).post('/payment-intents
 const decide = (providerRef: string, status: string, amountCents = 150_000, signature = signDecision(providerRef, status, amountCents)) =>
   request(app).post('/provider/mobile/callback').send({ providerRef, status, amountCents, signature })
 const sell = (intentId: number, clientId = randomUUID()) =>
-  request(app).post('/tickets').set(auth()).send({ clientId, items, payments: [{ methodId: mobileId, intentId }] })
+  request(app)
+    .post('/tickets')
+    .set(auth())
+    .send({ clientId, items, payments: [{ methodId: mobileId, intentId }] })
 const accepted = async () => {
   const intent = (await newIntent()).body
   await decide(intent.providerRef, 'accepted')
@@ -84,7 +87,9 @@ describe('mobile money payment', () => {
   })
 
   it('requires an intent for mobile money, not a typed amount', async () => {
-    const res = await request(app).post('/tickets').set(auth())
+    const res = await request(app)
+      .post('/tickets')
+      .set(auth())
       .send({ clientId: randomUUID(), items, payments: [{ methodId: mobileId, amountCents: 150_000 }] })
     expect(res.status).toBe(400)
   })

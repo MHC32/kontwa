@@ -13,8 +13,7 @@ let storeId = 0
 let ownerToken = ''
 
 const pinLogin = (pin: string, store = storeId) => request(app).post('/auth/pin').send({ storeId: store, pin })
-const sellerId = async () =>
-  (await pool.query<{ id: number }>(`SELECT id FROM employees WHERE role = 'seller'`)).rows[0]!.id
+const sellerId = async () => (await pool.query<{ id: number }>(`SELECT id FROM employees WHERE role = 'seller'`)).rows[0]!.id
 
 beforeEach(async () => {
   await migrate()
@@ -83,31 +82,40 @@ describe('roles', () => {
 
 describe('setting a PIN', () => {
   it('the owner sets a seller PIN, which then works', async () => {
-    const res = await request(app).put(`/employees/${await sellerId()}/pin`).set(bearer(ownerToken)).send({ pin: '4321' })
+    const res = await request(app)
+      .put(`/employees/${await sellerId()}/pin`)
+      .set(bearer(ownerToken))
+      .send({ pin: '4321' })
     expect(res.status).toBe(204)
     expect((await pinLogin('4321')).status).toBe(200)
     expect((await pinLogin(DEMO_SELLER_PIN)).status).toBe(401)
   })
 
   it('refuses a PIN already used in the same store', async () => {
-    const res = await request(app).put(`/employees/${await sellerId()}/pin`).set(bearer(ownerToken)).send({ pin: DEMO_OWNER_PIN })
+    const res = await request(app)
+      .put(`/employees/${await sellerId()}/pin`)
+      .set(bearer(ownerToken))
+      .send({ pin: DEMO_OWNER_PIN })
     expect(res.status).toBe(409)
     expect(res.body.error.code).toBe('pin_taken')
   })
 
   it('allows the same PIN in another store', async () => {
     const other = (await pool.query<{ id: number }>(`INSERT INTO stores (name) VALUES ('Autre boutique') RETURNING id`)).rows[0]!.id
-    await pool.query(
-      `INSERT INTO employees (store_id, full_name, phone, password_hash, pin_hmac) VALUES ($1, 'Autre', '+50900000099', 'x', $2)`,
-      [other, pinHmac(other, DEMO_OWNER_PIN)],
-    )
+    await pool.query(`INSERT INTO employees (store_id, full_name, phone, password_hash, pin_hmac) VALUES ($1, 'Autre', '+50900000099', 'x', $2)`, [
+      other,
+      pinHmac(other, DEMO_OWNER_PIN),
+    ])
     expect((await pinLogin(DEMO_OWNER_PIN)).body.employee.role).toBe('owner')
     expect((await pinLogin(DEMO_OWNER_PIN, other)).status).toBe(200)
   })
 
   it('rejects anything but exactly 4 digits', async () => {
     for (const pin of ['123', '12345', 'abcd']) {
-      const res = await request(app).put(`/employees/${await sellerId()}/pin`).set(bearer(ownerToken)).send({ pin })
+      const res = await request(app)
+        .put(`/employees/${await sellerId()}/pin`)
+        .set(bearer(ownerToken))
+        .send({ pin })
       expect(res.status).toBe(400)
     }
   })
@@ -123,7 +131,10 @@ describe('setting a PIN', () => {
 
   it('a seller cannot set PINs', async () => {
     const seller = (await pinLogin(DEMO_SELLER_PIN)).body.token
-    const res = await request(app).put(`/employees/${await sellerId()}/pin`).set(bearer(seller)).send({ pin: '4321' })
+    const res = await request(app)
+      .put(`/employees/${await sellerId()}/pin`)
+      .set(bearer(seller))
+      .send({ pin: '4321' })
     expect(res.status).toBe(403)
   })
 })

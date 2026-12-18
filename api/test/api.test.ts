@@ -12,7 +12,11 @@ let ownerToken = ''
 
 const auth = () => ({ Authorization: `Bearer ${token}` })
 // Each sale gets a fresh id, as the till app will do. Pass clientId to resend the same sale.
-const sell = (body: object) => request(app).post('/tickets').set(auth()).send({ clientId: randomUUID(), ...body })
+const sell = (body: object) =>
+  request(app)
+    .post('/tickets')
+    .set(auth())
+    .send({ clientId: randomUUID(), ...body })
 let cashId = 0
 let cardId = 0
 const cash = (tenderedCents: number) => [{ methodId: cashId, tenderedCents }]
@@ -86,7 +90,10 @@ describe('tickets', () => {
     expect(res.status).toBe(201)
     expect(res.body.warnings).toBeUndefined()
     expect(await stockOf(7)).toBe(0)
-    await request(app).post(`/tickets/${res.body.id}/cancel`).set({ Authorization: `Bearer ${ownerToken}` }).send({ reason: 'Test' })
+    await request(app)
+      .post(`/tickets/${res.body.id}/cancel`)
+      .set({ Authorization: `Bearer ${ownerToken}` })
+      .send({ reason: 'Test' })
     expect(await stockOf(7)).toBe(0)
   })
 
@@ -101,7 +108,6 @@ describe('tickets', () => {
     expect(res.body.error.code).toBe('amount_insufficient')
   })
 
-
   it('lists tickets newest first', async () => {
     for (const quantity of [1, 2]) {
       await sell({ items: [{ productId: 7, quantity }], payments: cash(15_000) })
@@ -113,7 +119,10 @@ describe('tickets', () => {
 
 describe('cancelling a sale', () => {
   const cancel = (id: number, as: string, body: object = { reason: 'Erreur de saisie' }) =>
-    request(app).post(`/tickets/${id}/cancel`).set({ Authorization: `Bearer ${as}` }).send(body)
+    request(app)
+      .post(`/tickets/${id}/cancel`)
+      .set({ Authorization: `Bearer ${as}` })
+      .send(body)
   const sale = async () => (await sell({ items: [{ productId: 3, quantity: 4 }], payments: cash(50_000) })).body.id as number
 
   it('a seller cannot cancel, not even their own sale', async () => {
@@ -128,10 +137,12 @@ describe('cancelling a sale', () => {
     expect(res.status).toBe(200)
     expect(res.body).toMatchObject({ id, status: 'cancelled', cancelReason: 'Erreur de saisie' })
     expect(await stockOf(3)).toBe(before + 4)
-    const row = (await pool.query(
-      `SELECT t.cancelled_at IS NOT NULL AS dated, e.role FROM tickets t JOIN employees e ON e.id = t.cancelled_by WHERE t.id = $1`,
-      [id],
-    )).rows[0]
+    const row = (
+      await pool.query(
+        `SELECT t.cancelled_at IS NOT NULL AS dated, e.role FROM tickets t JOIN employees e ON e.id = t.cancelled_by WHERE t.id = $1`,
+        [id],
+      )
+    ).rows[0]
     expect(row).toEqual({ dated: true, role: 'owner' })
   })
 
@@ -167,9 +178,11 @@ describe('cancelling a sale', () => {
 describe('payments', () => {
   // 1 237,50 HTG: a total that needs cash rounding (5 HTG step in the demo store).
   const oddProduct = async () =>
-    (await pool.query<{ id: number }>(
-      `INSERT INTO products (store_id, name, price_cents, stock) SELECT id, 'Article test', 123750, 10 FROM stores RETURNING id`,
-    )).rows[0]!.id
+    (
+      await pool.query<{ id: number }>(
+        `INSERT INTO products (store_id, name, price_cents, stock) SELECT id, 'Article test', 123750, 10 FROM stores RETURNING id`,
+      )
+    ).rows[0]!.id
 
   it('lists the payment methods for the till', async () => {
     const res = await request(app).get('/payment-methods').set(auth())
@@ -193,7 +206,10 @@ describe('payments', () => {
   })
 
   it('rounds only the cash part of a mixed payment', async () => {
-    const res = await sell({ items: [{ productId: await oddProduct(), quantity: 1 }], payments: [{ methodId: cardId, amountCents: 100_000 }, ...cash(24_000)] })
+    const res = await sell({
+      items: [{ productId: await oddProduct(), quantity: 1 }],
+      payments: [{ methodId: cardId, amountCents: 100_000 }, ...cash(24_000)],
+    })
     expect(res.body).toMatchObject({ roundingCents: 250, changeCents: 0 })
   })
 
@@ -262,7 +278,10 @@ describe('report', () => {
     const sale = { items: [{ productId: 1, quantity: 2 }], payments: cash(150_000) }
     await sell(sale)
     const cancelled = await sell(sale)
-    await request(app).post(`/tickets/${cancelled.body.id}/cancel`).set({ Authorization: `Bearer ${ownerToken}` }).send({ reason: 'Test' })
+    await request(app)
+      .post(`/tickets/${cancelled.body.id}/cancel`)
+      .set({ Authorization: `Bearer ${ownerToken}` })
+      .send({ reason: 'Test' })
 
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Port-au-Prince' }).format(new Date())
     const res = await request(app).get(`/reports?from=${today}&to=${today}`).set(auth())

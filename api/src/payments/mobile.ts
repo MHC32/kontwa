@@ -83,10 +83,10 @@ intentsRouter.post('/payment-intents', async (req, res) => {
 intentsRouter.get('/payment-intents/:id', async (req, res) => {
   const { storeId } = authOf(res.locals)
   const id = z.coerce.number().int().positive().parse(req.params.id)
-  const { rows } = await pool.query(
-    'SELECT id, method_id, amount_cents, status, provider_ref FROM payment_intents WHERE id = $1 AND store_id = $2',
-    [id, storeId],
-  )
+  const { rows } = await pool.query('SELECT id, method_id, amount_cents, status, provider_ref FROM payment_intents WHERE id = $1 AND store_id = $2', [
+    id,
+    storeId,
+  ])
   if (!rows[0]) throw new HttpError(404, 'not_found', 'Paiement introuvable')
   res.json(toJson(rows[0]))
 })

@@ -11,8 +11,22 @@ export const DEMO_OWNER_PIN = '1111'
 
 // Fictional store and generic products, prices in HTG cents.
 // Barcodes start with 2: the range kept for codes a shop prints itself, so none belongs to a real brand.
-type SeedProduct = { name: string; price: number | null; stock: number; category: string; soldBy?: 'unit' | 'weight'; sku?: string; barcode?: string; tracked?: boolean }
-const CATEGORIES: Array<[string, string]> = [['Épicerie', '#d97706'], ['Boissons', '#2563eb'], ['Hygiène', '#059669'], ['Services', '#7c3aed']]
+type SeedProduct = {
+  name: string
+  price: number | null
+  stock: number
+  category: string
+  soldBy?: 'unit' | 'weight'
+  sku?: string
+  barcode?: string
+  tracked?: boolean
+}
+const CATEGORIES: Array<[string, string]> = [
+  ['Épicerie', '#d97706'],
+  ['Boissons', '#2563eb'],
+  ['Hygiène', '#059669'],
+  ['Services', '#7c3aed'],
+]
 const PRODUCTS: SeedProduct[] = [
   { name: 'Riz 5 lb', price: 75_000, stock: 40, category: 'Épicerie', sku: 'RIZ-5LB', barcode: '2000000000015' },
   { name: 'Huile 1 L', price: 45_000, stock: 25, category: 'Épicerie' },
@@ -31,11 +45,13 @@ const PRODUCTS: SeedProduct[] = [
 ]
 
 export async function seed(): Promise<void> {
-  await pool.query('TRUNCATE categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employees, stores RESTART IDENTITY CASCADE')
-  const store = await pool.query<{ id: number }>(
-    `INSERT INTO stores (name, address) VALUES ($1, $2) RETURNING id`,
-    ['Boutik Kontwa (démo)', 'Delmas 33, Port-au-Prince, Haïti'],
+  await pool.query(
+    'TRUNCATE categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employees, stores RESTART IDENTITY CASCADE',
   )
+  const store = await pool.query<{ id: number }>(`INSERT INTO stores (name, address) VALUES ($1, $2) RETURNING id`, [
+    'Boutik Kontwa (démo)',
+    'Delmas 33, Port-au-Prince, Haïti',
+  ])
   const storeId = store.rows[0]!.id
   const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10)
   const employees: Array<[string, string, string, string, number, string]> = [
@@ -56,7 +72,11 @@ export async function seed(): Promise<void> {
   )
   const categoryIds = new Map<string, number>()
   for (const [name, color] of CATEGORIES) {
-    const { rows } = await pool.query<{ id: number }>('INSERT INTO categories (store_id, name, color) VALUES ($1, $2, $3) RETURNING id', [storeId, name, color])
+    const { rows } = await pool.query<{ id: number }>('INSERT INTO categories (store_id, name, color) VALUES ($1, $2, $3) RETURNING id', [
+      storeId,
+      name,
+      color,
+    ])
     categoryIds.set(name, rows[0]!.id)
   }
   for (const p of PRODUCTS) {

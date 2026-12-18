@@ -11,12 +11,14 @@ if (!process.env.DATABASE_URL?.includes('test')) throw new Error('migrate.test.t
 
 const versions = async () =>
   (await pool.query<{ version: string }>('SELECT version FROM schema_migrations ORDER BY version')).rows.map((r) => r.version)
-const tableExists = async (name: string) =>
-  (await pool.query('SELECT to_regclass($1) AS t', [name])).rows[0].t !== null
+const tableExists = async (name: string) => (await pool.query('SELECT to_regclass($1) AS t', [name])).rows[0].t !== null
 
 let dir = ''
 // The real migrations, so the test does not need updating each time a file is added.
-const real = (await readdir(fileURLToPath(MIGRATIONS_DIR))).filter((f) => f.endsWith('.sql')).sort().map((f) => f.slice(0, -4))
+const real = (await readdir(fileURLToPath(MIGRATIONS_DIR)))
+  .filter((f) => f.endsWith('.sql'))
+  .sort()
+  .map((f) => f.slice(0, -4))
 
 beforeEach(async () => {
   await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public')

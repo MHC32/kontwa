@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { authOf, outranks, pinSchema, requireRole, type Role } from '../auth.js'
+import { authOf, outranks, pinSchema, type Role, requireRole } from '../auth.js'
 import { pool } from '../db/pool.js'
 import { HttpError } from '../http.js'
 import { pinHmac } from '../pin.js'

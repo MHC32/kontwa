@@ -1,11 +1,11 @@
 import { randomInt } from 'node:crypto'
 import { Router } from 'express'
+import type pg from 'pg'
 import { z } from 'zod'
 import { authOf, requireRole } from '../auth.js'
-import type pg from 'pg'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
-import { lineTotalCents, roundCash, type RoundingRule } from '../money.js'
+import { lineTotalCents, type RoundingRule, roundCash } from '../money.js'
 import { computeReport } from '../report.js'
 
 // Cash: the till sends what the customer handed over, the server works out what is due and the change.
@@ -24,7 +24,11 @@ const createBody = z.object({
       z.object({
         productId: z.number().int().positive(),
         // Kilograms to the gram for items sold by weight; whole units otherwise (checked per item).
-        quantity: z.number().positive().max(10_000).refine((q) => Math.abs(q * 1000 - Math.round(q * 1000)) < 1e-6, 'At most 3 decimals'),
+        quantity: z
+          .number()
+          .positive()
+          .max(10_000)
+          .refine((q) => Math.abs(q * 1000 - Math.round(q * 1000)) < 1e-6, 'At most 3 decimals'),
         unitPriceCents: z.number().int().positive().max(100_000_000).optional(), // only for items without a price
       }),
     )
@@ -45,7 +49,11 @@ const reportQuery = z.object({
 
 const TIMEZONE = 'America/Port-au-Prince'
 
-const newCode = () => `KT${Date.now().toString(36).toUpperCase()}${randomInt(36 ** 3).toString(36).toUpperCase().padStart(3, '0')}`
+const newCode = () =>
+  `KT${Date.now().toString(36).toUpperCase()}${randomInt(36 ** 3)
+    .toString(36)
+    .toUpperCase()
+    .padStart(3, '0')}`
 
 type SaleBody = z.infer<typeof createBody>
 type Ticket = {
@@ -59,10 +67,25 @@ type Ticket = {
   roundingCents: number
   changeCents: number
   items: Array<{ productId: number; quantity: number; name: string; unitPriceCents: number; lineTotalCents: number }>
-  payments: Array<{ methodId: number; name: string; kind: string; amountCents: number; tenderedCents: number | null; changeCents: number; status: string; intentId: number | null }>
+  payments: Array<{
+    methodId: number
+    name: string
+    kind: string
+    amountCents: number
+    tenderedCents: number | null
+    changeCents: number
+    status: string
+    intentId: number | null
+  }>
 }
 
-type Method = { id: number; name: string; kind: 'cash' | 'mobile' | 'card' | 'other'; rounding_step_cents: number | null; rounding_rule: RoundingRule }
+type Method = {
+  id: number
+  name: string
+  kind: 'cash' | 'mobile' | 'card' | 'other'
+  rounding_step_cents: number | null
+  rounding_rule: RoundingRule
+}
 type PaymentRow = { method: Method; amountCents: number; tenderedCents: number | null; changeCents: number; intentId: number | null }
 type Intent = { id: number; method_id: number; status: string; amount_cents: number; used: boolean }
 const FIELD_BY_KIND = { cash: 'tenderedCents', mobile: 'intentId', card: 'amountCents', other: 'amountCents' } as const
@@ -107,7 +130,13 @@ function settle(totalCents: number, input: SaleBody['payments'], methods: Map<nu
   if (cash.tenderedCents < dueCents) throw new HttpError(422, 'amount_insufficient', 'Montant reçu insuffisant')
   // Rounded down to nothing (1,50 HTG left, 5 HTG coins): no cash changes hands, so no cash line.
   if (dueCents > 0) {
-    rows.push({ method: cash.method, amountCents: dueCents, tenderedCents: cash.tenderedCents, changeCents: cash.tenderedCents - dueCents, intentId: null })
+    rows.push({
+      method: cash.method,
+      amountCents: dueCents,
+      tenderedCents: cash.tenderedCents,
+      changeCents: cash.tenderedCents - dueCents,
+      intentId: null,
+    })
   }
   return { rows, roundingCents: dueCents - leftCents }
 }
@@ -134,17 +163,26 @@ async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clie
 
 /** A resent sale must be the same sale: a reused id with other content is a bug on the till, not a retry. */
 const itemsKey = (items: Array<{ productId: number; quantity: number }>) =>
-  items.map((i) => `${i.productId}x${i.quantity}`).sort().join(',')
+  items
+    .map((i) => `${i.productId}x${i.quantity}`)
+    .sort()
+    .join(',')
 const clientIdReused = () => new HttpError(422, 'client_id_reused', 'Cet identifiant a déjà servi pour une autre opération')
 
 // ponytail: a typed price is not compared, so a resent sale with another typed price returns the first ticket.
 function assertSameSale(ticket: Ticket, body: SaleBody): Ticket {
   if (ticket.kind !== 'sale') throw clientIdReused()
   const key = (items: Array<{ productId: number; quantity: number }>) =>
-    items.map((i) => `${i.productId}x${i.quantity}`).sort().join(',')
+    items
+      .map((i) => `${i.productId}x${i.quantity}`)
+      .sort()
+      .join(',')
   // What the till sent for each payment: the cash handed over, or the amount charged.
   const paid = (payments: Array<{ methodId: number; tenderedCents?: number | null; amountCents?: number; intentId?: number | null }>) =>
-    payments.map((p) => `${p.methodId}:${p.tenderedCents ?? (p.intentId ? `intent${p.intentId}` : p.amountCents)}`).sort().join(',')
+    payments
+      .map((p) => `${p.methodId}:${p.tenderedCents ?? (p.intentId ? `intent${p.intentId}` : p.amountCents)}`)
+      .sort()
+      .join(',')
   if (key(ticket.items) !== key(body.items) || paid(ticket.payments) !== paid(body.payments)) {
     throw clientIdReused()
   }
@@ -160,8 +198,14 @@ function assertSameRefund(ticket: Ticket, saleId: number, body: RefundBody): Tic
 const isDuplicateSale = (error: unknown) => (error as { constraint?: string }).constraint === 'tickets_store_client_key'
 
 type SaleProduct = {
-  id: number; name: string; price_cents: number | null; cost_cents: number | null
-  stock: number; track_stock: boolean; sold_by: 'unit' | 'weight'; archived: boolean
+  id: number
+  name: string
+  price_cents: number | null
+  cost_cents: number | null
+  stock: number
+  track_stock: boolean
+  sold_by: 'unit' | 'weight'
+  archived: boolean
 }
 
 /** An item with a price sells at that price; an item without one sells at the price typed at the till. */
@@ -347,10 +391,10 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
 
   const [status, ticket] = await withTransaction(async (db) => {
     // Locking the sale makes two refunds of it wait for each other, so together they never exceed it.
-    const { rows } = await db.query<{ status: string; kind: string }>(
-      'SELECT status, kind FROM tickets WHERE id = $1 AND store_id = $2 FOR UPDATE',
-      [saleId, storeId],
-    )
+    const { rows } = await db.query<{ status: string; kind: string }>('SELECT status, kind FROM tickets WHERE id = $1 AND store_id = $2 FOR UPDATE', [
+      saleId,
+      storeId,
+    ])
     const sale = rows[0]
     if (!sale) throw new HttpError(404, 'ticket_not_found', 'Ticket introuvable')
     if (sale.kind !== 'sale' || sale.status !== 'completed') {
@@ -358,7 +402,14 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
     }
 
     // What is still refundable per product: sold, minus what earlier refunds already paid back.
-    const { rows: lines } = await db.query<{ product_id: number; name: string; unit_price_cents: number; cost_cents: number | null; sold_by: string; left: number }>(
+    const { rows: lines } = await db.query<{
+      product_id: number
+      name: string
+      unit_price_cents: number
+      cost_cents: number | null
+      sold_by: string
+      left: number
+    }>(
       `SELECT ti.product_id, ti.name, ti.unit_price_cents, ti.cost_cents, p.sold_by,
               (ti.quantity - coalesce((SELECT sum(ri.quantity) FROM ticket_items ri JOIN tickets r ON r.id = ri.ticket_id
                                        WHERE r.refund_of = $1 AND r.status = 'completed' AND ri.product_id = ti.product_id), 0))::float AS left
@@ -371,7 +422,11 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
       const line = byProduct.get(item.productId)
       // Compared in grams (whole thousandths): 0,75 − 0,25 − 0,5 is exactly 0, not 1e-17.
       if (!line || Math.round(item.quantity * 1000) > Math.round(line.left * 1000)) {
-        throw new HttpError(422, 'refund_exceeds_sale', `On ne peut pas rembourser plus que vendu (produit ${item.productId}, reste ${line?.left ?? 0})`)
+        throw new HttpError(
+          422,
+          'refund_exceeds_sale',
+          `On ne peut pas rembourser plus que vendu (produit ${item.productId}, reste ${line?.left ?? 0})`,
+        )
       }
       if (line.sold_by === 'unit' && !Number.isInteger(item.quantity)) {
         throw new HttpError(422, 'quantity_not_whole', `${line.name} se rembourse à l’unité`)
@@ -398,16 +453,27 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
       [body.clientId, newCode(), storeId, employeeId, totalCents, amountCents - totalCents, saleId],
     )
     const refundId = created[0]!.id
-    await db.query(
-      `INSERT INTO payments (ticket_id, method_id, method_name, kind, amount_cents) VALUES ($1, $2, $3, $4, $5)`,
-      [refundId, method.id, method.name, method.kind, amountCents],
-    )
+    await db.query(`INSERT INTO payments (ticket_id, method_id, method_name, kind, amount_cents) VALUES ($1, $2, $3, $4, $5)`, [
+      refundId,
+      method.id,
+      method.name,
+      method.kind,
+      amountCents,
+    ])
     for (const item of body.items) {
       const line = byProduct.get(item.productId)!
       await db.query(
         `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity, cost_cents, line_total_cents)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [refundId, item.productId, line.name, line.unit_price_cents, item.quantity, line.cost_cents, lineTotalCents(line.unit_price_cents, item.quantity)],
+        [
+          refundId,
+          item.productId,
+          line.name,
+          line.unit_price_cents,
+          item.quantity,
+          line.cost_cents,
+          lineTotalCents(line.unit_price_cents, item.quantity),
+        ],
       )
       await db.query('UPDATE products SET stock = stock + $1 WHERE id = $2 AND track_stock', [item.quantity, item.productId])
     }

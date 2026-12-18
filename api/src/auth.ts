@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs'
-import { Router, type RequestHandler } from 'express'
+import { type RequestHandler, Router } from 'express'
 import jwt from 'jsonwebtoken'
 import { z } from 'zod'
 import { config } from './config.js'
@@ -22,8 +22,7 @@ const loginBody = z.object({
 export const pinSchema = z.string().regex(/^\d{4}$/, 'PIN = 4 chiffres')
 const pinBody = z.object({ storeId: z.number().int().positive(), pin: pinSchema })
 
-const sign = (employeeId: number, expiresIn: '7d' | '12h') =>
-  jwt.sign({ employeeId } satisfies TokenPayload, config.jwtSecret, { expiresIn })
+const sign = (employeeId: number, expiresIn: '7d' | '12h') => jwt.sign({ employeeId } satisfies TokenPayload, config.jwtSecret, { expiresIn })
 
 export const authRouter = Router()
 
@@ -49,10 +48,7 @@ authRouter.post('/pin', async (req, res) => {
   const { storeId, pin } = pinBody.parse(req.body)
   const clientKey = req.ip ?? 'unknown' // ponytail: per IP; switch to a registered device id when devices exist
 
-  const locked = await pool.query(
-    'SELECT 1 FROM pin_attempts WHERE store_id = $1 AND client_key = $2 AND locked_until > now()',
-    [storeId, clientKey],
-  )
+  const locked = await pool.query('SELECT 1 FROM pin_attempts WHERE store_id = $1 AND client_key = $2 AND locked_until > now()', [storeId, clientKey])
   if (locked.rowCount) throw new HttpError(429, 'too_many_attempts', 'Trop d’essais, réessayez dans 5 minutes')
 
   const { rows } = await pool.query<{ id: number; full_name: string; role: Role; status: string }>(
@@ -87,12 +83,11 @@ export const requireAuth: RequestHandler = async (req, res, next) => {
   } catch {
     throw new HttpError(401, 'unauthenticated', 'Session expirée, reconnectez-vous')
   }
-  const { rows } = await pool.query<{ store_id: number; role: Role; status: string }>(
-    'SELECT store_id, role, status FROM employees WHERE id = $1',
-    [employeeId],
-  )
+  const { rows } = await pool.query<{ store_id: number; role: Role; status: string }>('SELECT store_id, role, status FROM employees WHERE id = $1', [
+    employeeId,
+  ])
   const employee = rows[0]
-  if (!employee || employee.status !== 'active') throw new HttpError(403, 'inactive', 'Ce compte est désactivé')
+  if (employee?.status !== 'active') throw new HttpError(403, 'inactive', 'Ce compte est désactivé')
   res.locals.auth = { employeeId, storeId: employee.store_id, role: employee.role } satisfies Auth
   next()
 }
