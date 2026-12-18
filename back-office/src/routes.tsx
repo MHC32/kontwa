@@ -1,6 +1,9 @@
 import { Loader2 } from 'lucide-react'
 import { Navigate } from 'react-router'
 import { useMe } from './auth/session'
+import { CategoriesPage } from './catalog/CategoriesPage'
+import { ItemPage } from './catalog/ItemPage'
+import { ItemsPage } from './catalog/ItemsPage'
 import { AppShell } from './layout/AppShell'
 import { ComingSoon } from './pages/ComingSoon'
 import { LoginPage } from './pages/LoginPage'
@@ -30,7 +33,10 @@ export const routes = [
       { index: true, lazy: () => import('./dashboard/DashboardPage').then((m) => ({ Component: m.DashboardPage })) },
       { path: 'tickets', element: <TicketsPage /> },
       { path: 'tickets/:id', element: <TicketPage /> },
-      { path: 'articles', element: <ComingSoon title="Articles" lot="lot 3" /> },
+      { path: 'articles', element: <ItemsPage /> },
+      { path: 'articles/categories', element: <CategoriesPage /> },
+      { path: 'articles/nouveau', element: <ItemPage /> },
+      { path: 'articles/:id', element: <ItemPage /> },
       { path: 'employes', element: <ComingSoon title="Employés" lot="lot 4" /> },
       { path: 'reglages', element: <ComingSoon title="Réglages" lot="lot 5" /> },
       { path: '*', element: <Navigate to="/" replace /> },

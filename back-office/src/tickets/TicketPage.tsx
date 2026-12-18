@@ -1,17 +1,16 @@
 import { ArrowLeft } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 import { formatDateTime, formatHtg, formatQuantity } from '../lib/format'
+import { useBack } from '../ui/useBack'
 import { CancelDialog, RefundDialog } from './dialogs'
 import { StatusBadge } from './StatusBadge'
 import { type Ticket, useTicket } from './tickets'
 
 export function TicketPage() {
   const { id = '' } = useParams()
-  const navigate = useNavigate()
   const ticket = useTicket(id)
-  // Back keeps the filters of the list; a ticket opened from a link has no list behind it.
-  const back = () => (window.history.state?.idx > 0 ? navigate(-1) : navigate('/tickets'))
+  const back = useBack('/tickets')
 
   return (
     <section>

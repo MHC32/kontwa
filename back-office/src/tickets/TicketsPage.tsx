@@ -1,8 +1,8 @@
-import { Download, Search } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Download } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 import { formatDateTime, formatHtg } from '../lib/format'
 import { PERIODS, periodRange } from '../lib/period'
+import { Filter, LoadMore, SearchBox } from '../ui/fields'
 import { StatusBadge } from './StatusBadge'
 import { type TicketRow, useEmployees, usePaymentMethods, useTickets } from './tickets'
 
@@ -47,27 +47,7 @@ export function TicketsPage() {
       <h1 className="font-semibold text-3xl">Tickets</h1>
 
       <div className="mt-7 flex flex-wrap items-center justify-between gap-4">
-        <search className="w-full sm:w-80">
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              set('search', String(new FormData(event.currentTarget).get('search')).trim())
-            }}
-            className="relative"
-          >
-            <Search className="absolute top-1/2 left-4 size-5 -translate-y-1/2 text-muted" aria-hidden="true" />
-            <input
-              key={search}
-              type="search"
-              name="search"
-              defaultValue={search}
-              maxLength={40}
-              aria-label="Rechercher un code de ticket"
-              placeholder="Code du ticket, puis Entrée"
-              className="w-full rounded-lg border border-border bg-surface py-3 pr-4 pl-12 text-sm outline-none focus:border-primary"
-            />
-          </form>
-        </search>
+        <SearchBox value={search} onSearch={(v) => set('search', v)} label="Rechercher un code de ticket" placeholder="Code du ticket, puis Entrée" />
         {!search && (
           <a
             href={`/api/store/tickets.csv?${filters}`}
@@ -130,16 +110,7 @@ export function TicketsPage() {
             {tickets.error.message}
           </p>
         )}
-        {tickets.hasNextPage && (
-          <button
-            type="button"
-            onClick={() => tickets.fetchNextPage()}
-            disabled={tickets.isFetchingNextPage}
-            className="mx-auto mt-6 block rounded-lg border border-border px-5 py-2.5 font-medium text-sm hover:border-primary disabled:opacity-50"
-          >
-            {tickets.isFetchingNextPage ? 'Chargement…' : 'Afficher plus'}
-          </button>
-        )}
+        <LoadMore query={tickets} />
       </div>
     </section>
   )
@@ -182,23 +153,5 @@ function TicketsTable({ rows }: { rows: TicketRow[] }) {
         ))}
       </tbody>
     </table>
-  )
-}
-
-type FilterProps = { label: string; value: string; onChange: (value: string) => void; disabled?: boolean; children: ReactNode }
-
-function Filter({ label, value, onChange, disabled, children }: FilterProps) {
-  return (
-    <label className="block text-muted text-sm">
-      {label}
-      <select
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        disabled={disabled}
-        className="mt-2 block w-full rounded-lg border border-border bg-surface px-3 py-3 text-text outline-none focus:border-primary disabled:opacity-60"
-      >
-        {children}
-      </select>
-    </label>
   )
 }
