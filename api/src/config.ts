@@ -16,4 +16,6 @@ export const config = {
   port: Number(process.env.PORT ?? 3000),
   databaseUrl: required('DATABASE_URL', 'postgres:///kontwa'),
   jwtSecret: required('JWT_SECRET', 'dev-only-secret'),
+  // Separate from JWT_SECRET: rotating the token secret must not invalidate every PIN.
+  pinSecret: required('PIN_SECRET', 'dev-only-pin-secret'),
 }

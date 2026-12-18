@@ -1,9 +1,13 @@
 import bcrypt from 'bcryptjs'
+import { pinHmac } from '../pin.js'
 import { pool } from './pool.js'
 
 export const DEMO_EMAIL = 'demo@kontwa.app'
 export const DEMO_PHONE = '+50900000000'
 export const DEMO_PASSWORD = 'kontwa-demo'
+export const DEMO_SELLER_PIN = '2222'
+export const DEMO_OWNER_EMAIL = 'patron@kontwa.app'
+export const DEMO_OWNER_PIN = '1111'
 
 // Fictional store and generic products, prices in HTG cents.
 const PRODUCTS: Array<[string, number, number]> = [
@@ -22,17 +26,24 @@ const PRODUCTS: Array<[string, number, number]> = [
 ]
 
 export async function seed(): Promise<void> {
-  await pool.query('TRUNCATE ticket_items, tickets, products, employees, stores RESTART IDENTITY CASCADE')
+  await pool.query('TRUNCATE pin_attempts, ticket_items, tickets, products, employees, stores RESTART IDENTITY CASCADE')
   const store = await pool.query<{ id: number }>(
     `INSERT INTO stores (name, address) VALUES ($1, $2) RETURNING id`,
     ['Boutik Kontwa (démo)', 'Delmas 33, Port-au-Prince, Haïti'],
   )
   const storeId = store.rows[0]!.id
-  await pool.query(
-    `INSERT INTO employees (store_id, full_name, email, phone, password_hash, address, commission_rate)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [storeId, 'Vendeur Démo', DEMO_EMAIL, DEMO_PHONE, await bcrypt.hash(DEMO_PASSWORD, 10), 'Pétion-Ville, Haïti', 5],
-  )
+  const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10)
+  const employees: Array<[string, string, string, string, number, string]> = [
+    ['Vendeur Démo', DEMO_EMAIL, DEMO_PHONE, 'seller', 5, DEMO_SELLER_PIN],
+    ['Patronne Démo', DEMO_OWNER_EMAIL, '+50900000001', 'owner', 0, DEMO_OWNER_PIN],
+  ]
+  for (const [fullName, email, phone, role, commission, pin] of employees) {
+    await pool.query(
+      `INSERT INTO employees (store_id, full_name, email, phone, password_hash, address, commission_rate, role, pin_hmac)
+       VALUES ($1, $2, $3, $4, $5, 'Pétion-Ville, Haïti', $6, $7, $8)`,
+      [storeId, fullName, email, phone, passwordHash, commission, role, pinHmac(storeId, pin)],
+    )
+  }
   for (const [name, price, stock] of PRODUCTS) {
     await pool.query('INSERT INTO products (store_id, name, price_cents, stock) VALUES ($1, $2, $3, $4)', [storeId, name, price, stock])
   }

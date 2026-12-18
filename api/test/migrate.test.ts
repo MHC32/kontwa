@@ -1,4 +1,4 @@
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,6 +15,8 @@ const tableExists = async (name: string) =>
   (await pool.query('SELECT to_regclass($1) AS t', [name])).rows[0].t !== null
 
 let dir = ''
+// The real migrations, so the test does not need updating each time a file is added.
+const real = (await readdir(fileURLToPath(MIGRATIONS_DIR))).filter((f) => f.endsWith('.sql')).sort().map((f) => f.slice(0, -4))
 
 beforeEach(async () => {
   await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public')
@@ -33,28 +35,29 @@ afterAll(async () => {
 describe('migrate', () => {
   it('applies the initial migration on an empty database', async () => {
     await migrate()
-    expect(await versions()).toEqual(['0001_initial'])
+    expect(real[0]).toBe('0001_initial')
+    expect(await versions()).toEqual(real)
     expect(await tableExists('tickets')).toBe(true)
   })
 
   it('does nothing the second time', async () => {
     await migrate()
     await migrate()
-    expect(await versions()).toEqual(['0001_initial'])
+    expect(await versions()).toEqual(real)
   })
 
   it('applies a new file once, in order', async () => {
-    await writeFile(join(dir, '0002_probe.sql'), 'CREATE TABLE probe (id int);')
+    await writeFile(join(dir, '9999_probe.sql'), 'CREATE TABLE probe (id int);')
     await migrate(dir)
     await migrate(dir)
-    expect(await versions()).toEqual(['0001_initial', '0002_probe'])
+    expect(await versions()).toEqual([...real, '9999_probe'])
     expect(await tableExists('probe')).toBe(true)
   })
 
   it('rolls back a failing migration entirely and does not record it', async () => {
-    await writeFile(join(dir, '0002_broken.sql'), 'CREATE TABLE half (id int); SELECT no_such_function();')
+    await writeFile(join(dir, '9999_broken.sql'), 'CREATE TABLE half (id int); SELECT no_such_function();')
     await expect(migrate(dir)).rejects.toThrow()
-    expect(await versions()).toEqual(['0001_initial'])
+    expect(await versions()).toEqual(real)
     expect(await tableExists('half')).toBe(false)
   })
 })
