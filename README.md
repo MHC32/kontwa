@@ -1,0 +1,72 @@
+# Kontwa
+
+Point of sale for small shops in Haiti: a till app, a back-office for the owner, and the API behind both.
+Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
+database or by a test, not by hope.
+
+> Status: the **API is complete** (105 tests). The **back-office** is in progress. The till app comes next.
+
+## Why it is not a generic POS
+
+| Local reality | What Kontwa does |
+|---|---|
+| Prices in gourdes, no coins below 5 HTG in daily use | Money is stored as **integer cents**; the cash part of a payment is **rounded to the coins in circulation** (configurable step and rule), and the difference is recorded on the ticket |
+| Mobile money (MonCash) is a main payment method | **"Payment first, ticket second"**: the till creates a payment intent, the provider confirms it through an **HMAC-signed callback**, and only an accepted intent can pay a ticket, once |
+| Unstable connections, a till may resend a sale | Every sale carries a **client-generated id**: a resent sale returns the same ticket and never sells twice, even when two copies arrive at the same moment |
+| Rice, sugar and charcoal sold by weight | Quantities to the gram (`numeric(12,3)`), each line rounded to the cent with integer arithmetic |
+| A seller could pocket cash by deleting a sale | A sale is **never deleted**: only a manager can cancel it (who, when, why, enforced by a `CHECK` constraint) or refund it as a new linked ticket |
+
+## Architecture
+
+```
+till app (step 3) ──Bearer token (PIN)──┐
+                                        ├──> API (Express 5, TypeScript) ──> PostgreSQL
+back-office (React) ──session cookie────┘        │
+                                                 └── mobile money provider (simulator today)
+```
+
+- `api/`: Express 5, `pg` (plain SQL, no ORM), zod validation, numbered SQL migrations run in one transaction each.
+- `back-office/`: Vite, React, TypeScript (in progress).
+
+### Engineering choices worth a look
+- **Concurrency**: stock, refunds and mobile payments are checked **under row locks** (`SELECT ... FOR UPDATE`) inside the transaction that uses them; unique constraints act as the last line of defence.
+- **Roles re-read on every request**: the token only says *who* you are; role and status come from the database, so a demotion or a deactivation applies at the next request.
+- **PIN codes** are stored as an HMAC (not bcrypt) so the database can enforce one PIN per person per shop; repeated failures lock the client out for 5 minutes.
+- **Migrations are tested with data**: the migrations that rewrite existing rows (`0004`, `0006`, `0009`) each have a test that loads data in the old shape and checks the result.
+- **Refunds and costs keep history**: a ticket line copies the price and the cost of the day of the sale, so margins and refunds stay right when prices change.
+
+## Run it locally
+
+Requirements: Node.js 20+, and PostgreSQL 15+ (or Docker).
+
+```bash
+docker compose up -d            # PostgreSQL with the kontwa and kontwa_test databases
+cd api
+cp .env.example .env
+npm ci
+npm run db:migrate
+npm run db:seed                 # fictional shop, products and staff
+npm run dev                     # http://localhost:3000
+```
+
+Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.app`, password `kontwa-demo`.
+
+## Quality checks
+
+```bash
+cd api
+npm test           # 105 tests, against the kontwa_test database
+npm run typecheck
+npm run lint       # Biome
+```
+
+The same checks run on every push in GitHub Actions, against a PostgreSQL service.
+
+## Known limits (marked `ponytail:` in the code)
+- Mobile money refunds are refused: payouts are not implemented yet; refunds go back in cash.
+- The mobile money provider is a simulator; a MonCash sandbox provider is planned once sandbox credentials are available.
+- PIN lockout is keyed per IP until registered devices exist.
+
+## Credits
+- Back-office interface based on the **Banking web App UI Kit** by [UIHUT](https://uihut.com), used under the UIHUT licence. The kit files are not part of this repository.
+- All shop data, names and barcodes are fictional (barcodes use the in-store `2` prefix range).
