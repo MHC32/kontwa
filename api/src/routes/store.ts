@@ -54,6 +54,15 @@ storeRouter.get('/categories', async (_req, res) => {
   res.json({ categories: rows })
 })
 
+// Names and roles for the back-office filters; contact details and secrets stay out.
+storeRouter.get('/employees', requireRole('manager'), async (_req, res) => {
+  const { storeId } = authOf(res.locals)
+  const { rows } = await pool.query('SELECT id, full_name AS "fullName", role, status FROM employees WHERE store_id = $1 ORDER BY full_name', [
+    storeId,
+  ])
+  res.json({ employees: rows })
+})
+
 // What the till shows as payment buttons.
 storeRouter.get('/payment-methods', async (_req, res) => {
   const { storeId } = authOf(res.locals)

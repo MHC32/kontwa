@@ -2,18 +2,13 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { authOf, requireRole } from '../auth.js'
 import { pool } from '../db/pool.js'
-import { HttpError } from '../http.js'
+import { DAY_MS, dayMs, periodDays, TIMEZONE } from '../period.js'
 
 export const reportsRouter = Router()
 
-const TIMEZONE = 'America/Port-au-Prince'
-const MAX_DAYS = 366
-
 const summaryQuery = z.object({ from: z.iso.date(), to: z.iso.date() })
 
-const DAY_MS = 86_400_000
 const toDay = (ms: number) => new Date(ms).toISOString().slice(0, 10)
-const dayMs = (day: string) => Date.parse(`${day}T00:00:00Z`)
 
 // The period bounds, as calendar days in Haiti, inclusive on both ends. $2 = from, $3 = to, $4 = time zone.
 const IN_PERIOD = `t.created_at >= ($2::date)::timestamp AT TIME ZONE $4 AND t.created_at < ($3::date + 1)::timestamp AT TIME ZONE $4`
@@ -70,9 +65,7 @@ async function totals(storeId: number, from: string, to: string) {
 reportsRouter.get('/reports/summary', requireRole('manager'), async (req, res) => {
   const { storeId } = authOf(res.locals)
   const { from, to } = summaryQuery.parse(req.query)
-  const days = (dayMs(to) - dayMs(from)) / DAY_MS + 1
-  if (days < 1) throw new HttpError(400, 'invalid_range', 'La date de début doit précéder la date de fin')
-  if (days > MAX_DAYS) throw new HttpError(400, 'range_too_long', `Choisissez une période d’au plus ${MAX_DAYS} jours`)
+  const days = periodDays(from, to)
   const params = [storeId, from, to, TIMEZONE]
 
   const [current, previous, payments, series, topProducts, stockAlerts] = await Promise.all([

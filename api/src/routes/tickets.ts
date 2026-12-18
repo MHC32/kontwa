@@ -6,6 +6,7 @@ import { authOf, requireRole } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
 import { lineTotalCents, type RoundingRule, roundCash } from '../money.js'
+import { TIMEZONE } from '../period.js'
 import { computeReport } from '../report.js'
 
 // Cash: the till sends what the customer handed over, the server works out what is due and the change.
@@ -46,8 +47,6 @@ const reportQuery = z.object({
   from: z.iso.date(),
   to: z.iso.date(),
 })
-
-const TIMEZONE = 'America/Port-au-Prince'
 
 const newCode = () =>
   `KT${Date.now().toString(36).toUpperCase()}${randomInt(36 ** 3)

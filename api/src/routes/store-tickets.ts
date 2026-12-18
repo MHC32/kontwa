@@ -1,0 +1,114 @@
+import { Router } from 'express'
+import { z } from 'zod'
+import { authOf, requireRole } from '../auth.js'
+import { pool } from '../db/pool.js'
+import { HttpError } from '../http.js'
+import { periodDays, TIMEZONE } from '../period.js'
+
+// The back-office view of tickets: the whole store. The till's own list stays in tickets.ts.
+export const storeTicketsRouter = Router()
+
+const id = z.coerce.number().int().positive()
+const filters = z.object({
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  type: z.enum(['sale', 'refund', 'cancelled']).optional(),
+  employeeId: id.optional(),
+  methodId: id.optional(),
+  search: z.string().trim().min(1).max(40).optional(), // part of the code printed on the receipt
+})
+type Filters = z.infer<typeof filters>
+const listQuery = filters.extend({ before: id.optional(), limit: z.coerce.number().int().min(1).max(100).default(25) })
+
+const WHERE = `t.store_id = $1
+  AND ($2::date IS NULL OR t.created_at >= ($2::date)::timestamp AT TIME ZONE $8)
+  AND ($3::date IS NULL OR t.created_at < ($3::date + 1)::timestamp AT TIME ZONE $8)
+  AND ($4::text IS NULL OR CASE WHEN t.status = 'cancelled' THEN 'cancelled' ELSE t.kind END = $4)
+  AND ($5::int IS NULL OR t.employee_id = $5)
+  AND ($6::int IS NULL OR EXISTS (SELECT 1 FROM payments p WHERE p.ticket_id = t.id AND p.method_id = $6))
+  AND ($7::text IS NULL OR t.code ILIKE $7)`
+
+function whereParams(storeId: number, f: Filters) {
+  if (!f.from !== !f.to) throw new HttpError(400, 'invalid_range', 'Donnez une date de début et une date de fin')
+  if (f.from && f.to) periodDays(f.from, f.to)
+  const pattern = f.search ? `%${f.search.replace(/[\\%_]/g, '\\$&')}%` : null
+  return [storeId, f.from ?? null, f.to ?? null, f.type ?? null, f.employeeId ?? null, f.methodId ?? null, pattern, TIMEZONE]
+}
+
+const REFUNDED = `(SELECT coalesce(sum(r.total_cents), 0)::int FROM tickets r WHERE r.refund_of = t.id AND r.status = 'completed')`
+
+storeTicketsRouter.get('/store/tickets', requireRole('manager'), async (req, res) => {
+  const { storeId } = authOf(res.locals)
+  const { before, limit, ...f } = listQuery.parse(req.query)
+  // The cursor is a place in time (created_at, id), not a page number: a sale made meanwhile shifts nothing.
+  const { rows } = await pool.query(
+    `SELECT t.id, t.code, t.kind, t.status, t.total_cents AS "totalCents", t.created_at AS "createdAt",
+            e.full_name AS "employeeName", ${REFUNDED} AS "refundedCents",
+            ARRAY(SELECT p.method_name FROM payments p WHERE p.ticket_id = t.id ORDER BY p.id) AS methods
+     FROM tickets t JOIN employees e ON e.id = t.employee_id
+     WHERE ${WHERE}
+       AND ($9::int IS NULL OR (t.created_at, t.id) < (SELECT c.created_at, c.id FROM tickets c WHERE c.id = $9 AND c.store_id = $1))
+     ORDER BY t.created_at DESC, t.id DESC LIMIT $10`,
+    [...whereParams(storeId, f), before ?? null, limit + 1], // one more than asked: is there a next page?
+  )
+  const tickets = rows.slice(0, limit)
+  res.json({ tickets, nextBefore: rows.length > limit ? tickets.at(-1).id : null })
+})
+
+/** One CSV cell. A leading = + - @ would run as a formula in a spreadsheet: a quote in front makes it text. */
+function cell(text: string): string {
+  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text
+  return /[;"\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
+}
+
+storeTicketsRouter.get('/store/tickets.csv', requireRole('manager'), async (req, res) => {
+  const { storeId } = authOf(res.locals)
+  const f = filters.required({ from: true, to: true }).parse(req.query)
+  // ponytail: built in memory; stream it if a store ever has hundreds of thousands of tickets a year.
+  const { rows } = await pool.query<{ code: string; day: string; time: string; type: string; employee: string; methods: string; total: number }>(
+    `SELECT t.code, to_char(t.created_at AT TIME ZONE $8, 'YYYY-MM-DD') AS day, to_char(t.created_at AT TIME ZONE $8, 'HH24:MI') AS time,
+            CASE WHEN t.status = 'cancelled' THEN 'Annulée' WHEN t.kind = 'refund' THEN 'Remboursement' ELSE 'Vente' END AS type,
+            e.full_name AS employee,
+            array_to_string(ARRAY(SELECT p.method_name FROM payments p WHERE p.ticket_id = t.id ORDER BY p.id), ' + ') AS methods,
+            CASE WHEN t.kind = 'refund' THEN -t.total_cents ELSE t.total_cents END AS total
+     FROM tickets t JOIN employees e ON e.id = t.employee_id
+     WHERE ${WHERE} ORDER BY t.created_at, t.id`,
+    whereParams(storeId, f),
+  )
+  const lines = rows.map((r) =>
+    [cell(r.code), r.day, r.time, r.type, cell(r.employee), cell(r.methods), (r.total / 100).toFixed(2).replace('.', ',')].join(';'),
+  )
+  // Semicolons, decimal commas and a BOM: what a French spreadsheet opens correctly with a double click.
+  res.attachment(`tickets-${f.from}-${f.to}.csv`).type('text/csv')
+  res.send(`\uFEFF${['Code;Date;Heure;Type;Vendeur;Paiement;Total HTG', ...lines, ''].join('\r\n')}`)
+})
+
+storeTicketsRouter.get('/tickets/:id', requireRole('manager'), async (req, res) => {
+  const { storeId } = authOf(res.locals)
+  const { rows } = await pool.query(
+    `SELECT t.id, t.code, t.kind, t.status, t.created_at AS "createdAt", t.total_cents AS "totalCents", t.rounding_cents AS "roundingCents",
+            e.full_name AS "employeeName", ${REFUNDED} AS "refundedCents",
+            t.cancelled_at AS "cancelledAt", t.cancel_reason AS "cancelReason", c.full_name AS "cancelledByName",
+            (SELECT json_build_object('id', s.id, 'code', s.code) FROM tickets s WHERE s.id = t.refund_of) AS "refundOf",
+            (SELECT coalesce(json_agg(json_build_object('id', r.id, 'code', r.code, 'createdAt', r.created_at, 'totalCents', r.total_cents)
+                                      ORDER BY r.created_at, r.id), '[]')
+             FROM tickets r WHERE r.refund_of = t.id) AS refunds,
+            -- "refundable" guides the screen; POST /tickets/:id/refund checks it again under a lock.
+            (SELECT coalesce(json_agg(json_build_object(
+                      'productId', i.product_id, 'name', i.name, 'quantity', i.quantity::float, 'unitPriceCents', i.unit_price_cents,
+                      'lineTotalCents', i.line_total_cents, 'soldBy', p.sold_by,
+                      'refundable', CASE WHEN t.kind = 'sale' AND t.status = 'completed' THEN
+                        (i.quantity - coalesce((SELECT sum(ri.quantity) FROM ticket_items ri JOIN tickets r ON r.id = ri.ticket_id
+                                                WHERE r.refund_of = t.id AND r.status = 'completed' AND ri.product_id = i.product_id), 0))::float
+                        ELSE 0 END) ORDER BY i.product_id), '[]')
+             FROM ticket_items i JOIN products p ON p.id = i.product_id WHERE i.ticket_id = t.id) AS items,
+            (SELECT coalesce(json_agg(json_build_object('id', p.id, 'name', p.method_name, 'kind', p.kind, 'amountCents', p.amount_cents,
+                                                        'tenderedCents', p.tendered_cents, 'changeCents', p.change_cents) ORDER BY p.id), '[]')
+             FROM payments p WHERE p.ticket_id = t.id) AS payments
+     FROM tickets t JOIN employees e ON e.id = t.employee_id LEFT JOIN employees c ON c.id = t.cancelled_by
+     WHERE t.id = $1 AND t.store_id = $2`,
+    [id.parse(req.params.id), storeId],
+  )
+  if (!rows[0]) throw new HttpError(404, 'ticket_not_found', 'Ticket introuvable')
+  res.json(rows[0])
+})
