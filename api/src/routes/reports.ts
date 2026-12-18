@@ -1,0 +1,132 @@
+import { Router } from 'express'
+import { z } from 'zod'
+import { authOf, requireRole } from '../auth.js'
+import { pool } from '../db/pool.js'
+import { HttpError } from '../http.js'
+
+export const reportsRouter = Router()
+
+const TIMEZONE = 'America/Port-au-Prince'
+const MAX_DAYS = 366
+
+const summaryQuery = z.object({ from: z.iso.date(), to: z.iso.date() })
+
+const DAY_MS = 86_400_000
+const toDay = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+const dayMs = (day: string) => Date.parse(`${day}T00:00:00Z`)
+
+// The period bounds, as calendar days in Haiti, inclusive on both ends. $2 = from, $3 = to, $4 = time zone.
+const IN_PERIOD = `t.created_at >= ($2::date)::timestamp AT TIME ZONE $4 AND t.created_at < ($3::date + 1)::timestamp AT TIME ZONE $4`
+// A refund ticket counts against the money: +1 for a sale, -1 for a refund.
+const SIGN = `CASE WHEN t.kind = 'sale' THEN 1 ELSE -1 END`
+
+/** Sales, refunds, cost and profit of the whole store for one period. */
+async function totals(storeId: number, from: string, to: string) {
+  const { rows } = await pool.query<Record<string, string>>(
+    `WITH t AS (SELECT * FROM tickets t WHERE t.store_id = $1 AND ${IN_PERIOD}),
+          done AS (SELECT * FROM t WHERE status = 'completed'),
+          lines AS (
+            SELECT CASE WHEN done.kind = 'sale' THEN 1 ELSE -1 END AS sign, i.*
+            FROM ticket_items i JOIN done ON done.id = i.ticket_id
+          )
+     SELECT
+       (SELECT count(*) FROM done WHERE kind = 'sale') AS sales,
+       (SELECT count(*) FROM done WHERE kind = 'refund') AS refunds,
+       (SELECT count(*) FROM t WHERE kind = 'sale' AND status = 'cancelled') AS cancelled,
+       (SELECT coalesce(sum(total_cents), 0) FROM done WHERE kind = 'sale') AS gross,
+       (SELECT coalesce(sum(total_cents), 0) FROM done WHERE kind = 'refund') AS refunded,
+       -- Cost was copied on each line at the time of the sale: a later price change does not rewrite the past.
+       (SELECT coalesce(sum(sign * round(cost_cents * quantity)), 0) FROM lines WHERE cost_cents IS NOT NULL) AS cost,
+       (SELECT coalesce(sum(sign * line_total_cents), 0) FROM lines WHERE cost_cents IS NULL) AS uncosted`,
+    [storeId, from, to, TIMEZONE],
+  )
+  const r = rows[0]!
+  const [saleCount, grossCents, refundedCents, costCents, uncostedCents] = [r.sales, r.gross, r.refunded, r.cost, r.uncosted].map(Number) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+  ]
+  const netCents = grossCents - refundedCents
+  return {
+    from,
+    to,
+    grossCents,
+    refundedCents,
+    netCents,
+    costCents,
+    // Profit only on lines whose cost is known; uncostedCents says how much of the sales it leaves out.
+    profitCents: netCents - uncostedCents - costCents,
+    uncostedCents,
+    saleCount,
+    refundCount: Number(r.refunds),
+    cancelledCount: Number(r.cancelled),
+    averageSaleCents: saleCount ? Math.round(grossCents / saleCount) : 0,
+  }
+}
+
+// The owner's dashboard: one call, every figure for the period and the one before it.
+reportsRouter.get('/reports/summary', requireRole('manager'), async (req, res) => {
+  const { storeId } = authOf(res.locals)
+  const { from, to } = summaryQuery.parse(req.query)
+  const days = (dayMs(to) - dayMs(from)) / DAY_MS + 1
+  if (days < 1) throw new HttpError(400, 'invalid_range', 'La date de début doit précéder la date de fin')
+  if (days > MAX_DAYS) throw new HttpError(400, 'range_too_long', `Choisissez une période d’au plus ${MAX_DAYS} jours`)
+  const params = [storeId, from, to, TIMEZONE]
+
+  const [current, previous, payments, series, topProducts, stockAlerts] = await Promise.all([
+    totals(storeId, from, to),
+    totals(storeId, toDay(dayMs(from) - days * DAY_MS), toDay(dayMs(from) - DAY_MS)),
+    pool.query(
+      `SELECT m.id AS "methodId", m.name, m.kind,
+              sum(${SIGN} * p.amount_cents)::int AS "amountCents",
+              (count(*) FILTER (WHERE t.kind = 'sale'))::int AS count
+       FROM payments p JOIN tickets t ON t.id = p.ticket_id JOIN payment_methods m ON m.id = p.method_id
+       WHERE t.store_id = $1 AND t.status = 'completed' AND p.status = 'accepted' AND ${IN_PERIOD}
+       GROUP BY m.id ORDER BY "amountCents" DESC, m.id`,
+      params,
+    ),
+    days === 1
+      ? pool.query(
+          `SELECT lpad(h::text, 2, '0') AS label, coalesce(sum(${SIGN} * t.total_cents), 0)::int AS "netCents"
+           FROM generate_series(0, 23) h
+           LEFT JOIN tickets t ON t.store_id = $1 AND t.status = 'completed' AND ${IN_PERIOD}
+             AND extract(hour FROM t.created_at AT TIME ZONE $4) = h
+           GROUP BY h ORDER BY h`,
+          params,
+        )
+      : pool.query(
+          `SELECT to_char(d, 'YYYY-MM-DD') AS label, coalesce(sum(${SIGN} * t.total_cents), 0)::int AS "netCents"
+           FROM generate_series($2::date, $3::date, interval '1 day') d
+           LEFT JOIN tickets t ON t.store_id = $1 AND t.status = 'completed' AND ${IN_PERIOD}
+             AND (t.created_at AT TIME ZONE $4)::date = d::date
+           GROUP BY d ORDER BY d`,
+          params,
+        ),
+    pool.query(
+      `SELECT i.product_id AS "productId", p.name, sum(${SIGN} * i.quantity)::float AS quantity,
+              sum(${SIGN} * i.line_total_cents)::int AS "netCents"
+       FROM ticket_items i JOIN tickets t ON t.id = i.ticket_id JOIN products p ON p.id = i.product_id
+       WHERE t.store_id = $1 AND t.status = 'completed' AND ${IN_PERIOD}
+       GROUP BY i.product_id, p.name ORDER BY "netCents" DESC, p.name LIMIT 5`,
+      params,
+    ),
+    pool.query(
+      `SELECT id AS "productId", name, stock::float AS stock, low_stock_at::float AS "lowStockAt"
+       FROM products
+       WHERE store_id = $1 AND track_stock AND archived_at IS NULL AND stock <= coalesce(low_stock_at, 0)
+       ORDER BY stock - coalesce(low_stock_at, 0), name LIMIT 10`,
+      [storeId],
+    ),
+  ])
+
+  res.json({
+    current,
+    previous,
+    payments: payments.rows,
+    series: { granularity: days === 1 ? 'hour' : 'day', points: series.rows },
+    topProducts: topProducts.rows,
+    stockAlerts: stockAlerts.rows,
+  })
+})

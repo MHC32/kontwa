@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs'
 import { pinHmac } from '../pin.js'
+import { addDemoHistory } from './demo-history.js'
 import { pool } from './pool.js'
 
 export const DEMO_EMAIL = 'demo@kontwa.app'
@@ -20,6 +21,8 @@ type SeedProduct = {
   sku?: string
   barcode?: string
   tracked?: boolean
+  cost?: number // purchase price, for the profit on the dashboard
+  lowStockAt?: number
 }
 const CATEGORIES: Array<[string, string]> = [
   ['Épicerie', '#d97706'],
@@ -28,19 +31,19 @@ const CATEGORIES: Array<[string, string]> = [
   ['Services', '#7c3aed'],
 ]
 const PRODUCTS: SeedProduct[] = [
-  { name: 'Riz 5 lb', price: 75_000, stock: 40, category: 'Épicerie', sku: 'RIZ-5LB', barcode: '2000000000015' },
-  { name: 'Huile 1 L', price: 45_000, stock: 25, category: 'Épicerie' },
-  { name: 'Spaghetti 500 g', price: 12_500, stock: 60, category: 'Épicerie' },
-  { name: 'Sucre 2 lb', price: 20_000, stock: 35, category: 'Épicerie' },
-  { name: 'Café moulu 250 g', price: 30_000, stock: 20, category: 'Épicerie' },
-  { name: 'Lait en poudre 400 g', price: 65_000, stock: 15, category: 'Épicerie' },
-  { name: 'Eau 1,5 L', price: 7_500, stock: 100, category: 'Boissons' },
-  { name: 'Savon de lessive', price: 10_000, stock: 50, category: 'Hygiène' },
-  { name: 'Pâte dentifrice', price: 15_000, stock: 30, category: 'Hygiène' },
-  { name: 'Hareng saur', price: 25_000, stock: 18, category: 'Épicerie' },
-  { name: 'Farine 2 lb', price: 17_500, stock: 22, category: 'Épicerie' },
-  { name: 'Jus de fruit 1 L', price: 22_500, stock: 24, category: 'Boissons' },
-  { name: 'Riz en vrac (kg)', price: 12_000, stock: 50, category: 'Épicerie', soldBy: 'weight' },
+  { name: 'Riz 5 lb', price: 75_000, stock: 40, category: 'Épicerie', sku: 'RIZ-5LB', barcode: '2000000000015', cost: 60_000, lowStockAt: 10 },
+  { name: 'Huile 1 L', price: 45_000, stock: 25, category: 'Épicerie', cost: 35_000, lowStockAt: 8 },
+  { name: 'Spaghetti 500 g', price: 12_500, stock: 60, category: 'Épicerie', cost: 9_000, lowStockAt: 15 },
+  { name: 'Sucre 2 lb', price: 20_000, stock: 35, category: 'Épicerie', cost: 15_000, lowStockAt: 10 },
+  { name: 'Café moulu 250 g', price: 30_000, stock: 20, category: 'Épicerie', cost: 22_000, lowStockAt: 8 },
+  { name: 'Lait en poudre 400 g', price: 65_000, stock: 15, category: 'Épicerie', cost: 50_000, lowStockAt: 20 },
+  { name: 'Eau 1,5 L', price: 7_500, stock: 100, category: 'Boissons', cost: 5_000, lowStockAt: 24 },
+  { name: 'Savon de lessive', price: 10_000, stock: 50, category: 'Hygiène', cost: 7_000, lowStockAt: 12 },
+  { name: 'Pâte dentifrice', price: 15_000, stock: 30, category: 'Hygiène', cost: 10_500, lowStockAt: 10 },
+  { name: 'Hareng saur', price: 25_000, stock: 18, category: 'Épicerie', cost: 18_000, lowStockAt: 20 },
+  { name: 'Farine 2 lb', price: 17_500, stock: 22, category: 'Épicerie', cost: 13_000, lowStockAt: 10 },
+  { name: 'Jus de fruit 1 L', price: 22_500, stock: 24, category: 'Boissons', cost: 16_000, lowStockAt: 12 },
+  { name: 'Riz en vrac (kg)', price: 12_000, stock: 50, category: 'Épicerie', soldBy: 'weight', cost: 9_500, lowStockAt: 15 },
   { name: 'Recharge téléphone', price: null, stock: 0, category: 'Services', tracked: false },
 ]
 
@@ -81,15 +84,28 @@ export async function seed(): Promise<void> {
   }
   for (const p of PRODUCTS) {
     await pool.query(
-      `INSERT INTO products (store_id, name, price_cents, stock, category_id, sold_by, sku, barcode, track_stock)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [storeId, p.name, p.price, p.stock, categoryIds.get(p.category), p.soldBy ?? 'unit', p.sku ?? null, p.barcode ?? null, p.tracked ?? true],
+      `INSERT INTO products (store_id, name, price_cents, stock, category_id, sold_by, sku, barcode, track_stock, cost_cents, low_stock_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [
+        storeId,
+        p.name,
+        p.price,
+        p.stock,
+        categoryIds.get(p.category),
+        p.soldBy ?? 'unit',
+        p.sku ?? null,
+        p.barcode ?? null,
+        p.tracked ?? true,
+        p.cost ?? null,
+        p.lowStockAt ?? null,
+      ],
     )
   }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   await seed()
-  console.log(`Seeded. Log in with ${DEMO_EMAIL} / ${DEMO_PASSWORD}`)
+  const tickets = await addDemoHistory()
+  console.log(`Seeded with ${tickets} fictional tickets over 30 days. Owner: ${DEMO_OWNER_EMAIL}, seller: ${DEMO_EMAIL}, password ${DEMO_PASSWORD}`)
   await pool.end()
 }
