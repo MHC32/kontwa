@@ -54,6 +54,22 @@ describe('migrate', () => {
     expect(await tableExists('probe')).toBe(true)
   })
 
+  it('0004 turns each old ticket into a cash payment without losing the change given', async () => {
+    const before0004 = await mkdtemp(join(tmpdir(), 'kontwa-before-0004-'))
+    for (const f of real.filter((v) => v < '0004')) await cp(join(dir, `${f}.sql`), join(before0004, `${f}.sql`))
+    await migrate(before0004)
+    await pool.query(`INSERT INTO stores (name) VALUES ('Boutique')`)
+    await pool.query(`INSERT INTO employees (store_id, full_name, phone, password_hash) VALUES (1, 'Ancien', '+50900000002', 'x')`)
+    await pool.query(
+      `INSERT INTO tickets (code, store_id, employee_id, total_cents, amount_received_cents, change_cents) VALUES ('OLD1', 1, 1, 75000, 100000, 25000)`,
+    )
+    await rm(before0004, { recursive: true, force: true })
+
+    await migrate(dir)
+    const { rows } = await pool.query('SELECT method_name, kind, amount_cents, tendered_cents, change_cents FROM payments')
+    expect(rows).toEqual([{ method_name: 'Espèces', kind: 'cash', amount_cents: 75000, tendered_cents: 100000, change_cents: 25000 }])
+  })
+
   it('rolls back a failing migration entirely and does not record it', async () => {
     await writeFile(join(dir, '9999_broken.sql'), 'CREATE TABLE half (id int); SELECT no_such_function();')
     await expect(migrate(dir)).rejects.toThrow()

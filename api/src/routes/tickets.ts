@@ -5,7 +5,15 @@ import { authOf } from '../auth.js'
 import type pg from 'pg'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
+import { roundCash, type RoundingRule } from '../money.js'
 import { computeReport } from '../report.js'
+
+// Cash: the till sends what the customer handed over, the server works out what is due and the change.
+// Other methods: the till sends the amount charged on them.
+const paymentInput = z.union([
+  z.object({ methodId: z.number().int().positive(), tenderedCents: z.number().int().nonnegative() }).strict(),
+  z.object({ methodId: z.number().int().positive(), amountCents: z.number().int().positive() }).strict(),
+])
 
 const createBody = z.object({
   clientId: z.uuid(), // created by the till, one per sale: resending it never sells twice
@@ -13,7 +21,7 @@ const createBody = z.object({
     .array(z.object({ productId: z.number().int().positive(), quantity: z.number().int().positive() }))
     .min(1)
     .refine((items) => new Set(items.map((i) => i.productId)).size === items.length, 'Duplicate product'),
-  amountReceivedCents: z.number().int().nonnegative(),
+  payments: z.array(paymentInput).min(1).max(5),
 })
 
 const listQuery = z.object({
@@ -37,21 +45,66 @@ type Ticket = {
   code: string
   createdAt: Date
   totalCents: number
-  amountReceivedCents: number
+  roundingCents: number
   changeCents: number
   items: Array<{ productId: number; quantity: number; name: string; unitPriceCents: number }>
+  payments: Array<{ methodId: number; name: string; kind: string; amountCents: number; tenderedCents: number | null; changeCents: number; status: string }>
+}
+
+type Method = { id: number; name: string; kind: 'cash' | 'mobile' | 'card' | 'other'; rounding_step_cents: number | null; rounding_rule: RoundingRule }
+type PaymentRow = { method: Method; amountCents: number; tenderedCents: number | null; changeCents: number }
+
+/**
+ * Splits the bill between methods. Non-cash amounts are taken as given; cash pays what is left,
+ * rounded to the coins in circulation. Returns the rows to store and the rounding difference.
+ */
+function settle(totalCents: number, input: SaleBody['payments'], methods: Map<number, Method>) {
+  const rows: PaymentRow[] = []
+  let cash: { method: Method; tenderedCents: number } | undefined
+  let nonCashCents = 0
+  for (const p of input) {
+    const method = methods.get(p.methodId)
+    if (!method) throw new HttpError(404, 'payment_method_not_found', `Moyen de paiement ${p.methodId} introuvable`)
+    if ((method.kind === 'cash') !== 'tenderedCents' in p) {
+      throw new HttpError(400, 'invalid_payment', `${method.name} : envoyer ${method.kind === 'cash' ? 'tenderedCents' : 'amountCents'}`)
+    }
+    if ('tenderedCents' in p) {
+      if (cash) throw new HttpError(400, 'invalid_payment', 'Un seul paiement en espèces par ticket')
+      cash = { method, tenderedCents: p.tenderedCents }
+    } else {
+      nonCashCents += p.amountCents
+      rows.push({ method, amountCents: p.amountCents, tenderedCents: null, changeCents: 0 })
+    }
+  }
+
+  const leftCents = totalCents - nonCashCents
+  if (leftCents < 0 || (cash && leftCents === 0)) throw new HttpError(422, 'overpaid', 'Les paiements dépassent le total')
+  if (!cash) {
+    if (leftCents > 0) throw new HttpError(422, 'amount_insufficient', 'Montant reçu insuffisant')
+    return { rows, roundingCents: 0 }
+  }
+  // Rounding only touches the cash part: a card pays to the cent.
+  const dueCents = roundCash(leftCents, cash.method.rounding_step_cents, cash.method.rounding_rule)
+  if (cash.tenderedCents < dueCents) throw new HttpError(422, 'amount_insufficient', 'Montant reçu insuffisant')
+  rows.push({ method: cash.method, amountCents: dueCents, tenderedCents: cash.tenderedCents, changeCents: cash.tenderedCents - dueCents })
+  return { rows, roundingCents: dueCents - leftCents }
 }
 
 /** The ticket as the API returns it, the same whether just created or already recorded. */
 async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clientId: string): Promise<Ticket | undefined> {
   const { rows } = await db.query<Ticket>(
     `SELECT t.id, t.client_id AS "clientId", t.code, t.created_at AS "createdAt", t.total_cents AS "totalCents",
-            t.amount_received_cents AS "amountReceivedCents", t.change_cents AS "changeCents",
-            json_agg(json_build_object('productId', ti.product_id, 'quantity', ti.quantity, 'name', ti.name,
-                                       'unitPriceCents', ti.unit_price_cents) ORDER BY ti.product_id) AS items
-     FROM tickets t JOIN ticket_items ti ON ti.ticket_id = t.id
-     WHERE t.store_id = $1 AND t.client_id = $2
-     GROUP BY t.id`,
+            t.rounding_cents AS "roundingCents",
+            (SELECT coalesce(sum(change_cents), 0)::int FROM payments WHERE ticket_id = t.id) AS "changeCents",
+            (SELECT json_agg(json_build_object('productId', product_id, 'quantity', quantity, 'name', name,
+                                               'unitPriceCents', unit_price_cents) ORDER BY product_id)
+             FROM ticket_items WHERE ticket_id = t.id) AS items,
+            (SELECT json_agg(json_build_object('methodId', method_id, 'name', method_name, 'kind', kind,
+                                               'amountCents', amount_cents, 'tenderedCents', tendered_cents,
+                                               'changeCents', change_cents, 'status', status) ORDER BY id)
+             FROM payments WHERE ticket_id = t.id) AS payments
+     FROM tickets t
+     WHERE t.store_id = $1 AND t.client_id = $2`,
     [storeId, clientId],
   )
   return rows[0]
@@ -61,7 +114,10 @@ async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clie
 function assertSameSale(ticket: Ticket, body: SaleBody): Ticket {
   const key = (items: Array<{ productId: number; quantity: number }>) =>
     items.map((i) => `${i.productId}x${i.quantity}`).sort().join(',')
-  if (ticket.amountReceivedCents !== body.amountReceivedCents || key(ticket.items) !== key(body.items)) {
+  // What the till sent for each payment: the cash handed over, or the amount charged.
+  const paid = (payments: Array<{ methodId: number; tenderedCents?: number | null; amountCents?: number }>) =>
+    payments.map((p) => `${p.methodId}:${p.tenderedCents ?? p.amountCents}`).sort().join(',')
+  if (key(ticket.items) !== key(body.items) || paid(ticket.payments) !== paid(body.payments)) {
     throw new HttpError(422, 'client_id_reused', 'Cet identifiant de vente a déjà servi pour une autre vente')
   }
   return ticket
@@ -74,7 +130,7 @@ export const ticketsRouter = Router()
 ticketsRouter.post('/tickets', async (req, res) => {
   const { employeeId, storeId } = authOf(res.locals)
   const body = createBody.parse(req.body)
-  const { clientId, items, amountReceivedCents } = body
+  const { clientId, items } = body
 
   // Already recorded (the till resent it after losing the answer): same answer, nothing sold twice.
   const existing = await findByClientId(pool, storeId, clientId)
@@ -101,16 +157,25 @@ ticketsRouter.post('/tickets', async (req, res) => {
       }
       totalCents += product.price_cents * item.quantity
     }
-    if (amountReceivedCents < totalCents) {
-      throw new HttpError(422, 'amount_insufficient', 'Montant reçu insuffisant')
-    }
+    const { rows: methodRows } = await db.query<Method>(
+      'SELECT id, name, kind, rounding_step_cents, rounding_rule FROM payment_methods WHERE store_id = $1 AND active',
+      [storeId],
+    )
+    const { rows: paymentRows, roundingCents } = settle(totalCents, body.payments, new Map(methodRows.map((m) => [m.id, m])))
 
     const { rows } = await db.query<{ id: number }>(
-      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, amount_received_cents, change_cents)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [clientId, newCode(), storeId, employeeId, totalCents, amountReceivedCents, amountReceivedCents - totalCents],
+      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [clientId, newCode(), storeId, employeeId, totalCents, roundingCents],
     )
     const created = rows[0]!
+    for (const p of paymentRows) {
+      await db.query(
+        `INSERT INTO payments (ticket_id, method_id, method_name, kind, amount_cents, tendered_cents, change_cents)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [created.id, p.method.id, p.method.name, p.method.kind, p.amountCents, p.tenderedCents, p.changeCents],
+      )
+    }
     for (const item of items) {
       const product = byId.get(item.productId)!
       await db.query('UPDATE products SET stock = stock - $1 WHERE id = $2', [item.quantity, product.id])

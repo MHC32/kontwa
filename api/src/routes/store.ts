@@ -40,6 +40,17 @@ storeRouter.get('/products', async (req, res) => {
   res.json({ products: rows })
 })
 
+// What the till shows as payment buttons.
+storeRouter.get('/payment-methods', async (_req, res) => {
+  const { storeId } = authOf(res.locals)
+  const { rows } = await pool.query(
+    `SELECT id, name, kind, rounding_step_cents AS "roundingStepCents", rounding_rule AS "roundingRule"
+     FROM payment_methods WHERE store_id = $1 AND active ORDER BY id`,
+    [storeId],
+  )
+  res.json({ paymentMethods: rows })
+})
+
 storeRouter.get('/settings/receipt', async (_req, res) => {
   const { storeId } = authOf(res.locals)
   const { rows } = await pool.query('SELECT receipt_footer AS footer FROM stores WHERE id = $1', [storeId])
