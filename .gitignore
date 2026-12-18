@@ -3,3 +3,6 @@ dist/
 .env
 *.log
 coverage/
+
+# Private research notes and third-party copies, kept local only
+docs/
