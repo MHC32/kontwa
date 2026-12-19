@@ -2,6 +2,8 @@ import { ArrowLeft } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { formatDateTime, formatHtg, formatQuantity } from '../lib/format'
+import { Button, linkClass } from '../ui/Button'
+import { Alert, Loading } from '../ui/messages'
 import { useBack } from '../ui/useBack'
 import { CancelDialog, RefundDialog } from './dialogs'
 import { StatusBadge } from './StatusBadge'
@@ -19,13 +21,9 @@ export function TicketPage() {
         Retour
       </button>
       {ticket.isPending ? (
-        <p role="status" className="mt-6 text-muted">
-          Chargement du ticket…
-        </p>
+        <Loading className="mt-6">Chargement du ticket…</Loading>
       ) : ticket.isError ? (
-        <p role="alert" className="mt-6 rounded-xl bg-danger-soft p-4 text-danger">
-          {ticket.error.message}
-        </p>
+        <Alert className="mt-6">{ticket.error.message}</Alert>
       ) : (
         <Details key={ticket.data.id} ticket={ticket.data} />
       )}
@@ -54,22 +52,14 @@ function Details({ ticket }: { ticket: Ticket }) {
         </div>
         <div className="flex gap-3">
           {canCancel && (
-            <button
-              type="button"
-              onClick={() => setDialog('cancel')}
-              className="rounded-lg border border-border px-5 py-2.5 font-medium text-danger text-sm hover:border-danger"
-            >
+            <Button onClick={() => setDialog('cancel')} variant="danger-line">
               Annuler la vente
-            </button>
+            </Button>
           )}
           {canRefund && (
-            <button
-              type="button"
-              onClick={() => setDialog('refund')}
-              className="rounded-lg bg-primary px-5 py-2.5 font-medium text-sm text-white hover:bg-primary-hover"
-            >
+            <Button onClick={() => setDialog('refund')} variant="main">
               Rembourser
-            </button>
+            </Button>
           )}
         </div>
       </header>
@@ -82,14 +72,14 @@ function Details({ ticket }: { ticket: Ticket }) {
       {ticket.refundOf && (
         <p className="mt-6 rounded-xl bg-warning-soft p-4 text-sm">
           Remboursement de la vente{' '}
-          <Link to={`/tickets/${ticket.refundOf.id}`} className="font-medium text-primary hover:underline">
+          <Link to={`/tickets/${ticket.refundOf.id}`} className={linkClass}>
             {ticket.refundOf.code}
           </Link>
         </p>
       )}
 
       <div className="mt-8 grid grid-cols-1 gap-8 xl:grid-cols-[1fr_22rem]">
-        <div className="min-w-0 rounded-2xl border border-border p-6">
+        <div className="min-w-0 rounded-[14px] border border-border bg-surface p-6">
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-border border-b">
@@ -144,7 +134,7 @@ function Details({ ticket }: { ticket: Ticket }) {
               {ticket.refunds.map((r) => (
                 <div key={r.id} className="flex justify-between gap-3 text-sm">
                   <span>
-                    <Link to={`/tickets/${r.id}`} className="font-medium text-primary hover:underline">
+                    <Link to={`/tickets/${r.id}`} className={linkClass}>
                       {r.code}
                     </Link>
                     <span className="block text-muted text-xs">{formatDateTime(r.createdAt)}</span>
@@ -165,7 +155,7 @@ function Details({ ticket }: { ticket: Ticket }) {
 
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="rounded-2xl bg-surface-muted p-6">
+    <div className="rounded-[14px] bg-bg p-6">
       <h2 className="mb-4 font-semibold text-lg">{title}</h2>
       <div className="flex flex-col gap-4">{children}</div>
     </div>

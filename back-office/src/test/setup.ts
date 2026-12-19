@@ -10,6 +10,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// jsdom has no matchMedia: a device in light mode that never changes.
+window.matchMedia ??= (query: string) => Object.assign(new EventTarget(), { matches: false, media: query }) as MediaQueryList
+
 // jsdom has <dialog> but not its methods: enough of them to show and close it.
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
   this.open = true

@@ -1,8 +1,9 @@
 import { Search } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { Button } from './Button'
 
 export const fieldClass =
-  'w-full rounded-lg border border-border bg-surface px-3 py-2.5 text-sm outline-none focus:border-primary disabled:opacity-60'
+  'block w-full rounded-[10px] border-2 border-border bg-surface px-3.5 py-2.5 focus:border-strong focus:outline-none disabled:opacity-60'
 
 type SearchBoxProps = { value: string; onSearch: (text: string) => void; label: string; placeholder: string }
 
@@ -26,7 +27,7 @@ export function SearchBox({ value, onSearch, label, placeholder }: SearchBoxProp
           maxLength={40}
           aria-label={label}
           placeholder={placeholder}
-          className="w-full rounded-lg border border-border bg-surface py-3 pr-4 pl-12 text-sm outline-none focus:border-primary"
+          className="w-full rounded-[10px] border-2 border-border bg-surface py-2.5 pr-4 pl-12 focus:border-strong focus:outline-none"
         />
       </form>
     </search>
@@ -38,14 +39,9 @@ type Pages = { hasNextPage: boolean; isFetchingNextPage: boolean; fetchNextPage:
 export function LoadMore({ query }: { query: Pages }) {
   if (!query.hasNextPage) return null
   return (
-    <button
-      type="button"
-      onClick={() => query.fetchNextPage()}
-      disabled={query.isFetchingNextPage}
-      className="mx-auto mt-6 block rounded-lg border border-border px-5 py-2.5 font-medium text-sm hover:border-primary disabled:opacity-50"
-    >
+    <Button onClick={() => query.fetchNextPage()} disabled={query.isFetchingNextPage} variant="line" className="mx-auto mt-6 flex">
       {query.isFetchingNextPage ? 'Chargement…' : 'Afficher plus'}
-    </button>
+    </Button>
   )
 }
 
@@ -53,7 +49,7 @@ const TONES = {
   success: 'bg-success-soft text-success',
   warning: 'bg-warning-soft text-warning',
   danger: 'bg-danger-soft text-danger',
-  muted: 'bg-surface-muted text-muted',
+  muted: 'bg-border text-text',
 }
 
 export function Badge({ tone, children }: { tone: keyof typeof TONES; children: ReactNode }) {
@@ -66,12 +62,7 @@ export function Filter({ label, value, onChange, disabled, children }: FilterPro
   return (
     <label className="block text-muted text-sm">
       {label}
-      <select
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        disabled={disabled}
-        className="mt-2 block w-full rounded-lg border border-border bg-surface px-3 py-3 text-text outline-none focus:border-primary disabled:opacity-60"
-      >
+      <select value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} className={`${fieldClass} mt-2 text-text`}>
         {children}
       </select>
     </label>
@@ -80,7 +71,7 @@ export function Filter({ label, value, onChange, disabled, children }: FilterPro
 
 export function Card({ title, disabled, children }: { title: string; disabled?: boolean; children: ReactNode }) {
   return (
-    <fieldset disabled={disabled} className="flex min-w-0 flex-col gap-5 rounded-2xl border border-border p-6">
+    <fieldset disabled={disabled} className="flex min-w-0 flex-col gap-5 rounded-[14px] border border-border bg-surface p-6">
       <legend className="sr-only">{title}</legend>
       <p className="font-semibold text-lg" aria-hidden="true">
         {title}
@@ -106,7 +97,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string 
 export function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
   return (
     <label className="flex items-center gap-3 text-sm">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-primary" />
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-strong" />
       {label}
     </label>
   )

@@ -6,9 +6,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Kontwa · Back-office</title>
     <script>
-      // Before the first paint, so a dark-mode user never sees a white flash.
-      document.documentElement.dataset.theme =
-        localStorage.getItem('kontwa-theme') ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+      // Before the first paint, so a dark-mode user never sees a white flash. src/lib/look.ts takes over afterwards.
+      const look = document.documentElement.dataset
+      const mode = localStorage.getItem('kontwa-theme')
+      look.palette = localStorage.getItem('kontwa-palette') ?? 'aube'
+      look.theme = mode === 'dark' || (mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light'
     </script>
   </head>
   <body>

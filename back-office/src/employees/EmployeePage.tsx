@@ -3,7 +3,9 @@ import { useState } from 'react'
 import { useParams } from 'react-router'
 import { type Me, ROLE_LABEL, type Role, useMe } from '../auth/session'
 import { parseDecimal } from '../lib/format'
+import { Button, linkClass } from '../ui/Button'
 import { Badge, Card, Field, fieldClass } from '../ui/fields'
+import { Alert, Loading } from '../ui/messages'
 import { useBack } from '../ui/useBack'
 import { DeactivateDialog, PASSWORD_INPUT, PasswordDialog, PIN_INPUT, PinDialog } from './AccessDialogs'
 import { type Employee, useEmployee, useSaveEmployee, useSetActive } from './employees'
@@ -24,13 +26,9 @@ export function EmployeePage() {
       {me.data && (id === undefined || employee.data) ? (
         <EmployeeForm key={id ?? 'new'} employee={employee.data} me={me.data} onDone={back} />
       ) : employee.error ? (
-        <p role="alert" className="mt-6 rounded-xl bg-danger-soft p-4 text-danger">
-          {employee.error.message}
-        </p>
+        <Alert className="mt-6">{employee.error.message}</Alert>
       ) : (
-        <p role="status" className="mt-6 text-muted">
-          Chargement de la fiche…
-        </p>
+        <Loading className="mt-6">Chargement de la fiche…</Loading>
       )}
     </section>
   )
@@ -174,18 +172,10 @@ function EmployeeForm({ employee, me, onDone }: { employee: Employee | undefined
 
         {editable && (
           <div className="lg:col-span-2">
-            {save.isError && (
-              <p role="alert" className="mb-4 rounded-lg bg-danger-soft p-3 text-danger text-sm">
-                {save.error.message}
-              </p>
-            )}
-            <button
-              type="submit"
-              disabled={save.isPending}
-              className="rounded-lg bg-primary px-6 py-3 font-medium text-sm text-white hover:bg-primary-hover disabled:opacity-50"
-            >
-              {save.isPending ? 'Envoi…' : employee ? 'Enregistrer' : 'Créer l’employé'}
-            </button>
+            {save.isError && <Alert className="mb-4">{save.error.message}</Alert>}
+            <Button type="submit" pending={save.isPending} variant="main">
+              {employee ? 'Enregistrer' : 'Créer l’employé'}
+            </Button>
           </div>
         )}
       </form>
@@ -202,7 +192,6 @@ type SecretsProps = { employee: Employee; allowed: boolean; onChange: (secret: S
 
 /** A secret is never shown, only replaced. */
 function Secrets({ employee, allowed, onChange }: SecretsProps) {
-  const link = 'font-medium text-primary hover:underline'
   return (
     <>
       <div className="flex items-center justify-between gap-4 text-sm">
@@ -213,7 +202,7 @@ function Secrets({ employee, allowed, onChange }: SecretsProps) {
           </span>
         </p>
         {allowed && employee.status === 'active' && (
-          <button type="button" onClick={() => onChange('pin')} className={link}>
+          <button type="button" onClick={() => onChange('pin')} className={linkClass}>
             {employee.hasPin ? 'Changer le PIN' : 'Choisir un PIN'}
           </button>
         )}
@@ -225,7 +214,7 @@ function Secrets({ employee, allowed, onChange }: SecretsProps) {
             <span className="block text-muted">Défini</span>
           </p>
           {allowed && (
-            <button type="button" onClick={() => onChange('password')} className={link}>
+            <button type="button" onClick={() => onChange('password')} className={linkClass}>
               Changer le mot de passe
             </button>
           )}
@@ -241,14 +230,13 @@ function ActiveButton({ employee }: { employee: Employee }) {
   const active = employee.status === 'active'
   return (
     <div className="text-right">
-      <button
-        type="button"
+      <Button
         onClick={() => (active ? setConfirming(true) : activate.mutate(true))}
         disabled={activate.isPending}
-        className={`rounded-lg border border-border px-5 py-2.5 font-medium text-sm disabled:opacity-50 ${active ? 'text-danger hover:border-danger' : 'hover:border-primary'}`}
+        variant={active ? 'danger-line' : 'line'}
       >
         {active ? 'Désactiver' : 'Réactiver'}
-      </button>
+      </Button>
       {activate.isError && (
         <p role="alert" className="mt-2 text-danger text-sm">
           {activate.error.message}

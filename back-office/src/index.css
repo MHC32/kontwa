@@ -1,72 +1,334 @@
 @import "tailwindcss";
-@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/figtree";
+@import "@fontsource-variable/gabarito";
+@import "@fontsource-variable/sometype-mono";
 
-/* Dark mode follows data-theme on <html> (set before the first paint in index.html). */
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+/* Five palettes, each with a light and a dark set. They are chosen by data-palette and data-theme on <html>,
+   set before the first paint in index.html. Components name a role (accent, wall, muted), never a colour.
+   "Lavande" starts from "Donut Day" by Courtney Askew for Heyo and "Pêche" from "Cute Dinosaurs" by Alfrey Davilla,
+   both on Dribbble, darkened where text has to be read. */
+:root,
+[data-palette="aube"] {
+  --wall: #d3daf8;
+  --wall-deep: #c2cbf3;
+  --on-wall: #2b3060;
+  --on-soft: #4b5185;
+  --strong: #5560b0;
+  --on-strong: #fff;
+  --accent: #ffb59e;
+  --accent-hover: #ffa58a;
+  --on-accent: #4a1f14;
+  --bg: #f7f8fe;
+  --surface: #fff;
+  --text: #2b3060;
+  --muted: #646a93;
+  --border: #e1e5f6;
+  --bar: #b4c0f0;
+  --link: #4a55a8;
+  --tint: #ffe3da;
+  --on-tint: #7a3521;
+  --slot: #2b3060;
+  --sky: linear-gradient(#c3cdf7, #e6daf3 55%, #ffd9cb);
+}
 
-/* Colours taken from the UIHUT Banking kit, light and dark. Screens use these names only,
-   so switching theme changes the variables, never the components. */
-:root {
-  --bg: #ffffff;
+[data-theme="dark"][data-palette="aube"] {
+  --wall: #272c52;
+  --wall-deep: #333966;
+  --on-wall: #eceeff;
+  --on-soft: #bec5ef;
+  --strong: #8c97e6;
+  --on-strong: #14172b;
+  --accent: #ffb59e;
+  --accent-hover: #ffc5b3;
+  --on-accent: #4a1f14;
+  --bg: #161930;
+  --surface: #202441;
+  --text: #eceeff;
+  --muted: #a3a9d0;
+  --border: #343a62;
+  --bar: #5e6bb8;
+  --link: #b4c0ff;
+  --tint: #4a3346;
+  --on-tint: #ffd0c0;
+  --slot: #0b0d1c;
+  --sky: linear-gradient(#1b1f3d, #3a305c 60%, #6b4358);
+}
+
+[data-palette="lagon"] {
+  --wall: #c9ebe6;
+  --wall-deep: #b5e1db;
+  --on-wall: #17474c;
+  --on-soft: #32656a;
+  --strong: #277a81;
+  --on-strong: #fff;
+  --accent: #ffcb8a;
+  --accent-hover: #ffbf70;
+  --on-accent: #4a2e05;
+  --bg: #f4fbfa;
+  --surface: #fff;
+  --text: #17474c;
+  --muted: #55777a;
+  --border: #d9ece9;
+  --bar: #a3dad4;
+  --link: #1f6f76;
+  --tint: #ddf3f0;
+  --on-tint: #17474c;
+  --slot: #17474c;
+  --sky: linear-gradient(#bce8e6, #ddf3ea 55%, #ffebc9);
+}
+
+[data-theme="dark"][data-palette="lagon"] {
+  --wall: #17393e;
+  --wall-deep: #21494f;
+  --on-wall: #e4f6f4;
+  --on-soft: #a9d3d0;
+  --strong: #5fb8b8;
+  --on-strong: #0b2225;
+  --accent: #ffcb8a;
+  --accent-hover: #ffd8a6;
+  --on-accent: #4a2e05;
+  --bg: #0f2427;
+  --surface: #183236;
+  --text: #e4f6f4;
+  --muted: #93b5b5;
+  --border: #294a4d;
+  --bar: #3f8a8c;
+  --link: #8fdcda;
+  --tint: #21494f;
+  --on-tint: #cff0ed;
+  --slot: #061315;
+  --sky: linear-gradient(#0f2c33, #1e4a4c 60%, #6a5a3c);
+}
+
+[data-palette="choublak"] {
+  --wall: #f7d6e2;
+  --wall-deep: #f1c4d5;
+  --on-wall: #54213c;
+  --on-soft: #7a4460;
+  --strong: #a64d78;
+  --on-strong: #fff;
+  --accent: #ffc58a;
+  --accent-hover: #ffb86f;
+  --on-accent: #4d2a05;
+  --bg: #fef8fa;
+  --surface: #fff;
+  --text: #4a2036;
+  --muted: #80606f;
+  --border: #f3e0e8;
+  --bar: #ebb6cb;
+  --link: #93406a;
+  --tint: #fbe4ec;
+  --on-tint: #7a2f55;
+  --slot: #54213c;
+  --sky: linear-gradient(#f6ccdd, #f9dfe3 55%, #ffe8cc);
+}
+
+[data-theme="dark"][data-palette="choublak"] {
+  --wall: #43233a;
+  --wall-deep: #532d48;
+  --on-wall: #fceaf2;
+  --on-soft: #e0b6cb;
+  --strong: #e08db1;
+  --on-strong: #2a1020;
+  --accent: #ffc58a;
+  --accent-hover: #ffd4a8;
+  --on-accent: #4d2a05;
+  --bg: #201320;
+  --surface: #2d1c2c;
+  --text: #fceaf2;
+  --muted: #c2a0b2;
+  --border: #4a3045;
+  --bar: #9c5a7b;
+  --link: #f5b3cf;
+  --tint: #532d48;
+  --on-tint: #fbd5e4;
+  --slot: #100810;
+  --sky: linear-gradient(#2a1730, #5a2d4c 60%, #8a5648);
+}
+
+[data-palette="lavande"] {
+  --wall: #e7d4f7;
+  --wall-deep: #d4acee;
+  --on-wall: #2f2560;
+  --on-soft: #493c82;
+  --strong: #6651cb;
+  --on-strong: #ffffff;
+  --accent: #f9ec62;
+  --accent-hover: #f4d659;
+  --on-accent: #3b3405;
+  --bg: #fcfaff;
   --surface: #ffffff;
-  --surface-muted: #f7f8fa;
-  --border: #eceef2;
-  --text: #1a1d1f;
-  --muted: #8a909c;
-  --primary: #1366f5;
-  --primary-hover: #0b55d6;
-  --primary-soft: #e8f0fe;
-  --success: #2fb36d;
-  --success-soft: #e8f8ef;
-  --warning: #f08a5d;
-  --warning-soft: #fff1eb;
-  --danger: #e5484d;
-  --danger-soft: #fdecec;
-  /* The four coloured tiles of the kit */
-  --tile-pink: #ff6b93;
-  --tile-teal: #4fcdb8;
-  --tile-violet: #8f3cff;
-  --tile-yellow: #fdcb4f;
+  --text: #2f2560;
+  --muted: #6d6690;
+  --border: #f2e7fb;
+  --bar: #c9aeee;
+  --link: #5b48b6;
+  --tint: #fbf6b4;
+  --on-tint: #4f4600;
+  --slot: #2f2560;
+  --sky: linear-gradient(#d4acee, #efe2fa 55%, #fbf8ac);
+}
+
+[data-theme="dark"][data-palette="lavande"] {
+  --wall: #393159;
+  --wall-deep: #4c416f;
+  --on-wall: #f5eefc;
+  --on-soft: #c9c3d4;
+  --strong: #b79cf0;
+  --on-strong: #1a1633;
+  --accent: #f9ec62;
+  --accent-hover: #faf189;
+  --on-accent: #3b3405;
+  --bg: #1a1633;
+  --surface: #28243f;
+  --text: #f5eefc;
+  --muted: #b3adc0;
+  --border: #3f3b54;
+  --bar: #7b69a8;
+  --link: #d0bff5;
+  --tint: #4b453d;
+  --on-tint: #fcf6b0;
+  --slot: #0a0914;
+  --sky: linear-gradient(#16132b, #493e6c 60%, #787047);
+}
+
+[data-palette="peche"] {
+  --wall: #ffdccc;
+  --wall-deep: #ffc8b0;
+  --on-wall: #3a2438;
+  --on-soft: #6d4560;
+  --strong: #25767f;
+  --on-strong: #ffffff;
+  --accent: #f8b347;
+  --accent-hover: #f4a743;
+  --on-accent: #3d2600;
+  --bg: #fffaf7;
+  --surface: #ffffff;
+  --text: #3a2438;
+  --muted: #756674;
+  --border: #ffece3;
+  --bar: #9adfda;
+  --link: #296671;
+  --tint: #d3f2f0;
+  --on-tint: #1c565d;
+  --slot: #3a2438;
+  --sky: linear-gradient(#ffc8b0, #fbe9df 55%, #b9eae6);
+}
+
+[data-theme="dark"][data-palette="peche"] {
+  --wall: #343c44;
+  --wall-deep: #3f5259;
+  --on-wall: #fff1eb;
+  --on-soft: #d3c5c3;
+  --strong: #7fd3ce;
+  --on-strong: #211622;
+  --accent: #f8b347;
+  --accent-hover: #fac675;
+  --on-accent: #3d2600;
+  --bg: #211622;
+  --surface: #2e242f;
+  --text: #fff1eb;
+  --muted: #bcafaf;
+  --border: #453b45;
+  --bar: #5b8b8d;
+  --link: #ace2df;
+  --tint: #50392a;
+  --on-tint: #fcd9a3;
+  --slot: #0d090e;
+  --sky: linear-gradient(#1c131d, #3d4f56 60%, #7b5832);
+}
+
+/* The same meaning in every palette: good, watch out, dangerous. And paper stays white at night. */
+:root,
+[data-theme="light"] {
+  --success: #17594a;
+  --success-soft: #cdeae0;
+  --warning: #6b4300;
+  --warning-soft: #ffe8bd;
+  --danger: #a23333;
+  --danger-soft: #fbdcdc;
+  --danger-strong: #bf4545;
+  --paper: #ffffff;
+  --paper-ink: #2d3142;
+  --paper-muted: #5d6275;
   color-scheme: light;
 }
 
 [data-theme="dark"] {
-  --bg: #121316;
-  --surface: #1b1c20;
-  --surface-muted: #222429;
-  --border: #2a2c32;
-  --text: #f5f6f8;
-  --muted: #8d929c;
-  --primary-soft: #262a31;
-  --success-soft: #1d3a2b;
-  --warning-soft: #3d2820;
-  --danger-soft: #3f2223;
+  --success: #9be3c8;
+  --success-soft: #1d4438;
+  --warning: #ffd79a;
+  --warning-soft: #4a3512;
+  --danger: #ffb3ac;
+  --danger-soft: #54282c;
+  --paper: #f6f5f8;
   color-scheme: dark;
 }
 
 @theme inline {
-  --font-sans: "Plus Jakarta Sans Variable", system-ui, sans-serif;
+  --font-sans: "Figtree Variable", system-ui, sans-serif;
+  --font-display: "Gabarito Variable", "Figtree Variable", sans-serif;
+  --font-receipt: "Sometype Mono Variable", ui-monospace, monospace;
   --color-bg: var(--bg);
   --color-surface: var(--surface);
-  --color-surface-muted: var(--surface-muted);
   --color-border: var(--border);
   --color-text: var(--text);
   --color-muted: var(--muted);
-  --color-primary: var(--primary);
-  --color-primary-hover: var(--primary-hover);
-  --color-primary-soft: var(--primary-soft);
+  --color-link: var(--link);
+  --color-wall: var(--wall);
+  --color-wall-deep: var(--wall-deep);
+  --color-on-wall: var(--on-wall);
+  --color-on-soft: var(--on-soft);
+  --color-strong: var(--strong);
+  --color-on-strong: var(--on-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-bar: var(--bar);
+  --color-tint: var(--tint);
+  --color-on-tint: var(--on-tint);
+  --color-slot: var(--slot);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
-  --color-tile-pink: var(--tile-pink);
-  --color-tile-teal: var(--tile-teal);
-  --color-tile-violet: var(--tile-violet);
-  --color-tile-yellow: var(--tile-yellow);
+  --color-danger-strong: var(--danger-strong);
+  --color-paper: var(--paper);
+  --color-paper-ink: var(--paper-ink);
+  --color-paper-muted: var(--paper-muted);
+  --animate-print: print 0.9s steps(12) both;
+  --animate-print-slow: print 2.6s steps(15) 0.25s both;
 }
 
-body {
-  @apply bg-bg font-sans text-text antialiased;
+/* Without the keyframes, nothing moves: the receipt is simply there. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes print {
+    from {
+      transform: translateY(-100%);
+    }
+  }
+}
+
+@layer base {
+  body {
+    @apply bg-bg font-sans text-text antialiased;
+  }
+  h1,
+  h2 {
+    @apply font-bold font-display tracking-tight text-balance;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 3px solid var(--strong);
+    outline-offset: 2px;
+  }
+}
+
+/* The torn edge of a receipt: a row of triangles cut out of the bottom. */
+@utility torn {
+  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
 }

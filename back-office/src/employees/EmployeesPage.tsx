@@ -1,8 +1,10 @@
 import { Plus } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 import { ROLE_LABEL } from '../auth/session'
-import { initials } from '../lib/format'
+import { buttonClass, linkClass } from '../ui/Button'
 import { Badge, Filter } from '../ui/fields'
+import { Alert, Empty, Loading } from '../ui/messages'
+import { Avatar } from '../ui/pictures'
 import { type EmployeeRow, useEmployees } from './employees'
 
 // ponytail: the whole team in one answer, filtered here; pages if a store ever has hundreds of employees.
@@ -15,11 +17,8 @@ export function EmployeesPage() {
   return (
     <section>
       <header className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="font-semibold text-3xl">Employés</h1>
-        <Link
-          to="/employes/nouveau"
-          className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 font-medium text-sm text-white hover:bg-primary-hover"
-        >
+        <h1 className="text-[clamp(2rem,3.3vw,2.9rem)] leading-[1.1]">Employés</h1>
+        <Link to="/employes/nouveau" className={buttonClass('main')}>
           <Plus className="size-5" aria-hidden="true" />
           Nouvel employé
         </Link>
@@ -33,21 +32,9 @@ export function EmployeesPage() {
       </div>
 
       <div className="mt-8">
-        {employees.isPending && (
-          <p role="status" className="text-muted">
-            Chargement de l’équipe…
-          </p>
-        )}
-        {employees.isError && (
-          <p role="alert" className="mb-4 rounded-xl bg-danger-soft p-4 text-danger">
-            {employees.error.message}
-          </p>
-        )}
-        {rows?.length === 0 && (
-          <p className="rounded-2xl border border-border border-dashed px-6 py-14 text-center text-muted">
-            {status === 'active' ? 'Aucun employé actif.' : 'Aucun compte désactivé.'}
-          </p>
-        )}
+        {employees.isPending && <Loading>Chargement de l’équipe…</Loading>}
+        {employees.isError && <Alert className="mb-4">{employees.error.message}</Alert>}
+        {rows?.length === 0 && <Empty>{status === 'active' ? 'Aucun employé actif.' : 'Aucun compte désactivé.'}</Empty>}
         {rows && rows.length > 0 && <EmployeesTable rows={rows} />}
       </div>
     </section>
@@ -68,19 +55,11 @@ function EmployeesTable({ rows }: { rows: EmployeeRow[] }) {
       </thead>
       <tbody>
         {rows.map((e) => (
-          <tr
-            key={e.id}
-            className="border-border border-b hover:bg-surface-muted max-md:grid max-md:grid-cols-[1fr_auto] max-md:items-center max-md:py-2"
-          >
+          <tr key={e.id} className="border-border border-b hover:bg-surface max-md:grid max-md:grid-cols-[1fr_auto] max-md:items-center max-md:py-2">
             <td className="px-3 py-2 max-md:row-span-2 md:py-4">
               <div className="flex items-center gap-3">
-                <span
-                  className="grid size-10 shrink-0 place-items-center rounded-full bg-primary-soft font-semibold text-primary text-xs dark:text-text"
-                  aria-hidden="true"
-                >
-                  {initials(e.fullName)}
-                </span>
-                <Link to={`/employes/${e.id}`} className="font-medium text-primary hover:underline">
+                <Avatar name={e.fullName} />
+                <Link to={`/employes/${e.id}`} className={linkClass}>
                   {e.fullName}
                 </Link>
               </div>

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { formatHtg, formatQuantity, lineTotalCents } from '../lib/format'
+import { linkClass } from '../ui/Button'
 import { fieldClass } from '../ui/fields'
 import { Modal } from '../ui/Modal'
 import { type Ticket, useCancelTicket, usePaymentMethods, useRefundTicket } from './tickets'
@@ -72,7 +73,7 @@ export function RefundDialog({ ticket, onClose }: DialogProps) {
         <button
           type="button"
           onClick={() => setQuantities(Object.fromEntries(lines.map((l) => [l.productId, String(l.refundable)])))}
-          className="shrink-0 font-medium text-primary hover:underline"
+          className={`${linkClass} shrink-0`}
         >
           Tout rembourser
         </button>

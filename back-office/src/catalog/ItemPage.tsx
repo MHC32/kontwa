@@ -2,7 +2,9 @@ import { ArrowLeft } from 'lucide-react'
 import { useState } from 'react'
 import { useParams } from 'react-router'
 import { centsToText, formatHtg, formatQuantity, parseDecimal } from '../lib/format'
+import { Button, linkClass } from '../ui/Button'
 import { Badge, Card, Check, Field, fieldClass } from '../ui/fields'
+import { Alert, Loading } from '../ui/messages'
 import { useBack } from '../ui/useBack'
 import { type Category, type Item, useArchiveItem, useCategories, useItem, useSaveItem } from './catalog'
 import { StockDialog } from './StockDialog'
@@ -24,13 +26,9 @@ export function ItemPage() {
       {categories.data && (id === undefined || item.data) ? (
         <ItemForm key={id ?? 'new'} item={item.data} categories={categories.data.categories} onDone={back} />
       ) : error ? (
-        <p role="alert" className="mt-6 rounded-xl bg-danger-soft p-4 text-danger">
-          {error.message}
-        </p>
+        <Alert className="mt-6">{error.message}</Alert>
       ) : (
-        <p role="status" className="mt-6 text-muted">
-          Chargement de l’article…
-        </p>
+        <Loading className="mt-6">Chargement de l’article…</Loading>
       )}
     </section>
   )
@@ -180,7 +178,7 @@ function ItemForm({ item, categories, onDone }: { item: Item | undefined; catego
                       {item.soldBy === 'weight' && ' kg'}
                     </p>
                     {item.trackStock && (
-                      <button type="button" onClick={() => setAdjusting(true)} className="mt-1 font-medium text-primary hover:underline">
+                      <button type="button" onClick={() => setAdjusting(true)} className={`${linkClass} mt-1`}>
                         Ajuster le stock
                       </button>
                     )}
@@ -199,18 +197,10 @@ function ItemForm({ item, categories, onDone }: { item: Item | undefined; catego
         </div>
 
         <div className="lg:col-span-2">
-          {save.isError && (
-            <p role="alert" className="mb-4 rounded-lg bg-danger-soft p-3 text-danger text-sm">
-              {save.error.message}
-            </p>
-          )}
-          <button
-            type="submit"
-            disabled={save.isPending}
-            className="rounded-lg bg-primary px-6 py-3 font-medium text-sm text-white hover:bg-primary-hover disabled:opacity-50"
-          >
-            {save.isPending ? 'Envoi…' : item ? 'Enregistrer' : 'Créer l’article'}
-          </button>
+          {save.isError && <Alert className="mb-4">{save.error.message}</Alert>}
+          <Button type="submit" pending={save.isPending} variant="main">
+            {item ? 'Enregistrer' : 'Créer l’article'}
+          </Button>
         </div>
       </form>
 
@@ -224,14 +214,9 @@ function ArchiveButton({ item }: { item: Item }) {
   const archive = useArchiveItem(item.id)
   return (
     <div className="text-right">
-      <button
-        type="button"
-        onClick={() => archive.mutate(!item.archived)}
-        disabled={archive.isPending}
-        className="rounded-lg border border-border px-5 py-2.5 font-medium text-sm hover:border-primary disabled:opacity-50"
-      >
+      <Button onClick={() => archive.mutate(!item.archived)} disabled={archive.isPending} variant="line">
         {item.archived ? 'Remettre en vente' : 'Archiver'}
-      </button>
+      </Button>
       {archive.isError && (
         <p role="alert" className="mt-2 text-danger text-sm">
           {archive.error.message}

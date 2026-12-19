@@ -4,7 +4,9 @@ import { useEmployees } from '../employees/employees'
 import { formatDateTime, formatHtg } from '../lib/format'
 import { PERIODS, periodRange } from '../lib/period'
 import { useStoreMethods } from '../settings/settings'
+import { buttonClass, linkClass } from '../ui/Button'
 import { Filter, LoadMore, SearchBox } from '../ui/fields'
+import { Alert, Empty, Loading } from '../ui/messages'
 import { StatusBadge } from './StatusBadge'
 import { type TicketRow, useTickets } from './tickets'
 
@@ -46,16 +48,12 @@ export function TicketsPage() {
 
   return (
     <section>
-      <h1 className="font-semibold text-3xl">Tickets</h1>
+      <h1 className="text-[clamp(2rem,3.3vw,2.9rem)] leading-[1.1]">Tickets</h1>
 
       <div className="mt-7 flex flex-wrap items-center justify-between gap-4">
         <SearchBox value={search} onSearch={(v) => set('search', v)} label="Rechercher un code de ticket" placeholder="Code du ticket, puis Entrée" />
         {!search && (
-          <a
-            href={`/api/store/tickets.csv?${filters}`}
-            download
-            className="flex items-center gap-2 rounded-lg border border-border px-4 py-3 font-medium text-sm hover:border-primary"
-          >
+          <a href={`/api/store/tickets.csv?${filters}`} download className={buttonClass('line')}>
             <Download className="size-5" aria-hidden="true" />
             Exporter en CSV
           </a>
@@ -98,21 +96,13 @@ export function TicketsPage() {
 
       <div className="mt-8">
         {tickets.isPending ? (
-          <p role="status" className="text-muted">
-            Chargement des tickets…
-          </p>
+          <Loading>Chargement des tickets…</Loading>
         ) : rows.length === 0 && !tickets.isError ? (
-          <p className="rounded-2xl border border-border border-dashed px-6 py-14 text-center text-muted">
-            {search ? `Aucun ticket ne correspond à « ${search} ».` : 'Aucun ticket avec ces filtres sur la période.'}
-          </p>
+          <Empty>{search ? `Aucun ticket ne correspond à « ${search} ».` : 'Aucun ticket avec ces filtres sur la période.'}</Empty>
         ) : (
           rows.length > 0 && <TicketsTable rows={rows} />
         )}
-        {tickets.isError && (
-          <p role="alert" className="mt-4 rounded-xl bg-danger-soft p-4 text-danger">
-            {tickets.error.message}
-          </p>
-        )}
+        {tickets.isError && <Alert className="mt-4">{tickets.error.message}</Alert>}
         <LoadMore query={tickets} />
       </div>
     </section>
@@ -134,14 +124,14 @@ function TicketsTable({ rows }: { rows: TicketRow[] }) {
       </thead>
       <tbody>
         {rows.map((t) => (
-          <tr key={t.id} className="border-border border-b hover:bg-surface-muted max-md:grid max-md:grid-cols-[1fr_auto] max-md:py-2">
+          <tr key={t.id} className="border-border border-b hover:bg-surface max-md:grid max-md:grid-cols-[1fr_auto] max-md:py-2">
             <td className="px-3 py-2 md:py-4">
-              <Link to={`/tickets/${t.id}`} className="font-medium text-primary hover:underline">
+              <Link to={`/tickets/${t.id}`} className={linkClass}>
                 {t.code}
               </Link>
               <span className="block text-muted text-xs">{t.employeeName}</span>
             </td>
-            <td className="whitespace-nowrap px-3 py-2 text-muted max-md:order-3">{formatDateTime(t.createdAt)}</td>
+            <td className="whitespace-nowrap px-3 py-2 text-muted max-md:order-3 max-lg:text-xs">{formatDateTime(t.createdAt)}</td>
             <td className="px-3 py-2 text-muted max-md:hidden">{t.methods.join(' + ') || '—'}</td>
             <td
               className={`whitespace-nowrap px-3 py-2 font-semibold max-md:text-right ${t.status === 'cancelled' ? 'text-muted line-through' : ''}`}

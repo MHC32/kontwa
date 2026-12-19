@@ -5,12 +5,12 @@ import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
 import { routes } from '../routes'
 
-// These tests are about signing in: the real dashboard has its own, and its chart library is slow to load.
+// These tests are about signing in: the real dashboard has its own.
 vi.mock('../dashboard/DashboardPage', () => ({ DashboardPage: () => <h1>Tableau de bord</h1> }))
 
 type Reply = { status: number; body?: unknown }
 const json = ({ status, body }: Reply) => new Response(body === undefined ? null : JSON.stringify(body), { status })
-const OWNER = { id: 2, fullName: 'Patronne Démo', role: 'owner', email: 'patron@kontwa.app', store: { id: 1, name: 'Boutique Démo' } }
+const OWNER = { id: 2, fullName: 'Patronne Démo', role: 'owner', email: 'patron@kontwa.app', store: { id: 1, name: 'Boutique Démo', address: null } }
 
 /** A fake API: /me answers 401 until the session is opened, as the real cookie flow does. */
 function fakeApi(sessionReply: Reply) {
@@ -51,7 +51,7 @@ describe('login', () => {
   it('sends someone without a session to the login screen', async () => {
     fakeApi({ status: 200 })
     const router = renderAt('/tickets')
-    expect(await screen.findByRole('heading', { name: 'Connexion' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Ouvrez la boutique' })).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/connexion')
   })
 
@@ -76,10 +76,12 @@ describe('login', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('utilisez la caisse')
   })
 
-  it('the demo button fills the form', async () => {
-    fakeApi({ status: 200 })
+  it('the demo button opens the demo store in one click', async () => {
+    const fetchMock = fakeApi({ status: 200, body: { employee: OWNER } })
     renderAt('/connexion')
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Remplir le formulaire' }))
-    expect(screen.getByLabelText('E-mail ou téléphone')).toHaveValue('patron@kontwa.app')
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Entrer dans la boutique de démonstration' }))
+    expect(await screen.findByRole('heading', { name: 'Tableau de bord' })).toBeInTheDocument()
+    const call = fetchMock.mock.calls.find(([url]) => url === '/api/auth/session')
+    expect(JSON.parse(String(call?.[1]?.body)).identifier).toBe('patron@kontwa.app')
   })
 })

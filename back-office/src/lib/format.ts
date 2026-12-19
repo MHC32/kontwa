@@ -1,8 +1,19 @@
 const htg = new Intl.NumberFormat('fr-HT', { style: 'currency', currency: 'HTG', currencyDisplay: 'code' })
 
 /** 195000 cents → "1 950,00 HTG". Cents stay integers until this last step. */
-// Intl separates thousands with a narrow no-break space, nearly invisible in Plus Jakarta Sans: use a regular one.
-export const formatHtg = (cents: number) => htg.format(cents / 100).replace(/\u202f/g, '\u00a0')
+// Intl separates thousands with a narrow no-break space, nearly invisible in some fonts: use a regular one.
+const wide = (text: string) => text.replace(/\u202f/g, '\u00a0')
+export const formatHtg = (cents: number) => wide(htg.format(cents / 100))
+
+const amount = new Intl.NumberFormat('fr-HT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const whole = new Intl.NumberFormat('fr-HT', { maximumFractionDigits: 0 })
+/** For a column of amounts, where the currency is already said: "1 950,00". */
+export const formatAmount = (cents: number) => wide(amount.format(cents / 100))
+/** For a glance at a big figure: "142 200". Never for an amount to pay. */
+export const formatWhole = (cents: number) => wide(whole.format(cents / 100))
+
+/** "1 article", "2 articles". */
+export const plural = (count: number, word: string) => `${count} ${word}${count > 1 ? 's' : ''}`
 
 /** Initials for an avatar: "Patronne Démo" → "PD". */
 export const initials = (fullName: string) =>
@@ -17,6 +28,9 @@ const dateTime = new Intl.DateTimeFormat('fr-HT', { dateStyle: 'medium', timeSty
 
 /** Date and time in Haiti, whatever the time zone of the computer. */
 export const formatDateTime = (iso: string) => dateTime.format(new Date(iso))
+
+const time = new Intl.DateTimeFormat('fr-HT', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Port-au-Prince' })
+export const formatTime = (iso: string) => time.format(new Date(iso))
 
 export const formatQuantity = (quantity: number) => quantity.toLocaleString('fr-HT', { maximumFractionDigits: 3 })
 

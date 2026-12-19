@@ -9,7 +9,7 @@ export type Me = {
   fullName: string
   role: Role
   email: string | null
-  store: { id: number; name: string }
+  store: { id: number; name: string; address: string | null }
 }
 
 const ME = ['me'] as const

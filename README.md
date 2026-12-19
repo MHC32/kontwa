@@ -4,7 +4,7 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (178 tests). The **back-office** has its login, light/dark themes, the **sales dashboard**, the **tickets** (filters, CSV export, cancel, refund), the **items and categories** (prices, costs, stock, alerts), the **employees** (roles, till PIN, deactivation) and the **settings** (payment methods, cash rounding, receipt message). The till app comes next.
+> Status: the **API is complete** (178 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, CSV export, cancel, refund), the **items and categories** (prices, costs, stock, alerts), the **employees** (roles, till PIN, deactivation) and the **settings** (payment methods, cash rounding, receipt message). The till app comes next.
 
 ## Why it is not a generic POS
 
@@ -26,7 +26,7 @@ back-office (React) ──session cookie────┘        │
 ```
 
 - `api/`: Express 5, `pg` (plain SQL, no ORM), zod validation, numbered SQL migrations run in one transaction each.
-- `back-office/`: Vite, React 19, TypeScript, React Router, TanStack Query, Tailwind CSS 4. In development, Vite serves `/api` on the same origin as the page, so the session cookie stays first-party; colours are CSS variables switched by `data-theme`.
+- `back-office/`: Vite, React 19, TypeScript, React Router, TanStack Query, Tailwind CSS 4. In development, Vite serves `/api` on the same origin as the page, so the session cookie stays first-party; colours are CSS variables switched by `data-palette` and `data-theme`.
 
 ### Engineering choices worth a look
 - **Concurrency**: stock, refunds and mobile payments are checked **under row locks** (`SELECT ... FOR UPDATE`) inside the transaction that uses them; unique constraints act as the last line of defence.

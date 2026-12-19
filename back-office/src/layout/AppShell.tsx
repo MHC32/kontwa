@@ -1,34 +1,39 @@
 import { LogOut, Moon, Sun } from 'lucide-react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
 import { type Me, ROLE_LABEL, useLogout } from '../auth/session'
-import { initials } from '../lib/format'
-import { useTheme } from '../lib/theme'
-import { Logo } from './Logo'
+import { toggleTheme, useLook } from '../lib/look'
+import { StoreLogo } from '../ui/pictures'
 import { NAV } from './nav'
+
+const footButton = 'flex items-center gap-3 rounded-l-[10px] px-3.5 py-2.5 text-left hover:bg-wall-deep'
+const topButton = 'rounded-[10px] p-2.5 hover:bg-wall-deep'
 
 /** Sidebar on large screens, bottom bar on phones: the owner often checks her numbers on her phone. */
 export function AppShell({ me }: { me: Me }) {
-  const { theme, toggle } = useTheme()
+  const dark = useLook().theme === 'dark'
+  const ThemeIcon = dark ? Sun : Moon
   const logout = useLogout()
   const navigate = useNavigate()
   const signOut = () => logout.mutate(undefined, { onSettled: () => navigate('/connexion', { replace: true }) })
 
   return (
-    <div className="min-h-dvh md:grid md:grid-cols-[16rem_1fr]">
-      <aside className="sticky top-0 hidden h-dvh flex-col border-border border-r px-5 py-7 md:flex">
-        <Logo />
-        <nav aria-label="Navigation principale" className="mt-10 flex flex-col gap-1.5">
+    <div className="min-h-dvh md:grid md:grid-cols-[14.5rem_minmax(0,1fr)]">
+      <aside className="sticky top-0 hidden h-dvh flex-col overflow-y-auto bg-wall py-7 pl-5 text-on-wall md:flex">
+        <div className="flex items-center gap-3 pr-3">
+          <StoreLogo name={me.store.name} />
+          <div className="min-w-0">
+            <p className="font-bold font-display text-lg leading-tight">{me.store.name}</p>
+            {me.store.address && <p className="truncate text-on-soft text-sm">{me.store.address}</p>}
+          </div>
+        </div>
+        <nav aria-label="Navigation principale" className="mt-9 flex flex-col gap-1">
           {NAV.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
               end={to === '/'}
               className={({ isActive }) =>
-                `relative flex items-center gap-3 rounded-lg px-4 py-3 font-medium text-[15px] transition-colors ${
-                  isActive
-                    ? 'bg-primary-soft text-primary before:absolute before:top-2 before:-left-5 before:h-8 before:w-1 before:rounded-r before:bg-primary dark:text-text'
-                    : 'text-muted hover:text-text'
-                }`
+                `flex items-center gap-3 rounded-l-[10px] px-3.5 py-3 ${isActive ? 'bg-bg font-bold text-text' : 'font-medium text-on-soft hover:bg-wall-deep'}`
               }
             >
               <Icon className="size-5" aria-hidden="true" />
@@ -36,55 +41,55 @@ export function AppShell({ me }: { me: Me }) {
             </NavLink>
           ))}
         </nav>
-        <div className="mt-auto flex flex-col gap-1.5">
-          <button type="button" onClick={toggle} className="flex items-center gap-3 rounded-lg px-4 py-3 text-[15px] text-muted hover:text-text">
-            {theme === 'dark' ? <Sun className="size-5" aria-hidden="true" /> : <Moon className="size-5" aria-hidden="true" />}
-            {theme === 'dark' ? 'Thème clair' : 'Thème sombre'}
+        <div className="mt-auto flex flex-col pt-6 text-on-soft">
+          <p className="mb-2 px-3.5 text-sm">
+            <span className="block font-bold text-on-wall">{me.fullName}</span>
+            {ROLE_LABEL[me.role]}
+          </p>
+          <button type="button" onClick={toggleTheme} className={footButton}>
+            <ThemeIcon className="size-5" aria-hidden="true" />
+            {dark ? 'Mode clair' : 'Mode sombre'}
           </button>
-          <button type="button" onClick={signOut} className="flex items-center gap-3 rounded-lg px-4 py-3 text-[15px] text-muted hover:text-text">
+          <button type="button" onClick={signOut} className={footButton}>
             <LogOut className="size-5" aria-hidden="true" />
             Se déconnecter
           </button>
+          <p className="mt-4 px-3.5 text-[13px]">Propulsé par Kontwa</p>
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-col pb-20 md:pb-0">
-        <header className="flex items-center justify-between gap-4 px-5 py-5 md:px-10 md:py-7">
-          <div className="md:hidden">
-            <Logo />
-          </div>
-          <p className="hidden text-muted text-sm md:block">{me.store.name}</p>
-          <div className="flex items-center gap-3">
-            <button type="button" onClick={toggle} className="rounded-full p-2 text-muted hover:text-text md:hidden" aria-label="Changer de thème">
-              {theme === 'dark' ? <Sun className="size-5" /> : <Moon className="size-5" />}
+      <div className="min-w-0 pb-20 md:pb-0">
+        <header className="flex items-center justify-between gap-3 bg-wall px-5 py-2.5 text-on-wall md:hidden">
+          <span className="flex min-w-0 items-center gap-3">
+            <StoreLogo name={me.store.name} />
+            <span className="truncate font-bold font-display text-lg">{me.store.name}</span>
+          </span>
+          <span className="flex">
+            <button type="button" onClick={toggleTheme} className={topButton} aria-label={dark ? 'Mode clair' : 'Mode sombre'}>
+              <ThemeIcon className="size-5" aria-hidden="true" />
             </button>
-            <div className="hidden text-right sm:block">
-              <p className="font-semibold text-sm">{me.fullName}</p>
-              <p className="text-muted text-xs">{ROLE_LABEL[me.role]}</p>
-            </div>
-            <span className="grid size-10 place-items-center rounded-full bg-primary font-semibold text-sm text-white" aria-hidden="true">
-              {initials(me.fullName)}
-            </span>
-            <button type="button" onClick={signOut} className="rounded-full p-2 text-muted hover:text-text md:hidden" aria-label="Se déconnecter">
-              <LogOut className="size-5" />
+            <button type="button" onClick={signOut} className={topButton} aria-label="Se déconnecter">
+              <LogOut className="size-5" aria-hidden="true" />
             </button>
-          </div>
+          </span>
         </header>
-        <main className="flex-1 px-5 pb-10 md:px-10">
+        <main className="px-5 pt-7 pb-12 md:px-[clamp(1.5rem,3vw,2.8rem)] md:pt-9">
           <Outlet />
         </main>
       </div>
 
-      <nav aria-label="Navigation principale" className="fixed inset-x-0 bottom-0 z-10 grid grid-cols-5 border-border border-t bg-surface md:hidden">
-        {NAV.map(({ to, short, icon: Icon }) => (
+      <nav aria-label="Navigation principale" className="fixed inset-x-0 bottom-0 z-10 grid grid-cols-5 bg-wall md:hidden">
+        {NAV.map(({ to, label, icon: Icon }) => (
           <NavLink
             key={to}
             to={to}
             end={to === '/'}
-            className={({ isActive }) => `flex flex-col items-center gap-1 py-2.5 text-[11px] ${isActive ? 'text-primary' : 'text-muted'}`}
+            className={({ isActive }) =>
+              `flex flex-col items-center gap-1 pt-3 pb-3.5 text-xs ${isActive ? 'bg-bg font-bold text-text' : 'text-on-soft'}`
+            }
           >
             <Icon className="size-5" aria-hidden="true" />
-            {short}
+            {label}
           </NavLink>
         ))}
       </nav>

@@ -1,8 +1,10 @@
 import { ArrowLeft, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
+import { Button, linkClass } from '../ui/Button'
 import { fieldClass } from '../ui/fields'
 import { Modal } from '../ui/Modal'
+import { Alert, Loading } from '../ui/messages'
 import { type Category, useCategories, useDeleteCategory, useSaveCategory } from './catalog'
 
 type Open = { action: 'create' } | { action: 'edit' | 'delete'; category: Category }
@@ -19,33 +21,21 @@ export function CategoriesPage() {
         Articles
       </Link>
       <header className="mt-4 flex flex-wrap items-center justify-between gap-4">
-        <h1 className="font-semibold text-3xl">Catégories</h1>
-        <button
-          type="button"
-          onClick={() => setOpen({ action: 'create' })}
-          className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 font-medium text-sm text-white hover:bg-primary-hover"
-        >
+        <h1 className="text-[clamp(2rem,3.3vw,2.9rem)] leading-[1.1]">Catégories</h1>
+        <Button onClick={() => setOpen({ action: 'create' })} variant="main">
           <Plus className="size-5" aria-hidden="true" />
           Nouvelle catégorie
-        </button>
+        </Button>
       </header>
 
-      {categories.isPending && (
-        <p role="status" className="mt-8 text-muted">
-          Chargement des catégories…
-        </p>
-      )}
-      {categories.isError && (
-        <p role="alert" className="mt-8 rounded-xl bg-danger-soft p-4 text-danger">
-          {categories.error.message}
-        </p>
-      )}
+      {categories.isPending && <Loading className="mt-8">Chargement des catégories…</Loading>}
+      {categories.isError && <Alert className="mt-8">{categories.error.message}</Alert>}
       <ul className="mt-8 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
         {categories.data?.categories.map((category) => (
-          <li key={category.id} className="overflow-hidden rounded-2xl border border-border">
+          <li key={category.id} className="overflow-hidden rounded-[14px] border border-border bg-surface">
             <div className="h-2 bg-border" style={{ backgroundColor: category.color ?? undefined }} />
             <div className="p-5">
-              <Link to={`/articles?categoryId=${category.id}`} className="font-semibold text-lg hover:text-primary">
+              <Link to={`/articles?categoryId=${category.id}`} className="font-semibold text-lg hover:text-link">
                 {category.name}
               </Link>
               <div className="mt-4 flex gap-5 text-sm">
@@ -53,7 +43,7 @@ export function CategoriesPage() {
                   type="button"
                   onClick={() => setOpen({ action: 'edit', category })}
                   aria-label={`Modifier ${category.name}`}
-                  className="font-medium text-primary hover:underline"
+                  className={linkClass}
                 >
                   Modifier
                 </button>

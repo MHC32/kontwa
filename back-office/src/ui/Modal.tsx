@@ -1,4 +1,6 @@
 import { type ReactNode, useEffect, useId, useRef } from 'react'
+import { Button } from './Button'
+import { Alert } from './messages'
 
 type ModalProps = {
   title: string
@@ -23,7 +25,7 @@ export function Modal({ title, confirm, danger, ready, pending, error, onSubmit,
       aria-labelledby={titleId}
       onClose={onClose}
       onCancel={(event) => pending && event.preventDefault()}
-      className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-2xl border border-border bg-surface p-7 text-left text-text backdrop:bg-black/50"
+      className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-[14px] border border-border bg-surface p-7 text-left text-text backdrop:bg-black/50"
     >
       <form
         onSubmit={(event) => {
@@ -35,22 +37,14 @@ export function Modal({ title, confirm, danger, ready, pending, error, onSubmit,
           {title}
         </h2>
         {children}
-        {error && (
-          <p role="alert" className="mt-4 rounded-lg bg-danger-soft p-3 text-danger text-sm">
-            {error.message}
-          </p>
-        )}
+        {error && <Alert className="mt-4">{error.message}</Alert>}
         <div className="mt-6 flex justify-end gap-3">
-          <button type="button" onClick={onClose} disabled={pending} className="rounded-lg border border-border px-5 py-2.5 font-medium text-sm">
+          <Button onClick={onClose} disabled={pending} variant="line">
             Retour
-          </button>
-          <button
-            type="submit"
-            disabled={!ready || pending}
-            className={`rounded-lg px-5 py-2.5 font-medium text-sm text-white disabled:opacity-50 ${danger ? 'bg-danger' : 'bg-primary hover:bg-primary-hover'}`}
-          >
-            {pending ? 'Envoi…' : confirm}
-          </button>
+          </Button>
+          <Button type="submit" pending={pending} disabled={!ready} variant={danger ? 'danger' : 'main'}>
+            {confirm}
+          </Button>
         </div>
       </form>
     </dialog>

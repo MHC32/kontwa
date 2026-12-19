@@ -1,249 +1,177 @@
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Banknote, CreditCard, RotateCcw, Smartphone, Wallet } from 'lucide-react'
-import { useState } from 'react'
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { formatHtg } from '../lib/format'
-import { PERIODS, type PeriodId, percentChange, periodRange } from '../lib/period'
+import { type ReactNode, useState } from 'react'
+import { Link } from 'react-router'
+import { useMe } from '../auth/session'
+import { formatQuantity, formatTime, formatWhole, plural } from '../lib/format'
+import { PERIODS, type PeriodId, periodRange } from '../lib/period'
+import { StatusBadge } from '../tickets/StatusBadge'
+import { useTickets } from '../tickets/tickets'
+import { linkClass } from '../ui/Button'
+import { Alert, Loading } from '../ui/messages'
+import { ProductPhoto } from '../ui/pictures'
+import { Segmented } from '../ui/Segmented'
+import { StockGauge } from '../ui/StockGauge'
+import { SalesChart } from './SalesChart'
+import { SummaryReceipt } from './SummaryReceipt'
 import { type Summary, useSummary } from './summary'
-
-const shortDay = new Intl.DateTimeFormat('fr-HT', { day: 'numeric', month: 'short', timeZone: 'UTC' })
-const compact = new Intl.NumberFormat('fr-HT', { notation: 'compact', maximumFractionDigits: 1 })
-const pointLabel = (granularity: 'hour' | 'day', label: string) =>
-  granularity === 'hour' ? `${Number(label)} h` : shortDay.format(new Date(`${label}T00:00:00Z`))
 
 export function DashboardPage() {
   const [period, setPeriod] = useState<PeriodId>('7d')
   const { from, to } = periodRange(period)
   const summary = useSummary(from, to)
+  const firstName = useMe().data?.fullName.split(' ')[0]
+  const { data } = summary
 
   return (
-    <section className="flex flex-col gap-8">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="font-semibold text-3xl">Tableau de bord</h1>
-        <fieldset className="flex rounded-full border border-border p-1">
-          <legend className="sr-only">Période</legend>
-          {PERIODS.map((p) => (
-            <label
-              key={p.id}
-              className={`cursor-pointer rounded-full px-4 py-1.5 font-medium text-sm transition-colors has-focus-visible:ring-2 has-focus-visible:ring-primary ${
-                period === p.id ? 'bg-primary text-white' : 'text-muted hover:text-text'
-              }`}
-            >
-              <input type="radio" name="period" value={p.id} checked={period === p.id} onChange={() => setPeriod(p.id)} className="sr-only" />
-              {p.label}
-            </label>
-          ))}
-        </fieldset>
+    // In the HTML: greeting, receipt, then the rest, which is the order a phone shows. Wide screens put the receipt on the right.
+    <div className="min-[1100px]:grid min-[1100px]:grid-cols-[minmax(0,1fr)_21rem] min-[1100px]:grid-rows-[auto_1fr] min-[1100px]:gap-x-12">
+      <header>
+        <h1 className="text-[clamp(2rem,3.3vw,2.9rem)] leading-[1.1]">Bonjour {firstName}</h1>
+        {data && (
+          <p className="mt-2.5 text-[17px] text-muted">
+            <StockSentence alerts={data.stockAlerts} />
+          </p>
+        )}
       </header>
 
-      {summary.isError ? (
-        <p role="alert" className="rounded-xl bg-danger-soft p-4 text-danger">
-          {summary.error.message}
-        </p>
-      ) : !summary.data ? (
-        <p role="status" className="text-muted">
-          Chargement des chiffres…
-        </p>
-      ) : (
-        <Figures data={summary.data} />
+      {data && (
+        <aside
+          aria-label="Résumé de la période"
+          className="mx-auto mt-6 w-full max-w-md min-[1100px]:sticky min-[1100px]:top-0 min-[1100px]:row-span-2 min-[1100px]:-mt-9 min-[1100px]:self-start"
+        >
+          <SummaryReceipt data={data} />
+        </aside>
       )}
+
+      <div className="mt-8 flex min-w-0 flex-col gap-11">
+        <section>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <h2 className="text-[22px]">Ventes {data?.series.granularity === 'hour' ? 'par heure' : 'par jour'}</h2>
+            <Segmented<PeriodId> legend="Période" options={PERIODS} value={period} onChange={setPeriod} />
+          </div>
+          {summary.isError && <Alert className="mt-5">{summary.error.message}</Alert>}
+          {summary.isPending && <Loading className="mt-5">Chargement des chiffres…</Loading>}
+          {data && <SalesChart series={data.series} />}
+        </section>
+
+        {data && (
+          <div className="grid gap-x-10 gap-y-9 sm:grid-cols-2">
+            <BestSellers products={data.topProducts} />
+            <ToOrder alerts={data.stockAlerts} />
+          </div>
+        )}
+        <LatestTickets from={from} to={to} />
+      </div>
+    </div>
+  )
+}
+
+function StockSentence({ alerts }: { alerts: Summary['stockAlerts'] }) {
+  if (alerts.length === 0) return 'Rien à commander : tous les articles suivis sont au-dessus de leur seuil.'
+  return (
+    <>
+      <strong className="text-text">
+        {plural(alerts.length, 'article')} {alerts.length > 1 ? 'sont' : 'est'} à commander.
+      </strong>{' '}
+      Voici comment se porte la boutique.
+    </>
+  )
+}
+
+function Block({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="min-w-0">
+      <h2 className="mb-2 text-[22px]">{title}</h2>
+      {children}
     </section>
   )
 }
 
-function Figures({ data }: { data: Summary }) {
-  const { current, previous } = data
-  // Margin on the sales whose cost is known: dividing by all sales would understate it.
-  const costedNet = current.netCents - current.uncostedCents
-  const margin = costedNet > 0 ? Math.round((current.profitCents / costedNet) * 100) : null
+// The API has no photos yet: the box keeps their place.
+const NO_PHOTO = null
 
+function BestSellers({ products }: { products: Summary['topProducts'] }) {
   return (
-    <div className="grid grid-cols-1 gap-8 xl:grid-cols-[1fr_22rem]">
-      <div className="flex min-w-0 flex-col gap-8">
-        <div className="grid gap-6 rounded-2xl bg-primary p-7 text-white sm:grid-cols-3">
-          <Headline label="Ventes nettes" value={current.netCents} before={previous.netCents} />
-          <Headline
-            label={margin === null ? 'Bénéfice brut' : `Bénéfice brut · marge ${margin} %`}
-            value={current.profitCents}
-            before={previous.profitCents}
-            note={current.uncostedCents > 0 ? `Hors ${formatHtg(current.uncostedCents)} d’articles sans prix d’achat` : undefined}
-          />
-          <Headline
-            label={`Panier moyen · ${current.saleCount} ticket${current.saleCount > 1 ? 's' : ''}`}
-            value={current.averageSaleCents}
-            before={previous.averageSaleCents}
-          />
-        </div>
-
-        <PaymentTiles data={data} />
-
-        <div className="rounded-2xl border border-border p-6">
-          <h2 className="font-semibold text-xl">Ventes {data.series.granularity === 'hour' ? 'par heure' : 'par jour'}</h2>
-          <SalesChart series={data.series} />
-        </div>
-      </div>
-
-      <aside className="flex flex-col gap-8">
-        <Panel title="Meilleures ventes">
-          {data.topProducts.length === 0 ? (
-            <p className="text-muted text-sm">Aucune vente sur la période.</p>
-          ) : (
-            <ol className="flex flex-col gap-4">
-              {data.topProducts.map((p, rank) => (
-                <li key={p.productId} className="flex items-center gap-3">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary-soft font-semibold text-primary text-sm">
-                    {rank + 1}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{p.name}</span>
-                    <span className="text-muted text-xs">{p.quantity.toLocaleString('fr-HT')} vendu(s)</span>
-                  </span>
-                  <span className="font-semibold text-sm">{formatHtg(p.netCents)}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </Panel>
-
-        <Panel title="Alertes de stock">
-          {data.stockAlerts.length === 0 ? (
-            <p className="text-muted text-sm">Tous les articles suivis sont au-dessus de leur seuil.</p>
-          ) : (
-            <ul className="flex flex-col gap-3">
-              {data.stockAlerts.map((a) => (
-                <li key={a.productId} className="flex items-center gap-3">
-                  <AlertTriangle className={`size-5 shrink-0 ${a.stock <= 0 ? 'text-danger' : 'text-warning'}`} aria-hidden="true" />
-                  <span className="min-w-0 flex-1 truncate font-medium">{a.name}</span>
-                  <span
-                    className={`rounded-md px-2 py-1 font-semibold text-xs ${a.stock <= 0 ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning'}`}
-                  >
-                    {a.stock.toLocaleString('fr-HT')}
-                    {a.lowStockAt !== null && ` / ${a.lowStockAt.toLocaleString('fr-HT')}`}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-      </aside>
-    </div>
+    <Block title="Meilleures ventes">
+      {products.length === 0 && <p className="text-muted">Aucune vente sur la période.</p>}
+      <ol className="tabular-nums">
+        {products.map((p) => (
+          <li key={p.productId} className="flex items-center gap-3 border-border border-b py-2.5">
+            <ProductPhoto src={NO_PHOTO} size="thumb" />
+            <span className="min-w-0 flex-1">
+              <Link to={`/articles/${p.productId}`} className="block truncate hover:underline">
+                {p.name}
+              </Link>
+              <span className="text-muted text-sm">
+                {formatQuantity(p.quantity)} vendu{p.quantity > 1 ? 's' : ''}
+              </span>
+            </span>
+            <span className="whitespace-nowrap font-bold">{formatWhole(p.netCents)} HTG</span>
+          </li>
+        ))}
+      </ol>
+    </Block>
   )
 }
 
-function Headline({ label, value, before, note }: { label: string; value: number; before: number; note?: string }) {
-  const change = percentChange(value, before)
+function ToOrder({ alerts }: { alerts: Summary['stockAlerts'] }) {
   return (
-    <div>
-      <p className="text-sm text-white/75">{label}</p>
-      <p className="mt-1.5 font-semibold text-2xl">{formatHtg(value)}</p>
-      {change !== null && (
-        <p className="mt-1.5 flex items-center gap-1 text-sm text-white/85">
-          {change >= 0 ? <ArrowUpRight className="size-4" aria-hidden="true" /> : <ArrowDownRight className="size-4" aria-hidden="true" />}
-          {change > 0 ? '+' : ''}
-          {change} % vs période précédente
-        </p>
-      )}
-      {note && <p className="mt-1 text-white/70 text-xs">{note}</p>}
-    </div>
-  )
-}
-
-const KIND_TILE = {
-  cash: { icon: Banknote, color: 'bg-tile-teal' },
-  card: { icon: CreditCard, color: 'bg-tile-violet' },
-  mobile: { icon: Smartphone, color: 'bg-tile-pink' },
-  other: { icon: Wallet, color: 'bg-tile-violet' },
-} as const
-
-function PaymentTiles({ data }: { data: Summary }) {
-  return (
-    <div>
-      <h2 className="mb-4 font-semibold text-xl">Encaissements</h2>
-      <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-4">
-        {data.payments.map((p) => {
-          const { icon: Icon, color } = KIND_TILE[p.kind]
-          return (
-            <Tile
-              key={p.methodId}
-              color={color}
-              icon={<Icon className="size-4" />}
-              label={p.name}
-              value={p.amountCents}
-              detail={`${p.count} vente(s)`}
-            />
-          )
-        })}
-        <Tile
-          color="bg-tile-yellow"
-          icon={<RotateCcw className="size-4" />}
-          label="Remboursements"
-          value={data.current.refundedCents}
-          detail={`${data.current.refundCount} remboursement(s) · ${data.current.cancelledCount} annulé(s)`}
-        />
+    <Block title="À commander">
+      {alerts.length === 0 && <p className="text-muted">Rien pour le moment.</p>}
+      <ul className="tabular-nums">
+        {alerts.map((a) => (
+          <li key={a.productId} className="flex items-center gap-3 py-2.5">
+            <ProductPhoto src={NO_PHOTO} size="thumb" />
+            <div className="min-w-0 flex-1">
+              <p className="mb-2 flex justify-between gap-3">
+                <Link to={`/articles/${a.productId}`} className="truncate font-bold hover:underline">
+                  {a.name}
+                </Link>
+                <span className="whitespace-nowrap">reste {formatQuantity(a.stock)}</span>
+              </p>
+              <StockGauge stock={a.stock} lowStockAt={a.lowStockAt} />
+              {a.lowStockAt !== null && <p className="mt-1.5 text-muted text-sm">Seuil d’alerte : {formatQuantity(a.lowStockAt)}</p>}
+            </div>
+          </li>
+        ))}
       </ul>
-    </div>
+    </Block>
   )
 }
 
-function Tile({ color, icon, label, value, detail }: { color: string; icon: React.ReactNode; label: string; value: number; detail: string }) {
+function LatestTickets({ from, to }: { from: string; to: string }) {
+  const tickets = useTickets(`from=${from}&to=${to}&limit=4`)
+  const rows = tickets.data?.pages[0]?.tickets ?? []
   return (
-    <li className={`min-w-0 rounded-2xl p-5 text-white ${color}`}>
-      <p className="flex items-center gap-2 font-medium text-sm">
-        <span className="grid size-7 shrink-0 place-items-center rounded-full bg-white/25" aria-hidden="true">
-          {icon}
-        </span>
-        {label}
-      </p>
-      <p className="mt-3 font-semibold text-xl">{formatHtg(value)}</p>
-      <p className="mt-1 text-white/85 text-xs">{detail}</p>
-    </li>
-  )
-}
-
-function SalesChart({ series }: { series: Summary['series'] }) {
-  const points = series.points.map((p) => ({ label: pointLabel(series.granularity, p.label), htg: p.netCents / 100 }))
-  const total = series.points.reduce((sum, p) => sum + p.netCents, 0)
-  return (
-    <figure className="mt-4">
-      <div className="h-72" aria-hidden="true">
-        <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={points} margin={{ top: 10, right: 0, bottom: 0, left: 0 }}>
-            <defs>
-              <linearGradient id="sales-fill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--primary)" stopOpacity={0.35} />
-                <stop offset="100%" stopColor="var(--primary)" stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="4 4" />
-            <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: 'var(--muted)', fontSize: 12 }} minTickGap={16} />
-            <YAxis
-              orientation="right"
-              tickLine={false}
-              axisLine={false}
-              tick={{ fill: 'var(--muted)', fontSize: 12 }}
-              tickFormatter={(v: number) => compact.format(v)}
-              width={44}
-            />
-            <Tooltip
-              formatter={(v) => [formatHtg(Number(v) * 100), 'Ventes nettes']}
-              contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, color: 'var(--text)' }}
-            />
-            <Area type="monotone" dataKey="htg" stroke="var(--primary)" strokeWidth={2.5} fill="url(#sales-fill)" />
-          </AreaChart>
-        </ResponsiveContainer>
+    <section>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-[22px]">Derniers tickets</h2>
+        <Link to="/tickets" className={linkClass}>
+          Voir tous les tickets
+        </Link>
       </div>
-      {/* The chart is drawn for the eyes; screen readers get the figure in words. */}
-      <figcaption className="sr-only">
-        {formatHtg(total)} de ventes nettes sur {series.points.length} {series.granularity === 'hour' ? 'heures' : 'jours'}.
-      </figcaption>
-    </figure>
-  )
-}
-
-function Panel({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="rounded-2xl bg-surface-muted p-6">
-      <h2 className="mb-5 font-semibold text-xl">{title}</h2>
-      {children}
-    </div>
+      {tickets.isError && <Alert className="mt-4">{tickets.error.message}</Alert>}
+      {tickets.isSuccess && rows.length === 0 && <p className="mt-3 text-muted">Aucun ticket sur la période.</p>}
+      <ul className="mt-2 tabular-nums">
+        {rows.map((t) => (
+          <li key={t.id} className="flex items-center gap-4 border-border border-b py-3">
+            <time dateTime={t.createdAt} className="w-12 text-muted">
+              {formatTime(t.createdAt)}
+            </time>
+            <span className="min-w-0 flex-1">
+              <Link to={`/tickets/${t.id}`} className="font-semibold hover:underline">
+                {t.code}
+              </Link>
+              <span className="block truncate text-muted text-sm">
+                {t.employeeName}, {t.methods.join(' + ')}
+              </span>
+            </span>
+            {(t.status === 'cancelled' || t.kind === 'refund' || t.refundedCents > 0) && <StatusBadge ticket={t} />}
+            <span className={`w-24 text-right font-bold ${t.status === 'cancelled' ? 'text-muted line-through' : ''}`}>
+              {formatWhole(t.totalCents)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }

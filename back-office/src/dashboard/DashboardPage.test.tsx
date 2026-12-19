@@ -1,23 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { vi } from 'vitest'
 import { periodRange } from '../lib/period'
 import { DashboardPage } from './DashboardPage'
 import type { Summary, Totals } from './summary'
 
-// ResponsiveContainer measures its parent; jsdom has no layout, so give it a size.
-vi.mock('recharts', async (original) => {
-  const recharts = await original<typeof import('recharts')>()
-  return {
-    ...recharts,
-    ResponsiveContainer: ({ children }: { children: React.ReactElement }) => <div style={{ width: 600, height: 300 }}>{children}</div>,
-  }
-})
-
 const totals = (over: Partial<Totals>): Totals => ({
-  from: '',
-  to: '',
+  from: '2026-12-12',
+  to: '2026-12-18',
   grossCents: 0,
   refundedCents: 0,
   netCents: 0,
@@ -39,39 +31,74 @@ const SUMMARY: Summary = {
   topProducts: [{ productId: 1, name: 'Riz 5 lb', quantity: 6, netCents: 450_000 }],
   stockAlerts: [{ productId: 6, name: 'Lait en poudre 400 g', stock: 15, lowStockAt: 20 }],
 }
-const htg = (text: string) => text.replace(/\s/g, ' ')
+const ME = { id: 2, fullName: 'Patronne Démo', role: 'owner', email: null, store: { id: 1, name: 'Boutique Démo', address: null } }
+const TICKET = {
+  id: 9,
+  code: 'A-0009',
+  kind: 'sale',
+  status: 'completed',
+  totalCents: 62_500,
+  refundedCents: 0,
+  createdAt: '2026-12-18T20:36:00Z',
+  employeeName: 'Vendeur Démo',
+  methods: ['MonCash'],
+}
+const spaces = (element: HTMLElement) => element.textContent!.replace(/\s/g, ' ')
 
-function renderDashboard() {
-  const fetchMock = vi.fn(async () => new Response(JSON.stringify(SUMMARY), { status: 200 }))
+function renderDashboard(summary = SUMMARY) {
+  const fetchMock = vi.fn(async (url: string) => {
+    const body = url === '/api/me' ? ME : url.startsWith('/api/store/tickets') ? { tickets: [TICKET], nextBefore: null } : summary
+    return new Response(JSON.stringify(body), { status: 200 })
+  })
   vi.stubGlobal('fetch', fetchMock)
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <DashboardPage />
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   )
   return fetchMock
 }
 
 describe('dashboard', () => {
-  it('shows the figures of the period and how they moved', async () => {
+  it('prints the figures of the period and how they moved', async () => {
     renderDashboard()
-    expect(htg((await screen.findByText(/Ventes nettes/)).parentElement!.textContent!)).toContain('11 000,00 HTG')
-    expect(screen.getByText('+10 % vs période précédente')).toBeInTheDocument()
+    const receipt = spaces(await screen.findByRole('complementary', { name: 'Résumé de la période' }))
+    expect(receipt).toContain('11 000 HTG')
+    expect(receipt).toContain('+10 % sur la période d’avant')
     // Margin on costed sales only: 2 500 / (11 000 - 1 000) = 25 %.
-    expect(screen.getByText('Bénéfice brut · marge 25 %')).toBeInTheDocument()
-    expect(htg(screen.getByText(/articles sans prix d’achat/).textContent!)).toContain('Hors 1 000,00 HTG')
-    expect(within(screen.getByRole('heading', { name: 'Meilleures ventes' }).parentElement!).getByText('Riz 5 lb')).toBeInTheDocument()
-    expect(screen.getByText('15 / 20')).toBeInTheDocument()
+    expect(receipt).toContain('Marge25 %')
+    expect(receipt).toContain('Sans compter 1 000,00 HTG d’articles sans prix d’achat')
+    expect(receipt).toContain('Espèces9 000,00')
+  })
+
+  it('says what sells, what to order and what was sold last', async () => {
+    renderDashboard()
+    const block = async (name: string) => within((await screen.findByRole('heading', { name })).closest('section')!)
+    expect((await block('Meilleures ventes')).getByRole('link', { name: 'Riz 5 lb' })).toHaveAttribute('href', '/articles/1')
+    expect((await block('À commander')).getByText('reste 15')).toBeInTheDocument()
+    expect(screen.getByText('1 article est à commander.')).toBeInTheDocument()
+    const tickets = await block('Derniers tickets')
+    expect(await tickets.findByRole('link', { name: 'A-0009' })).toHaveAttribute('href', '/tickets/9')
+    expect(tickets.getByText('15:36')).toBeInTheDocument() // Haiti time, not UTC
+  })
+
+  it('stays readable without any sale', async () => {
+    renderDashboard({ ...SUMMARY, current: totals({}), previous: totals({}), payments: [], topProducts: [], stockAlerts: [] })
+    expect(await screen.findByText('Aucune vente sur la période.')).toBeInTheDocument()
+    expect(screen.getByText(/Rien à commander/)).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/NaN|Infinity/)
   })
 
   it('asks the API for the chosen period, in Haiti days', async () => {
     const fetchMock = renderDashboard()
-    await screen.findByText(/Ventes nettes/)
+    await screen.findByText('Ventes nettes')
     const week = periodRange('7d')
-    expect(fetchMock).toHaveBeenLastCalledWith(`/api/reports/summary?from=${week.from}&to=${week.to}`, expect.anything())
+    expect(fetchMock).toHaveBeenCalledWith(`/api/reports/summary?from=${week.from}&to=${week.to}`, expect.anything())
 
     await userEvent.setup().click(screen.getByLabelText('30 jours'))
     const month = periodRange('30d')
-    expect(fetchMock).toHaveBeenLastCalledWith(`/api/reports/summary?from=${month.from}&to=${month.to}`, expect.anything())
+    expect(fetchMock).toHaveBeenCalledWith(`/api/reports/summary?from=${month.from}&to=${month.to}`, expect.anything())
   })
 })

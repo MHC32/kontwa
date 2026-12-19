@@ -81,7 +81,7 @@ export function MethodDialog({ method, onClose }: { method: StoreMethod; onClose
                 </select>
               </Field>
             </div>
-            <p className="rounded-lg bg-surface-muted p-3 text-sm">
+            <p className="rounded-lg bg-bg p-3 text-sm">
               Exemple : pour {formatHtg(EXAMPLE)}, le client donne <strong>{formatHtg(roundCash(EXAMPLE, step, rule))}</strong>.
             </p>
           </>
