@@ -45,7 +45,7 @@ export function OpenDialog({ onClose, onOpened }: { onClose: () => void; onOpene
   )
 }
 
-export function MoveDialog({ shift, onClose }: { shift: Shift; onClose: () => void }) {
+export function MoveDialog({ shift, onClose }: { shift: Pick<Shift, 'id'>; onClose: () => void }) {
   const [way, setWay] = useState<'out' | 'in'>('out')
   const [text, setText] = useState('')
   const [reason, setReason] = useState('')
@@ -98,7 +98,10 @@ export function MoveDialog({ shift, onClose }: { shift: Shift; onClose: () => vo
   )
 }
 
-export function CloseDialog({ shift, onClose }: { shift: Shift; onClose: () => void }) {
+/** `expectedCents` is missing for a seller: they count first, then learn what the drawer should have held. */
+type Closing = Pick<Shift, 'id' | 'employeeName'> & { expectedCents?: number }
+
+export function CloseDialog({ shift, onClose }: { shift: Closing; onClose: () => void }) {
   const [text, setText] = useState('')
   const [note, setNote] = useState('')
   const close = useCloseShift(shift.id)
@@ -126,7 +129,10 @@ export function CloseDialog({ shift, onClose }: { shift: Shift; onClose: () => v
     >
       <p className="mt-2 mb-5 text-muted">Comptez tout l’argent du tiroir, fond de caisse compris. Une caisse fermée ne se rouvre pas.</p>
       <div className="grid gap-5">
-        <Field label="Argent compté (HTG)" hint={counted === null ? undefined : `${gapWords(counted - shift.expectedCents)}.`}>
+        <Field
+          label="Argent compté (HTG)"
+          hint={counted === null || shift.expectedCents === undefined ? undefined : `${gapWords(counted - shift.expectedCents)}.`}
+        >
           <input {...AMOUNT} value={text} onChange={(e) => setText(e.target.value)} className={fieldClass} />
         </Field>
         <Field label="Remarque (facultatif)">

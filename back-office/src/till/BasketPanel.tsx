@@ -1,0 +1,134 @@
+import { Trash2, UserRound, X } from 'lucide-react'
+import { useState } from 'react'
+import { formatAmount, formatHtg, formatQuantity, lineTotalCents } from '../lib/format'
+import { discountValue } from '../settings/Discounts'
+import { useDiscounts } from '../settings/settings'
+import { Button, linkClass } from '../ui/Button'
+import { Filter } from '../ui/fields'
+import { Stepper } from '../ui/Stepper'
+import { BuyerSheet } from './BuyerSheet'
+import type { Seller } from './device'
+import { type Basket, EMPTY, totals } from './till'
+
+type PanelProps = { basket: Basket; seller: Seller; blocked: boolean; onChange: (basket: Basket) => void; onPay: () => void }
+
+export function BasketPanel({ basket, seller, blocked, onChange, onPay }: PanelProps) {
+  const [choosing, setChoosing] = useState(false)
+  const discounts = useDiscounts().data?.discounts.filter((d) => !d.restricted || seller.role !== 'seller') ?? []
+  const { lines, discount, buyer } = basket
+  const { gross, off, total } = totals(basket)
+  const setQuantity = (id: number, quantity: number) =>
+    onChange({ ...basket, lines: lines.map((l) => (l.item.id === id ? { ...l, quantity } : l)).filter((l) => l.quantity > 0) })
+  const tooMuch = off > 0 && off >= gross
+
+  if (!lines.length) {
+    return (
+      <div className="grid flex-1 place-items-center p-8 text-center text-muted">
+        <p>
+          <strong className="block font-display text-text text-xl">Panier vide</strong>
+          Touchez un article pour commencer.
+        </p>
+      </div>
+    )
+  }
+  return (
+    <>
+      <ul className="flex-1 overflow-y-auto px-5">
+        {lines.map(({ item, quantity, unitPriceCents }) => (
+          <li key={item.id} className="flex items-center gap-3 border-border border-b py-3">
+            <span className="min-w-0 flex-1">
+              <strong className="block font-semibold leading-tight">{item.name}</strong>
+              <span className="text-muted text-sm tabular-nums">
+                {item.soldBy === 'weight' && `${formatQuantity(quantity)} kg, `}
+                {formatHtg(lineTotalCents(unitPriceCents, quantity))}
+              </span>
+            </span>
+            {item.soldBy === 'unit' ? (
+              <Stepper
+                name={item.name}
+                value={String(quantity)}
+                max={10_000}
+                step={1}
+                onChange={(typed) => setQuantity(item.id, Math.min(10_000, Math.max(0, Math.floor(Number(typed) || 0))))}
+              />
+            ) : (
+              <button
+                type="button"
+                aria-label={`Retirer ${item.name}`}
+                onClick={() => setQuantity(item.id, 0)}
+                className="grid size-11 place-items-center rounded-[10px] text-muted hover:bg-bg hover:text-danger"
+              >
+                <Trash2 className="size-5" aria-hidden="true" />
+              </button>
+            )}
+          </li>
+        ))}
+        <li className="py-3 text-right">
+          <button type="button" onClick={() => onChange(EMPTY)} className={`${linkClass} text-sm`}>
+            Vider le panier
+          </button>
+        </li>
+      </ul>
+      <div className="sticky bottom-0 grid gap-3 border-border border-t bg-surface px-5 pt-4 pb-5">
+        {buyer ? (
+          <p className="flex items-center gap-2">
+            <UserRound className="size-5 shrink-0 text-muted" aria-hidden="true" />
+            <strong className="min-w-0 flex-1 truncate">{buyer.fullName}</strong>
+            <button
+              type="button"
+              aria-label="Retirer le client"
+              onClick={() => onChange({ ...basket, buyer: null })}
+              className="grid size-9 place-items-center rounded-[10px] text-muted hover:bg-bg"
+            >
+              <X className="size-5" aria-hidden="true" />
+            </button>
+          </p>
+        ) : (
+          <button type="button" onClick={() => setChoosing(true)} className={`flex items-center gap-2 justify-self-start ${linkClass}`}>
+            <UserRound className="size-5" aria-hidden="true" />
+            Ajouter le client
+          </button>
+        )}
+        {discounts.length > 0 && (
+          <Filter
+            label="Remise"
+            value={String(discount?.id ?? '')}
+            onChange={(id) => onChange({ ...basket, discount: discounts.find((d) => String(d.id) === id) ?? null })}
+          >
+            <option value="">Sans remise</option>
+            {discounts.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}, {discountValue(d)}
+              </option>
+            ))}
+          </Filter>
+        )}
+        {tooMuch && <p className="font-semibold text-danger">Cette remise dépasse le total.</p>}
+        <dl className="tabular-nums">
+          {off > 0 && (
+            <div className="flex justify-between text-muted">
+              <dt>Remise</dt>
+              <dd>{formatAmount(-off)}</dd>
+            </div>
+          )}
+          <div className="flex items-baseline justify-between font-bold font-display text-[1.9rem]">
+            <dt className="text-xl">Total</dt>
+            <dd>{formatHtg(Math.max(0, total))}</dd>
+          </div>
+        </dl>
+        <Button variant="main" disabled={blocked || tooMuch} onClick={onPay} className="py-4! text-lg">
+          {blocked ? 'Ouvrez d’abord votre caisse' : 'Encaisser'}
+        </Button>
+      </div>
+      {choosing && (
+        <BuyerSheet
+          onClose={() => setChoosing(false)}
+          onChosen={(next) => {
+            onChange({ ...basket, buyer: next })
+            setChoosing(false)
+          }}
+        />
+      )}
+    </>
+  )
+}

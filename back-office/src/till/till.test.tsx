@@ -1,0 +1,196 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { saveSession, saveStore } from './device'
+import { TillApp } from './TillApp'
+import { type Method, type Product, quickCash, totals, withItem } from './till'
+
+const item = (change: Partial<Product>): Product => ({
+  id: 1,
+  name: 'Riz 5 lb',
+  categoryId: null,
+  barcode: null,
+  soldBy: 'unit',
+  priceCents: 75_000,
+  stock: 5,
+  trackStock: true,
+  photoId: null,
+  ...change,
+})
+const RICE = item({})
+const LOOSE = item({ id: 2, name: 'Riz en vrac', soldBy: 'weight', priceCents: 12_000 })
+const SOAP = item({ id: 3, name: 'Savon', barcode: '2000000000015', priceCents: 5_000 })
+const method = (id: number, name: string, kind: Method['kind']): Method => ({
+  id,
+  name,
+  kind,
+  roundingStepCents: kind === 'cash' ? 500 : null,
+  roundingRule: 'nearest',
+  asksPhone: kind === 'mobile',
+})
+const SOLD = {
+  id: 9,
+  code: 'KT9',
+  createdAt: '2026-12-19T12:00:00Z',
+  totalCents: 75_000,
+  roundingCents: 0,
+  changeCents: 25_000,
+  discount: null,
+  customer: null,
+  items: [],
+  payments: [],
+}
+const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+const refusal = (status: number, code: string) => reply({ error: { code, message: `refus ${code}` } }, status)
+
+type Sent = { path: string; body: Record<string, unknown>; auth: string | null }
+
+function setup(answer: (path: string, body: Record<string, unknown>) => Response | undefined = () => undefined) {
+  const sent: Sent[] = []
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    const path = url.replace('/api', '')
+    const body = init?.body ? JSON.parse(String(init.body)) : {}
+    if (init?.method === 'POST') sent.push({ path, body, auth: new Headers(init.headers).get('Authorization') })
+    const special = answer(path, body)
+    if (special) return special
+    if (path === '/auth/pin') return reply({ token: 'jeton', employee: { id: 5, fullName: 'Jean Démo', role: 'seller' } })
+    if (path === '/tickets') return reply(SOLD, 201)
+    if (path.startsWith('/products')) {
+      const search = new URLSearchParams(path.split('?')[1]).get('search')
+      return reply({ products: [RICE, LOOSE, SOAP].filter((p) => !search || p.barcode === search || p.name.includes(search)) })
+    }
+    if (path === '/categories') return reply({ categories: [] })
+    if (path === '/payment-methods') {
+      return reply({ paymentMethods: [method(1, 'Espèces', 'cash'), method(2, 'MonCash', 'mobile'), method(3, 'Carte du magasin', 'store_card')] })
+    }
+    if (path === '/discounts') {
+      const d = { kind: 'percent', value: 1000 }
+      return reply({
+        discounts: [
+          { ...d, id: 1, name: 'Bon client', restricted: false },
+          { ...d, id: 2, name: 'Geste du patron', restricted: true },
+        ],
+      })
+    }
+    if (path === '/shifts/current') return reply({ required: false, shift: null })
+    if (path.startsWith('/payment-intents/unused')) return reply({ intents: [] })
+    return refusal(404, 'not_found')
+  })
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <TillApp />
+    </QueryClientProvider>,
+  )
+  const sales = () => sent.filter((s) => s.path === '/tickets')
+  return { sent, sales, user: userEvent.setup() }
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  sessionStorage.clear()
+  saveStore({ id: 4, name: 'Boutik', logoId: null })
+  saveSession({ token: 'jeton', seller: { id: 5, fullName: 'Jean Démo', role: 'seller' } })
+})
+
+it('prices a basket like the API', () => {
+  const discount = { id: 1, name: 'x', kind: 'percent' as const, value: 1250, restricted: false }
+  const lines = withItem(withItem([], RICE, 1, 75_000), LOOSE, 0.74, 12_000)
+  expect(totals({ lines, discount, buyer: null })).toEqual({ gross: 83_880, off: 10_485, total: 73_395 })
+  expect(withItem(withItem(lines, RICE, 1, 75_000), LOOSE, 0.1, 12_000).map((l) => l.quantity)).toEqual([2, 0.84])
+  expect(quickCash(73_500)).toEqual([73_500, 75_000, 80_000, 100_000])
+  expect(quickCash(100_000)).toEqual([100_000, 500_000])
+})
+
+it('opens with a PIN, for the shop of this device', async () => {
+  saveSession(null)
+  const { sent, user } = setup()
+  for (const digit of '2222') await user.click(await screen.findByRole('button', { name: digit }))
+  expect(await screen.findByText('Jean Démo')).toBeInTheDocument()
+  expect(sent).toEqual([{ path: '/auth/pin', body: { storeId: 4, pin: '2222' }, auth: null }])
+})
+
+it('sells in cash and says first what to give back', async () => {
+  const { sales, user } = setup()
+  await user.click(await screen.findByRole('button', { name: /Riz 5 lb/ }))
+  await user.click(await screen.findByRole('button', { name: /1 article/ }))
+  expect(await screen.findByRole('option', { name: /Bon client/ })).toBeInTheDocument()
+  expect(screen.queryByRole('option', { name: /Geste du patron/ })).not.toBeInTheDocument() // not for a seller
+  await user.click(screen.getByRole('button', { name: 'Encaisser' }))
+  await user.click(await screen.findByRole('button', { name: 'Espèces' }))
+  await user.type(screen.getByLabelText(/Autre montant/), '1000')
+  expect(screen.getByText(/^250,00/)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Valider la vente' }))
+  expect(await screen.findByRole('dialog', { name: /À rendre : 250,00/ })).toBeInTheDocument()
+  expect(sales()).toEqual([
+    {
+      path: '/tickets',
+      auth: 'Bearer jeton',
+      body: { clientId: expect.any(String), items: [{ productId: 1, quantity: 1 }], payments: [{ methodId: 1, tenderedCents: 100_000 }] },
+    },
+  ])
+})
+
+it('sends the same sale again after a lost answer, and another id for the next one', async () => {
+  let lost = true
+  const { sales, user } = setup((path) => {
+    if (path !== '/tickets' || !lost) return undefined
+    lost = false
+    throw new TypeError('network')
+  })
+  const sellRice = async () => {
+    await user.click(await screen.findByRole('button', { name: /Riz 5 lb/ }))
+    await user.click(await screen.findByRole('button', { name: /1 article/ }))
+    await user.click(screen.getByRole('button', { name: 'Encaisser' }))
+    await user.click(await screen.findByRole('button', { name: 'Espèces' }))
+    await user.click(screen.getByRole('button', { name: /^750,00/ }))
+  }
+  await sellRice()
+  expect(await screen.findByText(/Connexion impossible/)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: /^750,00/ }))
+  await user.click(await screen.findByRole('button', { name: 'Vente suivante' }))
+  await sellRice()
+  await screen.findByRole('button', { name: 'Vente suivante' })
+  const ids = sales().map((s) => s.body.clientId)
+  expect(ids).toHaveLength(3)
+  expect(ids[1]).toBe(ids[0])
+  expect(ids[2]).not.toBe(ids[0])
+})
+
+it('weighs what is sold by weight, and adds a scanned code at once', async () => {
+  const { user } = setup()
+  await user.click(await screen.findByRole('button', { name: /Riz en vrac/ }))
+  await user.type(screen.getByLabelText(/Poids/), '0,740')
+  await user.click(screen.getByRole('button', { name: /Ajouter 88,80/ }))
+  await user.type(screen.getByRole('searchbox'), '2000000000015{Enter}')
+  expect(await screen.findByRole('button', { name: /2 articles.*138,80/ })).toBeInTheDocument()
+})
+
+it('asks the customer’s phone, and records the sale only once the money is there', async () => {
+  let paid = false
+  const { sent, sales, user } = setup((path) => {
+    if (path === '/payment-intents') return reply({ id: 31, amountCents: 75_000, status: 'pending' }, 201)
+    if (path === '/payment-intents/31') return reply({ id: 31, amountCents: 75_000, status: paid ? 'accepted' : 'pending' })
+    return undefined
+  })
+  await user.click(await screen.findByRole('button', { name: /Riz 5 lb/ }))
+  await user.click(await screen.findByRole('button', { name: /1 article/ }))
+  await user.click(screen.getByRole('button', { name: 'Encaisser' }))
+  await user.click(await screen.findByRole('button', { name: 'MonCash' }))
+  await user.type(screen.getByLabelText(/Numéro MonCash/), '3700 1234')
+  await user.click(screen.getByRole('button', { name: /^Demander 750,00/ }))
+  expect(await screen.findByText(/confirme sur son téléphone/)).toBeInTheDocument()
+  expect(sent[0]).toMatchObject({ path: '/payment-intents', body: { methodId: 2, amountCents: 75_000, phone: '3700 1234' } })
+  expect(sales()).toEqual([])
+  paid = true
+  await waitFor(() => expect(sales()).toHaveLength(1), { timeout: 5000 })
+  expect(sales()[0]?.body.payments).toEqual([{ methodId: 2, intentId: 31 }])
+})
+
+it('goes back to the PIN when the day is over, without losing the basket', async () => {
+  const { user } = setup()
+  await user.click(await screen.findByRole('button', { name: /Riz 5 lb/ }))
+  window.dispatchEvent(new Event('till-locked'))
+  for (const digit of '2222') await user.click(await screen.findByRole('button', { name: digit }))
+  expect(await screen.findByRole('button', { name: /1 article/ })).toBeInTheDocument()
+})

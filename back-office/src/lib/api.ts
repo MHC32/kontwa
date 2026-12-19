@@ -1,3 +1,4 @@
+import { bearer } from './bearer'
 import { openStore } from './open-store'
 
 /** An error answered by the API: { error: { code, message } }, plus the HTTP status. */
@@ -17,17 +18,19 @@ type Init = { method?: string; body?: unknown }
 /**
  * Calls the API through the same-origin `/api` prefix, so the session cookie is sent and stays first-party.
  * A Blob (a photo) is sent as it is, anything else as JSON.
- * No token is ever handled here: the browser carries the httpOnly cookie.
+ * The back-office handles no token: the browser carries its httpOnly cookie. Only the till has one, for a working day.
  */
 async function send(path: string, { method = 'GET', body }: Init): Promise<Response> {
   const file = body instanceof Blob ? body : null
-  const store = openStore()
+  const token = bearer()
+  const store = token ? null : openStore() // a till's token already names its shop
   let res: Response
   try {
     res = await fetch(`/api${path}`, {
       method,
       credentials: 'same-origin',
       headers: {
+        ...(token && { Authorization: `Bearer ${token}` }),
         ...(store !== null && { 'X-Store-Id': String(store) }),
         ...(body !== undefined && { 'Content-Type': file ? file.type : 'application/json' }),
       },

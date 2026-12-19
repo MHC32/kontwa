@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useEmployees } from '../employees/employees'
 import { formatDate, formatTime, formatWhole, plural } from '../lib/format'
-import { Button } from '../ui/Button'
+import { Button, buttonClass } from '../ui/Button'
 import { Badge, Filter } from '../ui/fields'
 import { Alert, Empty, Loading } from '../ui/messages'
 import { PageHeader } from '../ui/PageHeader'
@@ -42,7 +42,18 @@ export function ShiftsPage() {
       narrow="hidden"
       receipt={wide && shown && <ShiftReceipt id={shown} />}
       header={
-        <PageHeader title="Caisses" action={mine.data && !mine.data.shift && <Button onClick={() => setOpening(true)}>Ouvrir ma caisse</Button>}>
+        <PageHeader
+          title="Caisses"
+          action={
+            <div className="flex flex-wrap gap-3">
+              {mine.data && !mine.data.shift && <Button onClick={() => setOpening(true)}>Ouvrir ma caisse</Button>}
+              {/* Another page, with its own sign-in: a plain link, in its own tab */}
+              <a href="/caisse/" target="_blank" rel="noreferrer" className={buttonClass('main')}>
+                Vendre
+              </a>
+            </div>
+          }
+        >
           {data && page === 1 && <Sentence shifts={data.shifts} />}
         </PageHeader>
       }

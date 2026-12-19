@@ -1,0 +1,235 @@
+import { Lock, ScanLine, ShoppingBasket, Wallet } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { formatHtg, formatQuantity, plural } from '../lib/format'
+import { imageUrl } from '../lib/image'
+import { useSendOnce } from '../lib/send-once'
+import { useMyShift } from '../shifts/shifts'
+import { Button } from '../ui/Button'
+import { SearchBox } from '../ui/fields'
+import { Alert, Empty, Loading } from '../ui/messages'
+import { ProductPhoto, StoreLogo } from '../ui/pictures'
+import { Segmented } from '../ui/Segmented'
+import { Sheet } from '../ui/Sheet'
+import { useWide } from '../ui/useWide'
+import { BasketPanel } from './BasketPanel'
+import { Drawer } from './Drawer'
+import type { Seller, TillStore } from './device'
+import { ItemDialog } from './ItemDialog'
+import { PaySheet } from './PaySheet'
+import { SaleDone } from './SaleDone'
+import { canScan, Scanner } from './Scanner'
+import { type Basket, EMPTY, findByCode, type Product, type Sale, totals, useCategories, useProducts, withItem } from './till'
+
+type SellProps = { store: TillStore; seller: Seller; basket: Basket; onBasket: (basket: Basket) => void; onLock: () => void }
+type Open = 'basket' | 'pay' | 'drawer' | 'scan' | { ask: Product } | { done: Sale } | null
+
+const headerButton = 'grid size-11 place-items-center rounded-[10px] hover:bg-wall-deep'
+
+export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
+  const wide = useWide()
+  const [search, setSearch] = useState('')
+  const [category, setCategory] = useState('')
+  const [open, setOpen] = useState<Open>(null)
+  const [heard, setHeard] = useState('') // what the last scan found
+  const products = useProducts(search, category ? Number(category) : null)
+  const categories = useCategories()
+  const shift = useMyShift()
+  // These two outlive the payment window: closing it and paying again is still the same sale.
+  const sale = useSendOnce()
+  const mobile = useSendOnce()
+  const latest = useRef(basket) // two quick scans must both land in the basket
+  latest.current = basket
+  const change = (next: Basket) => {
+    latest.current = next
+    onBasket(next)
+  }
+
+  const count = basket.lines.length
+  const { total } = totals(basket)
+  const mustOpen = shift.data?.required && !shift.data.shift
+
+  const add = (item: Product, quantity: number, unitPriceCents: number) => {
+    change({ ...latest.current, lines: withItem(latest.current.lines, item, quantity, unitPriceCents) })
+    navigator.vibrate?.(15)
+  }
+  const choose = (item: Product) => {
+    if (item.soldBy === 'weight' || item.priceCents === null) setOpen({ ask: item })
+    else add(item, 1, item.priceCents)
+  }
+  const scanned = async (code: string) => {
+    try {
+      const item = await findByCode(code)
+      setHeard(item ? `${item.name} ajouté` : `Aucun article avec le code ${code}`)
+      if (item) choose(item)
+      return item !== null
+    } catch (error) {
+      setHeard(error instanceof Error ? error.message : '')
+      return false
+    }
+  }
+  const searched = async (text: string) => {
+    setSearch(text)
+    // A hand-held scanner types the code like a keyboard.
+    if (/^\d{8,14}$/.test(text) && (await scanned(text))) setSearch('')
+  }
+
+  const panel = <BasketPanel basket={basket} seller={seller} onChange={change} onPay={() => setOpen('pay')} blocked={!!mustOpen} />
+  return (
+    <div className="flex min-h-dvh flex-col md:h-dvh">
+      <header className="flex items-center gap-3 bg-wall px-4 py-3 text-on-wall">
+        <StoreLogo name={store.name} src={imageUrl(store.logoId)} size="small" />
+        <h1 className="min-w-0 flex-1 truncate text-lg leading-tight">
+          {store.name}
+          <span className="block truncate font-normal font-sans text-on-soft text-sm tracking-normal">{seller.fullName}</span>
+        </h1>
+        <button type="button" onClick={() => setOpen('drawer')} aria-label="Ma caisse" className={`${headerButton} relative`}>
+          <Wallet className="size-6" aria-hidden="true" />
+          {shift.data?.shift && <span aria-hidden="true" className="absolute top-2 right-2 size-2.5 rounded-full bg-accent" />}
+        </button>
+        <button type="button" onClick={onLock} aria-label="Verrouiller la caisse" className={headerButton}>
+          <Lock className="size-5" aria-hidden="true" />
+        </button>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        <main className={`min-w-0 flex-1 px-4 pt-1 md:overflow-y-auto md:px-6 md:pb-6 ${count ? 'pb-28' : 'pb-6'}`}>
+          {mustOpen && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[14px] bg-warning-soft p-4 text-warning">
+              <p className="font-semibold">Ouvrez votre caisse avant la première vente.</p>
+              <Button onClick={() => setOpen('drawer')} className="text-text">
+                Ouvrir ma caisse
+              </Button>
+            </div>
+          )}
+          {/* Always at hand, however far the seller has scrolled */}
+          <div className="sticky top-0 z-10 -mx-4 bg-bg px-4 py-3 md:-mx-6 md:px-6">
+            <div className="flex gap-3">
+              <SearchBox value={search} onSearch={searched} label="Chercher un article" placeholder="Article ou code-barres" />
+              {canScan() && (
+                <Button
+                  aria-label="Scanner un article"
+                  onClick={() => {
+                    setHeard('')
+                    setOpen('scan')
+                  }}
+                >
+                  <ScanLine className="size-6" aria-hidden="true" />
+                </Button>
+              )}
+            </div>
+            {categories.data && categories.data.categories.length > 0 && (
+              <div className="mt-4">
+                <Segmented
+                  legend="Catégorie"
+                  options={[
+                    { id: '', label: 'Tout' },
+                    ...categories.data.categories.filter((c) => c.itemCount > 0).map((c) => ({ id: String(c.id), label: c.name })),
+                  ]}
+                  value={category}
+                  onChange={setCategory}
+                />
+              </div>
+            )}
+          </div>
+          {products.error && <Alert className="mt-5">{products.error.message}</Alert>}
+          {products.isPending && <Loading className="mt-5">Chargement des articles…</Loading>}
+          {products.data?.products.length === 0 && (
+            <Empty title="Aucun article">{search ? 'Essayez un autre mot.' : 'Ajoutez vos articles dans le back-office.'}</Empty>
+          )}
+          <ul className="mt-1 grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-3">
+            {products.data?.products.map((p) => (
+              <li key={p.id}>
+                <Tile item={p} inBasket={basket.lines.find((l) => l.item.id === p.id)?.quantity} onChoose={() => choose(p)} />
+              </li>
+            ))}
+          </ul>
+        </main>
+        {wide && (
+          <aside aria-label="Panier" className="flex w-[380px] shrink-0 flex-col border-border border-l bg-surface">
+            {panel}
+          </aside>
+        )}
+      </div>
+
+      {!wide && count > 0 && (
+        <div className="fixed inset-x-0 bottom-0 z-10 bg-linear-to-t from-60% from-bg to-transparent px-4 pt-6 pb-4">
+          <button
+            type="button"
+            onClick={() => setOpen('basket')}
+            className="flex w-full items-center gap-3 rounded-[16px] bg-accent px-5 py-4 font-bold text-lg text-on-accent shadow-[0_10px_22px_-10px_#1a1c38]"
+          >
+            <ShoppingBasket className="size-6" aria-hidden="true" />
+            {plural(count, 'article')}
+            <span className="ml-auto font-display text-xl tabular-nums">{formatHtg(total)}</span>
+          </button>
+        </div>
+      )}
+
+      {open === 'basket' && !wide && (
+        <Sheet title="Panier" onClose={() => setOpen(null)}>
+          {panel}
+        </Sheet>
+      )}
+      {open === 'pay' && (
+        <PaySheet
+          basket={basket}
+          saleId={sale.idFor({
+            lines: basket.lines.map((l) => [l.item.id, l.quantity, l.unitPriceCents]),
+            d: basket.discount?.id,
+            c: basket.buyer?.id,
+          })}
+          mobile={mobile}
+          onClose={() => setOpen(null)}
+          onSold={(done) => {
+            sale.renew()
+            mobile.renew()
+            change(EMPTY)
+            setOpen({ done })
+          }}
+        />
+      )}
+      {open === 'drawer' && <Drawer seller={seller} onClose={() => setOpen(null)} />}
+      {open === 'scan' && <Scanner status={heard} onCode={scanned} onClose={() => setOpen(null)} />}
+      {typeof open === 'object' && open && 'ask' in open && (
+        <ItemDialog
+          item={open.ask}
+          onClose={() => setOpen(null)}
+          onAdd={(quantity, price) => {
+            add(open.ask, quantity, price)
+            setOpen(null)
+          }}
+        />
+      )}
+      {typeof open === 'object' && open && 'done' in open && (
+        <SaleDone sale={open.done} store={store} seller={seller} onClose={() => setOpen(null)} />
+      )}
+    </div>
+  )
+}
+
+function Tile({ item, inBasket, onChoose }: { item: Product; inBasket: number | undefined; onChoose: () => void }) {
+  const out = item.trackStock && item.stock <= 0
+  return (
+    <button
+      type="button"
+      onClick={onChoose}
+      className={`relative flex h-full w-full flex-col gap-2 rounded-[14px] border-2 bg-surface p-2.5 text-left transition-transform active:scale-[.97] ${
+        inBasket ? 'border-strong' : 'border-border'
+      }`}
+    >
+      <ProductPhoto src={imageUrl(item.photoId)} size="wide" />
+      <span className="font-semibold leading-tight">{item.name}</span>
+      <span className="mt-auto flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
+        <strong className="font-display text-base tabular-nums">{item.priceCents === null ? 'Prix libre' : formatHtg(item.priceCents)}</strong>
+        {/* A count can be wrong: the seller is warned, never stopped. */}
+        {out ? <span className="font-semibold text-danger">Épuisé ?</span> : item.soldBy === 'weight' && <span className="text-muted">le kg</span>}
+      </span>
+      {inBasket && (
+        <span className="absolute top-1 right-1 min-w-8 rounded-full bg-strong px-2 py-1 text-center font-bold text-on-strong text-sm tabular-nums">
+          {formatQuantity(inBasket)}
+          <span className="sr-only"> dans le panier</span>
+        </span>
+      )}
+    </button>
+  )
+}

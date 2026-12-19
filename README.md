@@ -4,7 +4,7 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (307 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, shops, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost), the **customers** (purchases, cards to give, the rule that earns one), the **reports** (by item, category, seller, customer, payment, day, hour or shop, with profit and CSV), the **cash drawers** (float, count, what is missing), **discounts** and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The till app comes next.
+> Status: the **API is complete** (307 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, shops, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost), the **customers** (purchases, cards to give, the rule that earns one), the **reports** (by item, category, seller, customer, payment, day, hour or shop, with profit and CSV), the **cash drawers** (float, count, what is missing), **discounts** and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The **till app** sells on a phone: PIN, scan, weighed items, basket, discount, customer, cash with change, MonCash, store card, receipt and drawer.
 
 ## Why it is not a generic POS
 
@@ -20,7 +20,7 @@ database or by a test, not by hope.
 ## Architecture
 
 ```
-till app (step 3) ──Bearer token (PIN)──┐
+till app (React) ───Bearer token (PIN)──┐
                                         ├──> API (Express 5, TypeScript) ──> PostgreSQL
 back-office (React) ──session cookie────┘        │
                                                  └── mobile money provider (simulator, or MonCash sandbox)
@@ -29,7 +29,10 @@ back-office (React) ──session cookie────┘        │
 - `api/`: Express 5, `pg` (plain SQL, no ORM), zod validation, numbered SQL migrations run in one transaction each.
 - `back-office/`: Vite, React 19, TypeScript, React Router, TanStack Query, Tailwind CSS 4. In development, Vite serves `/api` on the same origin as the page, so the session cookie stays first-party; colours are CSS variables switched by `data-palette` and `data-theme`.
 
+- The **till** is a second page of the same package, at `/caisse/`: it shares the components, the colours and the API client, ships its own smaller bundle, and installs on a phone from the browser.
+
 ### Engineering choices worth a look
+- **A till that survives a bad line**: one basket keeps one id until it is sold, so pressing "Valider" again after a lost answer returns the same ticket. Going back to the PIN keeps the basket; changing shop empties it.
 - **Concurrency**: stock, refunds and mobile payments are checked **under row locks** (`SELECT ... FOR UPDATE`) inside the transaction that uses them; unique constraints act as the last line of defence.
 - **Back-office sessions** live in an `httpOnly`, `Secure`, `SameSite=Strict` cookie (`__Host-` prefix) and in the database, stored as a SHA-256 hash: page scripts cannot read them, logging out ends them on the server, and changes sent with the cookie must come from an allowed `Origin` (CSRF). The till keeps a Bearer token.
 - **A stock that explains itself**: one function changes a stock, and the same SQL statement writes the movement that says who, when and why. Movements are append-only (enforced by a trigger) and a test checks that they always add up to the stock. A shelf count applies the *gap*, not the counted value, so what the till sells during the count stays sold.
@@ -39,7 +42,7 @@ back-office (React) ──session cookie────┘        │
 - **Roles re-read on every request**: the token only says *who* you are; role, status and shops come from the database, so a demotion or a deactivation applies at the next request.
 - **PIN codes** are stored as an HMAC (not bcrypt) so the database can enforce one PIN per person in the whole business; repeated failures lock the client out for 5 minutes.
 - **Store card payments** debit the card in the same transaction as the ticket, with one conditional `UPDATE`: two taps at once cannot spend the same money. The database keeps only a hash of the chip's code, and five wrong PINs block the card, even sent together.
-- **Every screen is checked for accessibility**: on each push, a real browser opens the main screens on a computer and on a phone, in light and dark, and fails on any WCAG AA error axe can detect or any sideways scroll. The same run creates a store card, tops it up and pays with it through the real API.
+- **Every screen is checked for accessibility**: on each push, a real browser opens the main screens on a computer and on a phone, in light and dark, and fails on any WCAG AA error axe can detect or any sideways scroll. The same run tops up a store card and pays with it, then sells at the till in cash and by phone, through the real API.
 - **Migrations are tested with data**: the migrations that rewrite existing rows (`0004`, `0006`, `0009`, `0021`, `0022`, `0025`) each have a test that loads data in the old shape and checks the result.
 - **A silence is not a refusal**: when MonCash does not answer, the request stays open and the API asks again with the same reference. A payment counts only when the reference *and* the amount match, and a till that repeats itself asks the customer once.
 - **Refunds and costs keep history**: a ticket line copies the price and the cost of the day of the sale, so margins and refunds stay right when prices change.
@@ -64,9 +67,10 @@ Then, in a second terminal:
 cd back-office
 npm ci
 npm run dev                     # http://localhost:5173, the login screen fills in the demo account
+                                # the till: http://localhost:5173/caisse/
 ```
 
-Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.app`, password `kontwa-demo`.
+Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.app`, password `kontwa-demo`. At the till, the owner's PIN is `1111` and the seller's `2222`.
 
 ## Quality checks
 
@@ -91,6 +95,8 @@ The same checks run on every push in GitHub Actions (the API against a PostgreSQ
 - Store cards use a chip that only stores a code, so someone holding the card could copy it; a signing chip (NTAG 424 DNA) is the upgrade. Real cards are read with Web NFC (Chrome on Android, HTTPS or localhost); everywhere else a simulated reader takes over.
 - Top-ups are listed on each card, not yet in the sales dashboard: the money becomes a sale when the customer spends it.
 - PIN lockout is keyed per IP until registered devices exist.
+- The till needs a connection to sell: there is no offline queue yet. It takes one payment per sale, while the API already accepts several.
+- Scanning with the camera uses the browser's Barcode Detection (Chrome on Android, HTTPS or localhost); elsewhere, a hand-held scanner or typing the code works. It has not been tried on a real phone yet.
 
 ## Credits
 - Back-office interface based on the **Banking web App UI Kit** by [UIHUT](https://uihut.com), used under the UIHUT licence. The kit files are not part of this repository.
