@@ -7,10 +7,10 @@ import { rememberStore } from '../lib/known-store'
 import { toggleTheme, useLook } from '../lib/look'
 import { StoreLogo } from '../ui/pictures'
 import { Toaster } from '../ui/Toaster'
+import { CounterBar } from './CounterBar'
 import { NAV } from './nav'
 
 const footButton = 'flex items-center gap-3 rounded-l-[10px] px-3.5 py-2.5 text-left hover:bg-wall-deep'
-const topButton = 'rounded-[10px] p-2.5 hover:bg-wall-deep'
 
 /** Sidebar on large screens, bottom bar on phones: the owner often checks her numbers on her phone. */
 export function AppShell({ me }: { me: Me }) {
@@ -66,19 +66,11 @@ export function AppShell({ me }: { me: Me }) {
         </div>
       </aside>
 
-      <div className="min-w-0 pb-20 md:pb-0">
-        <header className="flex items-center justify-between gap-3 bg-wall px-5 py-2.5 text-on-wall md:hidden">
+      <div className="min-w-0 pb-28 md:pb-0">
+        <header className="flex items-center gap-3 bg-wall px-5 py-3 text-on-wall md:hidden">
           <span className="flex min-w-0 items-center gap-3">
             <StoreLogo name={store.name} src={logo} size="small" />
             <span className="truncate font-bold font-display text-lg">{store.name}</span>
-          </span>
-          <span className="flex">
-            <button type="button" onClick={toggleTheme} className={topButton} aria-label={dark ? 'Mode clair' : 'Mode sombre'}>
-              <ThemeIcon className="size-5" aria-hidden="true" />
-            </button>
-            <button type="button" onClick={signOut} className={topButton} aria-label="Se déconnecter">
-              <LogOut className="size-5" aria-hidden="true" />
-            </button>
           </span>
         </header>
         <main className="px-5 pt-7 pb-12 md:px-[clamp(1.5rem,3vw,2.8rem)] md:pt-9">
@@ -86,21 +78,7 @@ export function AppShell({ me }: { me: Me }) {
         </main>
       </div>
 
-      <nav aria-label="Navigation principale" className="fixed inset-x-0 bottom-0 z-10 grid grid-cols-6 bg-wall md:hidden">
-        {NAV.map(({ to, label, icon: Icon }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={to === '/'}
-            className={({ isActive }) =>
-              `flex flex-col items-center gap-1 pt-3 pb-3.5 text-xs ${isActive ? 'bg-bg font-bold text-text' : 'text-on-soft'}`
-            }
-          >
-            <Icon className="size-5" aria-hidden="true" />
-            {label}
-          </NavLink>
-        ))}
-      </nav>
+      <CounterBar me={me} onSignOut={signOut} />
       <Toaster />
     </div>
   )

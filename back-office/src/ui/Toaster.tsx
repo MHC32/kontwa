@@ -18,7 +18,7 @@ export function Toaster() {
         ref={ref}
         popover="manual"
         aria-hidden="true"
-        className="inset-auto bottom-24 left-1/2 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-[10px] border border-white/20 bg-slot px-5 py-3 font-semibold text-white md:bottom-7"
+        className="inset-auto bottom-32 left-1/2 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-[10px] border border-white/20 bg-slot px-5 py-3 font-semibold text-white md:bottom-7"
       >
         {message}
       </p>

@@ -301,6 +301,7 @@
   --animate-print: print 0.9s steps(12) both;
   --animate-print-slow: print 2.6s steps(15) 0.25s both;
   --animate-side: side 0.22s ease-out;
+  --animate-rise: rise 0.3s cubic-bezier(0.2, 0.9, 0.25, 1);
 }
 
 /* A shelf under each row of price tags: the rows are all `--row` high, and the board is painted at the bottom of each. */
@@ -323,6 +324,11 @@
   @keyframes print {
     from {
       transform: translateY(-100%);
+    }
+  }
+  @keyframes rise {
+    from {
+      transform: translateY(100%);
     }
   }
   @keyframes side {
