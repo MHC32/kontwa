@@ -4,14 +4,14 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (300 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, shops, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost), the **customers** (purchases, cards to give, the rule that earns one), the **reports** (by item, category, seller, customer, payment, day, hour or shop, with profit and CSV), the **cash drawers** (float, count, what is missing), **discounts** and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The till app comes next.
+> Status: the **API is complete** (307 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, shops, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost), the **customers** (purchases, cards to give, the rule that earns one), the **reports** (by item, category, seller, customer, payment, day, hour or shop, with profit and CSV), the **cash drawers** (float, count, what is missing), **discounts** and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The till app comes next.
 
 ## Why it is not a generic POS
 
 | Local reality | What Kontwa does |
 |---|---|
 | Prices in gourdes, no coins below 5 HTG in daily use | Money is stored as **integer cents**; the cash part of a payment is **rounded to the coins in circulation** (configurable step and rule), and the difference is recorded on the ticket |
-| Mobile money (MonCash) is a main payment method | **"Payment first, ticket second"**: the till creates a payment intent, the provider confirms it through an **HMAC-signed callback**, and only an accepted intent can pay a ticket, once |
+| Mobile money (MonCash) is a main payment method | **"Payment first, ticket second"**: the till creates a payment intent, the provider confirms it (an **HMAC-signed callback** for the simulator, a check asked by the API for MonCash), and only an accepted intent can pay a ticket, once |
 | Many customers have no bank card | The shop issues its own **rechargeable NFC card**: the chip carries only a random code, the balance and its **append-only history** stay on the server, and the owner sets when a PIN is asked ([design and threat model](api/STORE_CARDS.md)) |
 | Unstable connections, a till may resend a sale | Every sale carries a **client-generated id**: a resent sale returns the same ticket and never sells twice, even when two copies arrive at the same moment |
 | Rice, sugar and charcoal sold by weight | Quantities to the gram (`numeric(12,3)`), each line rounded to the cent with integer arithmetic |
@@ -23,7 +23,7 @@ database or by a test, not by hope.
 till app (step 3) ──Bearer token (PIN)──┐
                                         ├──> API (Express 5, TypeScript) ──> PostgreSQL
 back-office (React) ──session cookie────┘        │
-                                                 └── mobile money provider (simulator today)
+                                                 └── mobile money provider (simulator, or MonCash sandbox)
 ```
 
 - `api/`: Express 5, `pg` (plain SQL, no ORM), zod validation, numbered SQL migrations run in one transaction each.
@@ -41,6 +41,7 @@ back-office (React) ──session cookie────┘        │
 - **Store card payments** debit the card in the same transaction as the ticket, with one conditional `UPDATE`: two taps at once cannot spend the same money. The database keeps only a hash of the chip's code, and five wrong PINs block the card, even sent together.
 - **Every screen is checked for accessibility**: on each push, a real browser opens the main screens on a computer and on a phone, in light and dark, and fails on any WCAG AA error axe can detect or any sideways scroll. The same run creates a store card, tops it up and pays with it through the real API.
 - **Migrations are tested with data**: the migrations that rewrite existing rows (`0004`, `0006`, `0009`, `0021`, `0022`, `0025`) each have a test that loads data in the old shape and checks the result.
+- **A silence is not a refusal**: when MonCash does not answer, the request stays open and the API asks again with the same reference. A payment counts only when the reference *and* the amount match, and a till that repeats itself asks the customer once.
 - **Refunds and costs keep history**: a ticket line copies the price and the cost of the day of the sale, so margins and refunds stay right when prices change.
 
 ## Run it locally
@@ -71,7 +72,7 @@ Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.a
 
 ```bash
 cd api
-npm test           # 300 tests, against the kontwa_test database
+npm test           # 307 tests, against the kontwa_test database
 npm run typecheck
 npm run lint       # Biome
 
@@ -85,7 +86,8 @@ The same checks run on every push in GitHub Actions (the API against a PostgreSQ
 
 ## Known limits (marked `ponytail:` in the code)
 - Mobile money refunds are refused: payouts are not implemented yet; refunds go back in cash.
-- The mobile money provider is a simulator; a MonCash sandbox provider is planned once sandbox credentials are available.
+- Mobile money runs on a simulator by default. A **MonCash client** (`MOBILE_PROVIDER=moncash`) follows the Merchant API documentation and is tested against a local stand-in server. Against the real sandbox, only the token and the status check were tried: **no real payment has been confirmed yet**, because the sandbox refuses its test accounts. Until one is, the API refuses to start with live MonCash settings.
+- MonCash never says "refused" and is not documented as calling back, so the till asks until the customer confirms. Money confirmed after the seller gave up is offered at the next MonCash payment of the same amount, for one day; after that it is only in the database.
 - Store cards use a chip that only stores a code, so someone holding the card could copy it; a signing chip (NTAG 424 DNA) is the upgrade. Real cards are read with Web NFC (Chrome on Android, HTTPS or localhost); everywhere else a simulated reader takes over.
 - Top-ups are listed on each card, not yet in the sales dashboard: the money becomes a sale when the customer spends it.
 - PIN lockout is keyed per IP until registered devices exist.

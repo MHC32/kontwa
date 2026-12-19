@@ -8,6 +8,7 @@ export default defineConfig({
     env: {
       DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres:///kontwa_test',
       FAKE_MOBILE_DELAY_MS: '0',
+      MOBILE_PROVIDER: 'simulator', // never the real one, whatever api/.env says
       ALLOWED_ORIGINS: 'http://localhost:5173',
     },
     fileParallelism: false,

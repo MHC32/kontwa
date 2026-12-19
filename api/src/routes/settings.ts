@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { authOf, requireRole } from '../auth.js'
+import { config } from '../config.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 import { cardDesignSchema } from '../payments/store-card.js'
@@ -57,9 +58,10 @@ const COLUMNS = 'id, name, kind, active, rounding_step_cents AS "roundingStepCen
 settingsRouter.get('/payment-methods', async (_req, res) => {
   const { storeId } = authOf(res.locals)
   const { rows } = await pool.query(
-    `SELECT id, name, kind, rounding_step_cents AS "roundingStepCents", rounding_rule AS "roundingRule"
+    `SELECT id, name, kind, rounding_step_cents AS "roundingStepCents", rounding_rule AS "roundingRule",
+            kind = 'mobile' AND $2 AS "asksPhone"
      FROM payment_methods WHERE store_id = $1 AND active ORDER BY id`,
-    [storeId],
+    [storeId, config.moncash !== null],
   )
   res.json({ paymentMethods: rows })
 })
