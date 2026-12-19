@@ -260,8 +260,9 @@ ticketsRouter.post('/tickets', async (req, res) => {
         warnings.push({ productId: product.id, name: product.name, available: product.stock })
       }
     }
+    // Mobile money even when switched off: it only counts with an accepted payment, so the customer has already paid.
     const { rows: methodRows } = await db.query<Method>(
-      'SELECT id, name, kind, rounding_step_cents, rounding_rule FROM payment_methods WHERE store_id = $1 AND active',
+      `SELECT id, name, kind, rounding_step_cents, rounding_rule FROM payment_methods WHERE store_id = $1 AND (active OR kind = 'mobile')`,
       [storeId],
     )
     // Lock the mobile payments used here, so another ticket cannot take the same one meanwhile.

@@ -7,8 +7,8 @@ import { ItemsPage } from './catalog/ItemsPage'
 import { EmployeePage } from './employees/EmployeePage'
 import { EmployeesPage } from './employees/EmployeesPage'
 import { AppShell } from './layout/AppShell'
-import { ComingSoon } from './pages/ComingSoon'
 import { LoginPage } from './pages/LoginPage'
+import { SettingsPage } from './settings/SettingsPage'
 import { TicketPage } from './tickets/TicketPage'
 import { TicketsPage } from './tickets/TicketsPage'
 
@@ -42,7 +42,7 @@ export const routes = [
       { path: 'employes', element: <EmployeesPage /> },
       { path: 'employes/nouveau', element: <EmployeePage /> },
       { path: 'employes/:id', element: <EmployeePage /> },
-      { path: 'reglages', element: <ComingSoon title="Réglages" lot="lot 5" /> },
+      { path: 'reglages', element: <SettingsPage /> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],
   },

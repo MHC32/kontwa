@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { authOf, requireRole } from '../auth.js'
+import { authOf } from '../auth.js'
 import { pool } from '../db/pool.js'
 
 const productsQuery = z.object({
@@ -8,8 +8,6 @@ const productsQuery = z.object({
   categoryId: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 })
-
-const receiptBody = z.object({ footer: z.string().trim().max(200) })
 
 export const storeRouter = Router()
 
@@ -50,28 +48,4 @@ storeRouter.get('/categories', async (_req, res) => {
   const { storeId } = authOf(res.locals)
   const { rows } = await pool.query('SELECT id, name, color FROM categories WHERE store_id = $1 ORDER BY name', [storeId])
   res.json({ categories: rows })
-})
-
-// What the till shows as payment buttons.
-storeRouter.get('/payment-methods', async (_req, res) => {
-  const { storeId } = authOf(res.locals)
-  const { rows } = await pool.query(
-    `SELECT id, name, kind, rounding_step_cents AS "roundingStepCents", rounding_rule AS "roundingRule"
-     FROM payment_methods WHERE store_id = $1 AND active ORDER BY id`,
-    [storeId],
-  )
-  res.json({ paymentMethods: rows })
-})
-
-storeRouter.get('/settings/receipt', async (_req, res) => {
-  const { storeId } = authOf(res.locals)
-  const { rows } = await pool.query('SELECT receipt_footer AS footer FROM stores WHERE id = $1', [storeId])
-  res.json(rows[0])
-})
-
-storeRouter.put('/settings/receipt', requireRole('manager'), async (req, res) => {
-  const { storeId } = authOf(res.locals)
-  const { footer } = receiptBody.parse(req.body)
-  await pool.query('UPDATE stores SET receipt_footer = $1 WHERE id = $2', [footer, storeId])
-  res.json({ footer })
 })

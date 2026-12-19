@@ -34,8 +34,8 @@ const TICKET: Ticket = {
   payments: [{ id: 1, name: 'Espèces', kind: 'cash', amountCents: 195_000, tenderedCents: 200_000, changeCents: 5_000 }],
 }
 const METHODS = [
-  { id: 1, name: 'Espèces', kind: 'cash' },
-  { id: 3, name: 'MonCash (simulé)', kind: 'mobile' },
+  { id: 1, name: 'Espèces', kind: 'cash', active: true },
+  { id: 3, name: 'MonCash (simulé)', kind: 'mobile', active: true },
 ]
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
@@ -46,7 +46,7 @@ function setup(path: string, ticket: Ticket = TICKET, post: Response[] = []) {
     if (url.startsWith('/api/store/tickets'))
       return reply({ tickets: [url.includes('before=') ? { ...ROW, id: 6, code: 'KT-OLD' } : ROW], nextBefore: url.includes('before=') ? null : 7 })
     if (url === '/api/employees') return reply({ employees: [{ id: 1, fullName: 'Vendeur Démo' }] })
-    if (url === '/api/payment-methods') return reply({ paymentMethods: METHODS })
+    if (url === '/api/payment-methods' || url === '/api/store/payment-methods') return reply({ paymentMethods: METHODS })
     return reply(ticket)
   })
   vi.stubGlobal('fetch', fetchMock)

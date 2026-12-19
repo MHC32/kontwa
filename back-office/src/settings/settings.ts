@@ -1,0 +1,26 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { api } from '../lib/api'
+import type { RoundingRule } from '../lib/format'
+import type { PaymentMethod } from '../tickets/tickets'
+
+export type StoreMethod = PaymentMethod & { active: boolean; roundingStepCents: number | null; roundingRule: RoundingRule }
+export type MethodFields = Pick<StoreMethod, 'name' | 'active' | 'roundingStepCents' | 'roundingRule'>
+
+/** Every method, switched-off ones included; the till's own list is usePaymentMethods. */
+export const useStoreMethods = () =>
+  useQuery({ queryKey: ['payment-methods', 'all'], queryFn: () => api<{ paymentMethods: StoreMethod[] }>('/store/payment-methods') })
+
+export const useReceipt = () => useQuery({ queryKey: ['receipt'], queryFn: () => api<{ footer: string }>('/settings/receipt') })
+
+function useSettingsChange<T>(key: string, call: (input: T) => Promise<unknown>) {
+  const queryClient = useQueryClient()
+  return useMutation({ mutationFn: call, onSettled: () => queryClient.invalidateQueries({ queryKey: [key] }) })
+}
+
+export const useCreateMethod = () =>
+  useSettingsChange('payment-methods', (body: { name: string; kind: 'card' | 'other' }) => api('/store/payment-methods', { method: 'POST', body }))
+
+export const useUpdateMethod = (id: number) =>
+  useSettingsChange('payment-methods', (body: MethodFields) => api(`/store/payment-methods/${id}`, { method: 'PUT', body }))
+
+export const useSaveReceipt = () => useSettingsChange('receipt', (footer: string) => api('/settings/receipt', { method: 'PUT', body: { footer } }))

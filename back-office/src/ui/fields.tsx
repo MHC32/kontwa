@@ -102,3 +102,12 @@ export function Field({ label, hint, children }: { label: string; hint?: string 
     </div>
   )
 }
+
+export function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-3 text-sm">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-primary" />
+      {label}
+    </label>
+  )
+}

@@ -2,7 +2,7 @@ import { ArrowLeft } from 'lucide-react'
 import { useState } from 'react'
 import { useParams } from 'react-router'
 import { centsToText, formatHtg, formatQuantity, parseDecimal } from '../lib/format'
-import { Badge, Card, Field, fieldClass } from '../ui/fields'
+import { Badge, Card, Check, Field, fieldClass } from '../ui/fields'
 import { useBack } from '../ui/useBack'
 import { type Category, type Item, useArchiveItem, useCategories, useItem, useSaveItem } from './catalog'
 import { StockDialog } from './StockDialog'
@@ -238,14 +238,5 @@ function ArchiveButton({ item }: { item: Item }) {
         </p>
       )}
     </div>
-  )
-}
-
-function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
-  return (
-    <label className="flex items-center gap-3 text-sm">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-primary" />
-      {label}
-    </label>
   )
 }

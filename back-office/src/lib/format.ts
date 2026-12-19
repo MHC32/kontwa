@@ -23,6 +23,16 @@ export const formatQuantity = (quantity: number) => quantity.toLocaleString('fr-
 /** Same rounding as the API (whole thousandths, half a cent up), to show an amount before it is confirmed. */
 export const lineTotalCents = (unitPriceCents: number, quantity: number) => Math.floor((unitPriceCents * Math.round(quantity * 1000) + 500) / 1000)
 
+export type RoundingRule = 'nearest' | 'up' | 'down'
+
+/** Same rule as the API, to show an example: what a customer pays when small coins are not in circulation. */
+export function roundCash(cents: number, stepCents: number | null, rule: RoundingRule): number {
+  const remainder = stepCents ? cents % stepCents : 0
+  if (!stepCents || remainder === 0) return cents
+  const up = rule === 'up' || (rule === 'nearest' && remainder * 2 >= stepCents)
+  return cents - remainder + (up ? stepCents : 0)
+}
+
 /** Typed text → whole units of the last decimal: "1 950,5" with 2 decimals → 195050. Never goes through a float. */
 export function parseDecimal(text: string, decimals: number): number | null {
   const match = /^(\d+)(?:[.,](\d+))?$/.exec(text.replace(/\s/g, ''))

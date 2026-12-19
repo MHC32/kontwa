@@ -3,9 +3,10 @@ import { Link, useSearchParams } from 'react-router'
 import { useEmployees } from '../employees/employees'
 import { formatDateTime, formatHtg } from '../lib/format'
 import { PERIODS, periodRange } from '../lib/period'
+import { useStoreMethods } from '../settings/settings'
 import { Filter, LoadMore, SearchBox } from '../ui/fields'
 import { StatusBadge } from './StatusBadge'
-import { type TicketRow, usePaymentMethods, useTickets } from './tickets'
+import { type TicketRow, useTickets } from './tickets'
 
 const FILTERS = ['type', 'employeeId', 'methodId'] as const
 
@@ -13,7 +14,7 @@ const FILTERS = ['type', 'employeeId', 'methodId'] as const
 export function TicketsPage() {
   const [params, setParams] = useSearchParams()
   const employees = useEmployees()
-  const methods = usePaymentMethods()
+  const methods = useStoreMethods()
 
   const search = params.get('search') ?? ''
   const period = PERIODS.find((p) => p.id === params.get('period'))?.id ?? '7d'
@@ -89,6 +90,7 @@ export function TicketsPage() {
           {methods.data?.paymentMethods.map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}
+              {!m.active && ' (désactivé)'}
             </option>
           ))}
         </Filter>

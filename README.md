@@ -4,7 +4,7 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (171 tests). The **back-office** has its login, light/dark themes, the **sales dashboard**, the **tickets** (filters, CSV export, cancel, refund), the **items and categories** (prices, costs, stock, alerts) and the **employees** (roles, till PIN, deactivation); the other screens come one by one. The till app comes next.
+> Status: the **API is complete** (178 tests). The **back-office** has its login, light/dark themes, the **sales dashboard**, the **tickets** (filters, CSV export, cancel, refund), the **items and categories** (prices, costs, stock, alerts), the **employees** (roles, till PIN, deactivation) and the **settings** (payment methods, cash rounding, receipt message). The till app comes next.
 
 ## Why it is not a generic POS
 
@@ -64,7 +64,7 @@ Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.a
 
 ```bash
 cd api
-npm test           # 171 tests, against the kontwa_test database
+npm test           # 178 tests, against the kontwa_test database
 npm run typecheck
 npm run lint       # Biome
 
