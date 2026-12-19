@@ -6,6 +6,7 @@ import { DashboardPage } from './dashboard/DashboardPage'
 import { EmployeesPage } from './employees/EmployeesPage'
 import { AppShell } from './layout/AppShell'
 import { LoginPage } from './pages/LoginPage'
+import { PurchasesPage } from './purchases/PurchasesPage'
 import { SettingsPage } from './settings/SettingsPage'
 import { StockPage } from './stock/StockPage'
 import { StoresPage } from './stores/StoresPage'
@@ -32,6 +33,7 @@ export const routes = [
       { path: 'tickets/:id?', element: <TicketsPage /> },
       { path: 'articles/:id?', element: <ItemsPage /> },
       { path: 'stock/:section?/:id?', element: <StockPage /> },
+      { path: 'fournisseurs/:section?/:id?', element: <PurchasesPage /> },
       { path: 'cartes/:id?', element: <CardsPage /> },
       { path: 'employes/:id?', element: <EmployeesPage /> },
       { path: 'magasins', element: <StoresPage /> },

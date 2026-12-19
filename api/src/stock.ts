@@ -60,6 +60,7 @@ type StockMove = {
   ticketId?: number
   transferId?: number
   countId?: number
+  receiptId?: number
 }
 
 /**
@@ -75,8 +76,8 @@ export async function moveStock(db: pg.PoolClient, move: StockMove): Promise<num
        WHERE p.id = sp.product_id AND p.track_stock AND sp.store_id = $1 AND sp.product_id = $2
        RETURNING sp.store_id, sp.product_id, sp.stock
      )
-     INSERT INTO stock_movements (store_id, product_id, quantity, stock_after, reason, employee_id, note, client_id, ticket_id, transfer_id, count_id)
-     SELECT store_id, product_id, $3, stock, $4, $5, $6, $7, $8, $9, $10 FROM shelf
+     INSERT INTO stock_movements (store_id, product_id, quantity, stock_after, reason, employee_id, note, client_id, ticket_id, transfer_id, count_id, receipt_id)
+     SELECT store_id, product_id, $3, stock, $4, $5, $6, $7, $8, $9, $10, $11 FROM shelf
      RETURNING stock_after::float AS stock`,
     [
       move.storeId,
@@ -89,6 +90,7 @@ export async function moveStock(db: pg.PoolClient, move: StockMove): Promise<num
       move.ticketId ?? null,
       move.transferId ?? null,
       move.countId ?? null,
+      move.receiptId ?? null,
     ],
   )
   return rows[0]?.stock ?? null

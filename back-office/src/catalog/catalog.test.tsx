@@ -135,6 +135,11 @@ it('sends a stock movement at once, not the resulting stock', async () => {
   await user.type(screen.getByLabelText('Quantité'), '3{Enter}')
   await vi.waitFor(() => expect(screen.getByLabelText('Quantité')).toHaveValue(''))
   expect(changes()).toEqual([{ call: 'POST /api/store/products/1/stock', body: { reason: 'loss', quantity: 3, clientId: expect.any(String) } }]) // Enter did not save the form
+
+  // Three more, the same way: a second loss, not the first one sent again.
+  await user.type(screen.getByLabelText('Quantité'), '3{Enter}')
+  await vi.waitFor(() => expect(changes()).toHaveLength(2))
+  expect(changes()[1]?.body.clientId).not.toBe(changes()[0]?.body.clientId)
 })
 
 describe('photo', () => {

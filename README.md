@@ -4,7 +4,7 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (246 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, shops, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts) and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The till app comes next.
+> Status: the **API is complete** (269 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, shops, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost) and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The till app comes next.
 
 ## Why it is not a generic POS
 
@@ -33,6 +33,7 @@ back-office (React) ──session cookie────┘        │
 - **Concurrency**: stock, refunds and mobile payments are checked **under row locks** (`SELECT ... FOR UPDATE`) inside the transaction that uses them; unique constraints act as the last line of defence.
 - **Back-office sessions** live in an `httpOnly`, `Secure`, `SameSite=Strict` cookie (`__Host-` prefix) and in the database, stored as a SHA-256 hash: page scripts cannot read them, logging out ends them on the server, and changes sent with the cookie must come from an allowed `Origin` (CSRF). The till keeps a Bearer token.
 - **A stock that explains itself**: one function changes a stock, and the same SQL statement writes the movement that says who, when and why. Movements are append-only (enforced by a trigger) and a test checks that they always add up to the stock. A shelf count applies the *gap*, not the counted value, so what the till sells during the count stays sold.
+- **Bought by the case, sold by the unit**: an order counts cases, the stock counts units, and the conversion happens once, on delivery. Each delivery updates a weighted average cost computed over every shop *and* the goods travelling between two of them.
 - **Several shops, one owner**: items, staff and customer cards belong to the *business*; stock, prices that differ, payment methods and tickets belong to the *shop*. The open shop is named on every request and checked against the person's shops in the database; a till stays in the shop where its PIN was typed.
 - **Roles re-read on every request**: the token only says *who* you are; role, status and shops come from the database, so a demotion or a deactivation applies at the next request.
 - **PIN codes** are stored as an HMAC (not bcrypt) so the database can enforce one PIN per person in the whole business; repeated failures lock the client out for 5 minutes.
@@ -69,7 +70,7 @@ Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.a
 
 ```bash
 cd api
-npm test           # 246 tests, against the kontwa_test database
+npm test           # 269 tests, against the kontwa_test database
 npm run typecheck
 npm run lint       # Biome
 

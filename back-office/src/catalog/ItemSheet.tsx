@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { useMe } from '../auth/session'
 import { centsToText, formatAmount, formatQuantity, parseDecimal } from '../lib/format'
 import { useImageDraft } from '../lib/image'
+import { useSendOnce } from '../lib/send-once'
 import { toast } from '../lib/toast'
 import { Button, linkClass } from '../ui/Button'
 import { Check, Field, fieldClass } from '../ui/fields'
@@ -245,8 +246,7 @@ function StockMove({ item }: { item: Item }) {
   const [reason, setReason] = useState<keyof typeof REASONS>('receipt')
   const [text, setText] = useState('')
   const [note, setNote] = useState('')
-  // One id per movement: pressing again after a lost answer counts once, but another quantity is another movement.
-  const [clientId, setClientId] = useState(() => crypto.randomUUID())
+  const once = useSendOnce()
   const adjust = useAdjustStock(item.id)
 
   const weight = item.soldBy === 'weight'
@@ -255,13 +255,14 @@ function StockMove({ item }: { item: Item }) {
   const ready = quantity !== null && quantity <= 999_999 && (reason === 'count' || quantity > 0)
   const apply = () => {
     if (!ready || adjust.isPending) return
+    const move = { reason, quantity, ...(note.trim() && { note: note.trim() }) }
     adjust.mutate(
-      { reason, quantity, clientId, ...(note.trim() && { note: note.trim() }) },
+      { ...move, clientId: once.idFor(move) },
       {
         onSuccess: () => {
           setText('')
           setNote('')
-          setClientId(crypto.randomUUID())
+          once.renew() // the same delivery entered again is a second one
           toast('Stock mis à jour')
         },
       },
@@ -282,7 +283,6 @@ function StockMove({ item }: { item: Item }) {
           value={reason}
           onChange={(e) => {
             setReason(e.target.value as keyof typeof REASONS)
-            setClientId(crypto.randomUUID())
           }}
           className={`${fieldClass} px-2.5!`}
         >
@@ -299,7 +299,6 @@ function StockMove({ item }: { item: Item }) {
           value={text}
           onChange={(e) => {
             setText(e.target.value)
-            setClientId(crypto.randomUUID())
           }}
           onKeyDown={(e) => {
             if (e.key !== 'Enter') return

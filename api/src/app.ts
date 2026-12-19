@@ -8,6 +8,7 @@ import { intentsRouter, providerRouter } from './payments/mobile.js'
 import { catalogRouter } from './routes/catalog.js'
 import { employeesRouter } from './routes/employees.js'
 import { imagesRouter, publicImagesRouter } from './routes/images.js'
+import { purchasesRouter } from './routes/purchases.js'
 import { reportsRouter } from './routes/reports.js'
 import { settingsRouter } from './routes/settings.js'
 import { stockRouter } from './routes/stock.js'
@@ -38,6 +39,7 @@ export function createApp() {
     settingsRouter,
     employeesRouter,
     catalogRouter,
+    purchasesRouter,
     stockRouter,
     ticketsRouter,
     storeTicketsRouter,

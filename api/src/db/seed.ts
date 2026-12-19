@@ -64,7 +64,7 @@ const PRODUCTS: SeedProduct[] = [
 
 export async function seed(): Promise<void> {
   await pool.query(
-    'TRUNCATE stock_movements, stock_transfer_items, stock_transfers, stock_count_items, stock_counts, store_card_events, store_card_movements, store_cards, images, sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employee_stores, store_products, employees, stores, businesses RESTART IDENTITY CASCADE',
+    'TRUNCATE purchase_receipt_items, purchase_receipts, purchase_order_items, purchase_orders, suppliers, stock_movements, stock_transfer_items, stock_transfers, stock_count_items, stock_counts, store_card_events, store_card_movements, store_cards, images, sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employee_stores, store_products, employees, stores, businesses RESTART IDENTITY CASCADE',
   )
   const business = await pool.query<{ id: number }>(`INSERT INTO businesses (name) VALUES ('Boutik Solèy') RETURNING id`)
   const businessId = business.rows[0]!.id
@@ -166,9 +166,30 @@ export async function addSecondStore(): Promise<void> {
   )
 }
 
+/** Two suppliers, an order on its way and one being written. No delivery: the stock stays as seeded. */
+export async function addDemoPurchases(): Promise<void> {
+  await pool.query(
+    `INSERT INTO suppliers (business_id, name, phone, note) VALUES
+       (1, 'Dépôt Lakay', '+50937000101', 'Livre le mardi et le vendredi'), (1, 'Boissons Cap-Rouge', '+50937000102', NULL)`,
+  )
+  await pool.query(
+    `INSERT INTO purchase_orders (store_id, supplier_id, client_id, status, expected_on, created_by, created_at, ordered_at) VALUES
+       (1, 1, gen_random_uuid(), 'ordered', current_date + 2, $1, now() - interval '1 day', now() - interval '1 day'),
+       (1, 2, gen_random_uuid(), 'draft', NULL, $1, now(), NULL)`,
+    [(await pool.query<{ id: number }>(`SELECT id FROM employees WHERE role = 'owner'`)).rows[0]!.id],
+  )
+  // Cases of ten at cost: what an item is bought by is never how it is sold.
+  await pool.query(
+    `INSERT INTO purchase_order_items (order_id, product_id, packs, pack_size, pack_cost_cents)
+     SELECT CASE WHEN c.name = 'Boissons' THEN 2 ELSE 1 END, p.id, 2, 10, p.cost_cents * 10
+     FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE p.track_stock AND p.sold_by = 'unit' AND p.cost_cents IS NOT NULL AND p.id <= 12`,
+  )
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   await seed()
   await addSecondStore()
+  await addDemoPurchases()
   const tickets = await addDemoHistory()
   console.log(`Seeded with ${tickets} fictional tickets over 30 days. Owner: ${DEMO_OWNER_EMAIL}, seller: ${DEMO_EMAIL}, password ${DEMO_PASSWORD}`)
   await pool.end()

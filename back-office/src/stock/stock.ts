@@ -19,6 +19,8 @@ export type Movement = {
   transferId: number | null
   countId: number | null
   otherStore: string | null
+  orderId: number | null
+  supplierName: string | null
 }
 
 export const REASON_WORDS = {

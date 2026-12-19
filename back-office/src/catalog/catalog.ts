@@ -53,7 +53,11 @@ export function useCatalogChange<T, R>(call: (input: T) => Promise<R>) {
     mutationFn: call,
     // Also after an error: if only the answer was lost, the screen shows what was really saved.
     onSettled: () =>
-      Promise.all(['items', 'item', 'categories', 'summary', 'stores', 'stock'].map((key) => queryClient.invalidateQueries({ queryKey: [key] }))),
+      Promise.all(
+        ['items', 'item', 'categories', 'summary', 'stores', 'stock', 'orders', 'suppliers'].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      ),
   })
 }
 

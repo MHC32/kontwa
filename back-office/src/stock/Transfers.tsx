@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { useMe } from '../auth/session'
 import { formatDateTime, formatQuantity, plural } from '../lib/format'
 import { imageUrl } from '../lib/image'
+import { useSendOnce } from '../lib/send-once'
 import { toast } from '../lib/toast'
 import { Button, buttonClass } from '../ui/Button'
 import { Badge, Field, fieldClass } from '../ui/fields'
@@ -155,20 +156,18 @@ export function NewTransferSheet({ onClose }: { onClose: () => void }) {
   const [chosen, setChosen] = useState('')
   const [lines, setLines] = useState<Line[]>([])
   const [note, setNote] = useState('')
-  // The same load keeps its id: sending again after a lost answer never moves the goods twice. Another load is another transfer.
-  const [clientId, setClientId] = useState(() => crypto.randomUUID())
+  const once = useSendOnce()
   const send = useSendTransfer()
   const stores = destinations.data?.stores
   const toStoreId = Number(chosen || stores?.[0]?.id)
   return (
     <Sheet title="Envoyer du stock" onClose={onClose}>
       <SheetForm
-        onSubmit={() =>
-          !send.isPending &&
-          lines.length &&
-          toStoreId &&
+        onSubmit={() => {
+          if (send.isPending || !lines.length || !toStoreId) return
+          const load = { toStoreId, note, items: lines.map((l) => ({ productId: l.item.id, quantity: l.quantity })) }
           send.mutate(
-            { clientId, toStoreId, note, items: lines.map((l) => ({ productId: l.item.id, quantity: l.quantity })) },
+            { ...load, clientId: once.idFor(load) },
             {
               onSuccess: () => {
                 toast('Marchandise en route')
@@ -176,7 +175,7 @@ export function NewTransferSheet({ onClose }: { onClose: () => void }) {
               },
             },
           )
-        }
+        }}
         footer={
           <Button type="submit" variant="main" disabled={!lines.length || !toStoreId} pending={send.isPending} className="flex-1">
             {lines.length ? `Envoyer ${plural(lines.length, 'article')}` : 'Choisissez des articles'}
@@ -189,7 +188,6 @@ export function NewTransferSheet({ onClose }: { onClose: () => void }) {
             value={String(toStoreId || '')}
             onChange={(e) => {
               setChosen(e.target.value)
-              setClientId(crypto.randomUUID())
             }}
             className={fieldClass}
           >
@@ -208,7 +206,6 @@ export function NewTransferSheet({ onClose }: { onClose: () => void }) {
           max={(item) => item.stock}
           onChange={(next) => {
             setLines(next)
-            setClientId(crypto.randomUUID())
           }}
         />
       </SheetForm>

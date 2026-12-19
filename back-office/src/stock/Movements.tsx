@@ -115,7 +115,9 @@ function Cause({ move: m }: { move: Movement }) {
       ? `/stock/transferts/${m.transferId}`
       : m.countId
         ? `/stock/inventaires/${m.countId}`
-        : null
+        : m.orderId
+          ? `/fournisseurs/commandes/${m.orderId}`
+          : null
   const other = m.otherStore && (m.reason === 'transfer_in' ? ` de ${m.otherStore}` : ` vers ${m.otherStore}`)
   return (
     <>
@@ -127,6 +129,7 @@ function Cause({ move: m }: { move: Movement }) {
         word
       )}
       {other}
+      {m.supplierName && ` de ${m.supplierName}`}
     </>
   )
 }

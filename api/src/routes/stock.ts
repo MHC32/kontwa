@@ -38,9 +38,11 @@ stockRouter.get('/stock/movements', requireRole('manager'), async (req, res) => 
               m.stock_after::float AS "stockAfter", m.reason, m.note, e.full_name AS "employeeName", m.created_at AS "createdAt",
               to_char(m.created_at AT TIME ZONE 'America/Port-au-Prince', 'YYYY-MM-DD') AS day,
               m.ticket_id AS "ticketId", m.transfer_id AS "transferId", m.count_id AS "countId",
+              r.order_id AS "orderId", f.name AS "supplierName",
               (SELECT s.name FROM stock_transfers t JOIN stores s ON s.id = CASE WHEN t.from_store_id = m.store_id THEN t.to_store_id ELSE t.from_store_id END
                WHERE t.id = m.transfer_id) AS "otherStore"
        FROM stock_movements m JOIN products p ON p.id = m.product_id LEFT JOIN employees e ON e.id = m.employee_id
+       LEFT JOIN purchase_receipts r ON r.id = m.receipt_id LEFT JOIN purchase_orders o ON o.id = r.order_id LEFT JOIN suppliers f ON f.id = o.supplier_id
        WHERE ${where} ORDER BY m.id DESC LIMIT $4 OFFSET $5`,
       [...params, limit, (page - 1) * limit],
     ),
