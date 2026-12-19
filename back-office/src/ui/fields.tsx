@@ -77,3 +77,28 @@ export function Filter({ label, value, onChange, disabled, children }: FilterPro
     </label>
   )
 }
+
+export function Card({ title, disabled, children }: { title: string; disabled?: boolean; children: ReactNode }) {
+  return (
+    <fieldset disabled={disabled} className="flex min-w-0 flex-col gap-5 rounded-2xl border border-border p-6">
+      <legend className="sr-only">{title}</legend>
+      <p className="font-semibold text-lg" aria-hidden="true">
+        {title}
+      </p>
+      {children}
+    </fieldset>
+  )
+}
+
+export function Field({ label, hint, children }: { label: string; hint?: string | undefined; children: ReactNode }) {
+  return (
+    <div className="text-sm">
+      {/* biome-ignore lint/a11y/noLabelWithoutControl: the input is in the children */}
+      <label className="block font-medium">
+        {label}
+        <span className="mt-2 block font-normal">{children}</span>
+      </label>
+      {hint && <p className="mt-1.5 text-muted text-xs">{hint}</p>}
+    </div>
+  )
+}

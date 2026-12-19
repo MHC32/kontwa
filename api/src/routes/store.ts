@@ -1,9 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { authOf, outranks, pinSchema, type Role, requireRole } from '../auth.js'
+import { authOf, requireRole } from '../auth.js'
 import { pool } from '../db/pool.js'
-import { HttpError } from '../http.js'
-import { pinHmac } from '../pin.js'
 
 const productsQuery = z.object({
   search: z.string().trim().max(80).optional(),
@@ -54,15 +52,6 @@ storeRouter.get('/categories', async (_req, res) => {
   res.json({ categories: rows })
 })
 
-// Names and roles for the back-office filters; contact details and secrets stay out.
-storeRouter.get('/employees', requireRole('manager'), async (_req, res) => {
-  const { storeId } = authOf(res.locals)
-  const { rows } = await pool.query('SELECT id, full_name AS "fullName", role, status FROM employees WHERE store_id = $1 ORDER BY full_name', [
-    storeId,
-  ])
-  res.json({ employees: rows })
-})
-
 // What the till shows as payment buttons.
 storeRouter.get('/payment-methods', async (_req, res) => {
   const { storeId } = authOf(res.locals)
@@ -85,27 +74,4 @@ storeRouter.put('/settings/receipt', requireRole('manager'), async (req, res) =>
   const { footer } = receiptBody.parse(req.body)
   await pool.query('UPDATE stores SET receipt_footer = $1 WHERE id = $2', [footer, storeId])
   res.json({ footer })
-})
-
-const employeeParams = z.object({ id: z.coerce.number().int().positive() })
-
-// A manager sets sellers' PINs, the owner sets everyone's, anyone above seller sets their own.
-storeRouter.put('/employees/:id/pin', requireRole('manager'), async (req, res) => {
-  const me = authOf(res.locals)
-  const { id } = employeeParams.parse(req.params)
-  const { pin } = z.object({ pin: pinSchema }).parse(req.body)
-  const { rows } = await pool.query<{ role: Role }>('SELECT role FROM employees WHERE id = $1 AND store_id = $2', [id, me.storeId])
-  const target = rows[0]
-  if (!target) throw new HttpError(404, 'not_found', 'Employé introuvable')
-  if (id !== me.employeeId && !outranks(me.role, target.role)) throw new HttpError(403, 'forbidden', 'Droits insuffisants')
-  try {
-    await pool.query('UPDATE employees SET pin_hmac = $1 WHERE id = $2', [pinHmac(me.storeId, pin), id])
-  } catch (error) {
-    // The UNIQUE (store_id, pin_hmac) constraint decides, even if two PINs are set at the same moment.
-    if ((error as { constraint?: string }).constraint === 'employees_store_pin_key') {
-      throw new HttpError(409, 'pin_taken', 'Ce PIN est déjà utilisé dans ce magasin')
-    }
-    throw error
-  }
-  res.status(204).end()
 })

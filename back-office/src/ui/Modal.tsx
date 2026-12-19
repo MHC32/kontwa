@@ -23,7 +23,7 @@ export function Modal({ title, confirm, danger, ready, pending, error, onSubmit,
       aria-labelledby={titleId}
       onClose={onClose}
       onCancel={(event) => pending && event.preventDefault()}
-      className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-2xl border border-border bg-surface p-7 text-text backdrop:bg-black/50"
+      className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-2xl border border-border bg-surface p-7 text-left text-text backdrop:bg-black/50"
     >
       <form
         onSubmit={(event) => {

@@ -1,10 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '../lib/api'
 
+export type Role = 'owner' | 'manager' | 'seller'
+export const ROLE_LABEL: Record<Role, string> = { owner: 'Propriétaire', manager: 'Gestionnaire', seller: 'Vendeur' }
+
 export type Me = {
   id: number
   fullName: string
-  role: 'owner' | 'manager' | 'seller'
+  role: Role
   email: string | null
   store: { id: number; name: string }
 }

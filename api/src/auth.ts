@@ -29,6 +29,12 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
 const cookieOptions = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' } as const
 
+/** "3700-0000", "509 3700 0000" and "+50937000000" are the same phone; eight digits alone are a Haitian number. */
+export function normalizePhone(text: string): string {
+  const digits = text.replace(/[\s().-]/g, '')
+  return /^(509)?\d{8}$/.test(digits) ? `+509${digits.slice(-8)}` : digits.replace(/^00/, '+')
+}
+
 /** Reads one cookie from the raw header; the API needs no other cookie, so no parser dependency. */
 function readCookie(header: string | undefined, name: string): string | undefined {
   for (const part of header?.split(';') ?? []) {
@@ -36,6 +42,12 @@ function readCookie(header: string | undefined, name: string): string | undefine
     if (key === name) return value.join('=')
   }
   return undefined
+}
+
+/** The stored form of the back-office session making this request, if any. */
+export const sessionOf = (req: Parameters<RequestHandler>[0]): string | null => {
+  const token = readCookie(req.headers.cookie, SESSION_COOKIE)
+  return token ? hashToken(token) : null
 }
 
 const sign = (employeeId: number, expiresIn: '7d' | '12h') => jwt.sign({ employeeId } satisfies TokenPayload, config.jwtSecret, { expiresIn })
@@ -47,14 +59,14 @@ type Account = { id: number; fullName: string; role: Role }
 /** Email or phone + password. Same error for an unknown account and a wrong password. */
 async function checkPassword(body: unknown): Promise<Account> {
   const { identifier, password } = loginBody.parse(body)
-  const { rows } = await pool.query<{ id: number; full_name: string; role: Role; password_hash: string; status: string }>(
+  const { rows } = await pool.query<{ id: number; full_name: string; role: Role; password_hash: string | null; status: string }>(
     `SELECT id, full_name, role, password_hash, status FROM employees
-     WHERE lower(email) = lower($1) OR phone = $1`,
-    [identifier],
+     WHERE lower(email) = lower($1) OR phone = $2`,
+    [identifier, normalizePhone(identifier)],
   )
   const employee = rows[0]
   // Same error for unknown user and wrong password, so the API does not reveal which accounts exist.
-  if (!employee || !(await bcrypt.compare(password, employee.password_hash))) {
+  if (!employee?.password_hash || !(await bcrypt.compare(password, employee.password_hash))) {
     throw new HttpError(401, 'invalid_credentials', 'Identifiant ou mot de passe incorrect')
   }
   if (employee.status !== 'active') throw new HttpError(403, 'inactive', 'Ce compte est désactivé')
@@ -91,32 +103,39 @@ authRouter.delete('/session', async (req, res) => {
   res.status(204).end()
 })
 
+export async function assertPinNotLocked(storeId: number, clientKey: string): Promise<void> {
+  const locked = await pool.query('SELECT 1 FROM pin_attempts WHERE store_id = $1 AND client_key = $2 AND locked_until > now()', [storeId, clientKey])
+  if (locked.rowCount) throw new HttpError(429, 'too_many_attempts', 'Trop d’essais, réessayez dans 5 minutes')
+}
+
+/** One atomic statement, so two wrong PINs typed at the same time both count. */
+export async function countPinFailure(storeId: number, clientKey: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO pin_attempts (store_id, client_key, failures) VALUES ($1, $2, 1)
+     ON CONFLICT (store_id, client_key) DO UPDATE SET
+       failures     = CASE WHEN pin_attempts.failures + 1 >= $3 THEN 0 ELSE pin_attempts.failures + 1 END,
+       locked_until = CASE WHEN pin_attempts.failures + 1 >= $3 THEN now() + $4::interval ELSE pin_attempts.locked_until END`,
+    [storeId, clientKey, MAX_PIN_FAILURES, PIN_LOCK],
+  )
+}
+
 // Till: store + 4-digit PIN, one shift-long session.
 authRouter.post('/pin', async (req, res) => {
   const { storeId, pin } = pinBody.parse(req.body)
   const clientKey = req.ip ?? 'unknown' // ponytail: per IP; switch to a registered device id when devices exist
 
-  const locked = await pool.query('SELECT 1 FROM pin_attempts WHERE store_id = $1 AND client_key = $2 AND locked_until > now()', [storeId, clientKey])
-  if (locked.rowCount) throw new HttpError(429, 'too_many_attempts', 'Trop d’essais, réessayez dans 5 minutes')
+  await assertPinNotLocked(storeId, clientKey)
 
-  const { rows } = await pool.query<{ id: number; full_name: string; role: Role; status: string }>(
-    'SELECT id, full_name, role, status FROM employees WHERE store_id = $1 AND pin_hmac = $2',
+  const { rows } = await pool.query<{ id: number; full_name: string; role: Role }>(
+    'SELECT id, full_name, role FROM employees WHERE store_id = $1 AND pin_hmac = $2',
     [storeId, pinHmac(storeId, pin)],
   )
   const employee = rows[0]
   if (!employee) {
-    // One atomic statement, so two wrong PINs typed at the same time both count.
-    await pool.query(
-      `INSERT INTO pin_attempts (store_id, client_key, failures) VALUES ($1, $2, 1)
-       ON CONFLICT (store_id, client_key) DO UPDATE SET
-         failures     = CASE WHEN pin_attempts.failures + 1 >= $3 THEN 0 ELSE pin_attempts.failures + 1 END,
-         locked_until = CASE WHEN pin_attempts.failures + 1 >= $3 THEN now() + $4::interval ELSE pin_attempts.locked_until END`,
-      [storeId, clientKey, MAX_PIN_FAILURES, PIN_LOCK],
-    )
+    await countPinFailure(storeId, clientKey)
     throw new HttpError(401, 'invalid_pin', 'PIN incorrect')
   }
-  if (employee.status !== 'active') throw new HttpError(403, 'inactive', 'Ce compte est désactivé')
-
+  // No status check: the database refuses a PIN on a deactivated account (0014).
   await pool.query('DELETE FROM pin_attempts WHERE store_id = $1 AND client_key = $2', [storeId, clientKey])
   res.json({ token: sign(employee.id, '12h'), employee: { id: employee.id, fullName: employee.full_name, role: employee.role } })
 })

@@ -199,8 +199,8 @@ describe('employees list', () => {
   it('gives names and roles, never secrets', async () => {
     const { body } = await request(app).get('/employees').set(as(owner))
     expect(body.employees).toEqual([
-      { id: expect.any(Number), fullName: 'Patronne Démo', role: 'owner', status: 'active' },
-      { id: expect.any(Number), fullName: 'Vendeur Démo', role: 'seller', status: 'active' },
+      { id: expect.any(Number), fullName: 'Patronne Démo', role: 'owner', status: 'active', hasPin: true },
+      { id: expect.any(Number), fullName: 'Vendeur Démo', role: 'seller', status: 'active', hasPin: true },
     ])
   })
 })

@@ -4,6 +4,8 @@ import { useMe } from './auth/session'
 import { CategoriesPage } from './catalog/CategoriesPage'
 import { ItemPage } from './catalog/ItemPage'
 import { ItemsPage } from './catalog/ItemsPage'
+import { EmployeePage } from './employees/EmployeePage'
+import { EmployeesPage } from './employees/EmployeesPage'
 import { AppShell } from './layout/AppShell'
 import { ComingSoon } from './pages/ComingSoon'
 import { LoginPage } from './pages/LoginPage'
@@ -37,7 +39,9 @@ export const routes = [
       { path: 'articles/categories', element: <CategoriesPage /> },
       { path: 'articles/nouveau', element: <ItemPage /> },
       { path: 'articles/:id', element: <ItemPage /> },
-      { path: 'employes', element: <ComingSoon title="Employés" lot="lot 4" /> },
+      { path: 'employes', element: <EmployeesPage /> },
+      { path: 'employes/nouveau', element: <EmployeePage /> },
+      { path: 'employes/:id', element: <EmployeePage /> },
       { path: 'reglages', element: <ComingSoon title="Réglages" lot="lot 5" /> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],

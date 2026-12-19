@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { authOf, requireRole } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
-import { HttpError } from '../http.js'
+import { HttpError, wordConflict } from '../http.js'
 
 // The back-office view of items: cost, alert level, archived ones. The till's own list stays in store.ts.
 export const catalogRouter = Router()
@@ -45,17 +45,11 @@ const ITEM = `p.id, p.name, p.category_id AS "categoryId", c.name AS "categoryNa
   p.stock::float AS stock, p.track_stock AS "trackStock", p.low_stock_at::float AS "lowStockAt",
   p.archived_at IS NOT NULL AS archived, (${LOW_STOCK}) AS low`
 
-const CONFLICTS: Record<string, [code: string, message: string]> = {
+const conflict = wordConflict({
   products_store_sku_key: ['sku_taken', 'Cette référence est déjà utilisée par un autre article, peut-être archivé'],
   products_store_barcode_key: ['barcode_taken', 'Ce code-barres est déjà utilisé par un autre article, peut-être archivé'],
   categories_store_name_key: ['category_exists', 'Une catégorie porte déjà ce nom'],
-}
-/** The unique indexes decide, even when two people save at the same moment; this only words the answer. */
-function wordConflict(error: unknown): never {
-  const conflict = CONFLICTS[(error as { constraint?: string }).constraint ?? '']
-  if (conflict) throw new HttpError(409, ...conflict)
-  throw error
-}
+})
 
 const itemNotFound = () => new HttpError(404, 'product_not_found', 'Article introuvable')
 
@@ -123,7 +117,7 @@ catalogRouter.post('/store/products', requireRole('manager'), async (req, res) =
         item.trackStock ? item.stock : 0,
       ],
     )
-    .catch(wordConflict)
+    .catch(conflict)
   res.status(201).json(rows[0])
 })
 
@@ -150,7 +144,7 @@ catalogRouter.put('/store/products/:id', requireRole('manager'), async (req, res
               track_stock = $9, low_stock_at = $10 WHERE id = $1`,
       [productId, item.name, item.categoryId, item.priceCents, item.costCents, item.soldBy, item.sku, item.barcode, item.trackStock, item.lowStockAt],
     )
-  }).catch(wordConflict)
+  }).catch(conflict)
   res.json({ id: productId })
 })
 
@@ -207,7 +201,7 @@ catalogRouter.post('/categories', requireRole('manager'), async (req, res) => {
   const { name, color } = categoryBody.parse(req.body)
   const { rows } = await pool
     .query('INSERT INTO categories (store_id, name, color) VALUES ($1, $2, $3) RETURNING id, name, color', [storeId, name, color])
-    .catch(wordConflict)
+    .catch(conflict)
   res.status(201).json(rows[0])
 })
 
@@ -221,7 +215,7 @@ catalogRouter.put('/categories/:id', requireRole('manager'), async (req, res) =>
       name,
       color,
     ])
-    .catch(wordConflict)
+    .catch(conflict)
   if (!rows[0]) throw categoryNotFound()
   res.json(rows[0])
 })

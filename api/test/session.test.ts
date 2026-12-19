@@ -77,7 +77,7 @@ describe('back-office session', () => {
 
   it('a deactivated employee loses the session at the next request', async () => {
     const cookie = cookieOf(await openSession())!
-    await pool.query(`UPDATE employees SET status = 'inactive' WHERE role = 'owner'`)
+    await pool.query(`UPDATE employees SET status = 'inactive', pin_hmac = NULL WHERE role = 'owner'`)
     expect((await request(app).get('/me').set('Cookie', cookie)).status).toBe(403)
   })
 

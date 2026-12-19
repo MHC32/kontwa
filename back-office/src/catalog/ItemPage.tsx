@@ -1,8 +1,8 @@
 import { ArrowLeft } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { useState } from 'react'
 import { useParams } from 'react-router'
 import { centsToText, formatHtg, formatQuantity, parseDecimal } from '../lib/format'
-import { Badge, fieldClass } from '../ui/fields'
+import { Badge, Card, Field, fieldClass } from '../ui/fields'
 import { useBack } from '../ui/useBack'
 import { type Category, type Item, useArchiveItem, useCategories, useItem, useSaveItem } from './catalog'
 import { StockDialog } from './StockDialog'
@@ -237,31 +237,6 @@ function ArchiveButton({ item }: { item: Item }) {
           {archive.error.message}
         </p>
       )}
-    </div>
-  )
-}
-
-function Card({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <fieldset className="flex min-w-0 flex-col gap-5 rounded-2xl border border-border p-6">
-      <legend className="sr-only">{title}</legend>
-      <p className="font-semibold text-lg" aria-hidden="true">
-        {title}
-      </p>
-      {children}
-    </fieldset>
-  )
-}
-
-function Field({ label, hint, children }: { label: string; hint?: string | undefined; children: ReactNode }) {
-  return (
-    <div className="text-sm">
-      {/* biome-ignore lint/a11y/noLabelWithoutControl: the input is in the children */}
-      <label className="block font-medium">
-        {label}
-        <span className="mt-2 block font-normal">{children}</span>
-      </label>
-      {hint && <p className="mt-1.5 text-muted text-xs">{hint}</p>}
     </div>
   )
 }

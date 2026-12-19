@@ -51,9 +51,6 @@ export const useTickets = (filters: string) =>
 
 export const useTicket = (id: string) => useQuery({ queryKey: ['ticket', id], queryFn: () => api<Ticket>(`/tickets/${id}`) })
 
-export const useEmployees = () =>
-  useQuery({ queryKey: ['employees'], queryFn: () => api<{ employees: Array<{ id: number; fullName: string }> }>('/employees') })
-
 export const usePaymentMethods = () =>
   useQuery({ queryKey: ['payment-methods'], queryFn: () => api<{ paymentMethods: PaymentMethod[] }>('/payment-methods') })
 

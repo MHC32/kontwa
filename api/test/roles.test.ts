@@ -65,7 +65,7 @@ describe('roles', () => {
 
   it('a deactivated employee loses access at the next request, token or not', async () => {
     const seller = (await pinLogin(DEMO_SELLER_PIN)).body.token
-    await pool.query(`UPDATE employees SET status = 'inactive' WHERE id = $1`, [await sellerId()])
+    await pool.query(`UPDATE employees SET status = 'inactive', pin_hmac = NULL WHERE id = $1`, [await sellerId()])
     expect((await request(app).get('/me').set(bearer(seller))).status).toBe(403)
   })
 

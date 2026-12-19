@@ -1,12 +1,10 @@
 import { LogOut, Moon, Sun } from 'lucide-react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
-import { type Me, useLogout } from '../auth/session'
+import { type Me, ROLE_LABEL, useLogout } from '../auth/session'
 import { initials } from '../lib/format'
 import { useTheme } from '../lib/theme'
 import { Logo } from './Logo'
 import { NAV } from './nav'
-
-const ROLE_LABEL: Record<Me['role'], string> = { owner: 'Propriétaire', manager: 'Gestionnaire', seller: 'Vendeur' }
 
 /** Sidebar on large screens, bottom bar on phones: the owner often checks her numbers on her phone. */
 export function AppShell({ me }: { me: Me }) {

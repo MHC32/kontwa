@@ -1,10 +1,11 @@
 import { Download } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
+import { useEmployees } from '../employees/employees'
 import { formatDateTime, formatHtg } from '../lib/format'
 import { PERIODS, periodRange } from '../lib/period'
 import { Filter, LoadMore, SearchBox } from '../ui/fields'
 import { StatusBadge } from './StatusBadge'
-import { type TicketRow, useEmployees, usePaymentMethods, useTickets } from './tickets'
+import { type TicketRow, usePaymentMethods, useTickets } from './tickets'
 
 const FILTERS = ['type', 'employeeId', 'methodId'] as const
 
