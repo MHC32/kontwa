@@ -1,4 +1,6 @@
 import type pg from 'pg'
+import { z } from 'zod'
+import { HttpError } from './http.js'
 
 export type LockedProduct = {
   id: number
@@ -44,12 +46,63 @@ export async function lockProducts(
   )
 }
 
-/** The only place that changes a stock. Does nothing for an item whose stock is not tracked. Returns what is left. */
-export async function moveStock(db: pg.PoolClient, move: { storeId: number; productId: number; quantity: number }): Promise<number | null> {
+export type StockReason =
+  'initial' | 'sale' | 'refund' | 'cancel' | 'receipt' | 'loss' | 'breakage' | 'count' | 'transfer_out' | 'transfer_in' | 'transfer_cancel'
+
+type StockMove = {
+  storeId: number
+  productId: number
+  quantity: number // signed: what comes in is positive
+  reason: StockReason
+  employeeId: number
+  note?: string | null | undefined
+  clientId?: string | undefined
+  ticketId?: number
+  transferId?: number
+  countId?: number
+}
+
+/**
+ * The only place that changes a stock: the shelf and the line that explains it are written by one statement,
+ * so the sum of the movements is always the stock. Does nothing for an item whose stock is not tracked.
+ * Returns what is left.
+ */
+export async function moveStock(db: pg.PoolClient, move: StockMove): Promise<number | null> {
+  if (move.quantity === 0) return null
   const { rows } = await db.query<{ stock: number }>(
-    `UPDATE store_products sp SET stock = sp.stock + $3 FROM products p
-     WHERE p.id = sp.product_id AND p.track_stock AND sp.store_id = $1 AND sp.product_id = $2 RETURNING sp.stock::float AS stock`,
-    [move.storeId, move.productId, move.quantity],
+    `WITH shelf AS (
+       UPDATE store_products sp SET stock = sp.stock + $3 FROM products p
+       WHERE p.id = sp.product_id AND p.track_stock AND sp.store_id = $1 AND sp.product_id = $2
+       RETURNING sp.store_id, sp.product_id, sp.stock
+     )
+     INSERT INTO stock_movements (store_id, product_id, quantity, stock_after, reason, employee_id, note, client_id, ticket_id, transfer_id, count_id)
+     SELECT store_id, product_id, $3, stock, $4, $5, $6, $7, $8, $9, $10 FROM shelf
+     RETURNING stock_after::float AS stock`,
+    [
+      move.storeId,
+      move.productId,
+      move.quantity,
+      move.reason,
+      move.employeeId,
+      move.note || null,
+      move.clientId ?? null,
+      move.ticketId ?? null,
+      move.transferId ?? null,
+      move.countId ?? null,
+    ],
   )
   return rows[0]?.stock ?? null
+}
+
+const threeDecimals = (n: number) => Math.abs(n * 1000 - Math.round(n * 1000)) < 1e-6
+/** A quantity typed on a screen: units, or kilos to the gram. */
+export const quantitySchema = z.number().nonnegative().max(1_000_000).refine(threeDecimals, 'At most 3 decimals')
+export const noteSchema = z.string().trim().max(200).optional()
+
+/** Refuses an item that is unknown, not tracked, or counted by the unit with a decimal quantity. */
+export function assertCountable(item: LockedProduct | undefined, quantity: number): LockedProduct {
+  if (!item) throw new HttpError(404, 'product_not_found', 'Article introuvable')
+  if (!item.trackStock) throw new HttpError(422, 'stock_not_tracked', `Le stock de ${item.name} n’est pas suivi`)
+  if (item.soldBy === 'unit' && !Number.isInteger(quantity)) throw new HttpError(422, 'quantity_not_whole', `${item.name} se compte à l’unité`)
+  return item
 }

@@ -128,13 +128,13 @@ it('edits without sending the stock, and keeps the form when the API refuses', a
 
 it('sends a stock movement at once, not the resulting stock', async () => {
   const { user, changes } = setup('/articles/1', () => reply({ stock: 37 }))
-  await user.selectOptions(await screen.findByLabelText('Raison'), 'out')
+  await user.selectOptions(await screen.findByLabelText('Raison'), 'loss')
   await user.type(screen.getByLabelText('Quantité'), '1,5')
   expect(screen.getByRole('button', { name: 'Appliquer' })).toBeDisabled() // sold by unit
   await user.clear(screen.getByLabelText('Quantité'))
   await user.type(screen.getByLabelText('Quantité'), '3{Enter}')
   await vi.waitFor(() => expect(screen.getByLabelText('Quantité')).toHaveValue(''))
-  expect(changes()).toEqual([{ call: 'POST /api/store/products/1/stock', body: { add: -3 } }]) // Enter did not save the form
+  expect(changes()).toEqual([{ call: 'POST /api/store/products/1/stock', body: { reason: 'loss', quantity: 3, clientId: expect.any(String) } }]) // Enter did not save the form
 })
 
 describe('photo', () => {

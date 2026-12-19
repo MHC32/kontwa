@@ -64,7 +64,7 @@ const PRODUCTS: SeedProduct[] = [
 
 export async function seed(): Promise<void> {
   await pool.query(
-    'TRUNCATE store_card_events, store_card_movements, store_cards, images, sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employee_stores, store_products, employees, stores, businesses RESTART IDENTITY CASCADE',
+    'TRUNCATE stock_movements, stock_transfer_items, stock_transfers, stock_count_items, stock_counts, store_card_events, store_card_movements, store_cards, images, sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employee_stores, store_products, employees, stores, businesses RESTART IDENTITY CASCADE',
   )
   const business = await pool.query<{ id: number }>(`INSERT INTO businesses (name) VALUES ('Boutik Solèy') RETURNING id`)
   const businessId = business.rows[0]!.id
@@ -125,7 +125,16 @@ export async function seed(): Promise<void> {
     )
     if (p.photo) await setImage('photo', rows[0]!.id, businessId, await picture(p.photo))
   }
+  await openingStock(storeId)
 }
+
+/** The line that explains what was on the shelves the day the shop opened on Kontwa, before any demo sale. */
+const openingStock = (storeId: number) =>
+  pool.query(
+    `INSERT INTO stock_movements (store_id, product_id, quantity, stock_after, reason, created_at)
+     SELECT store_id, product_id, stock, stock, 'initial', now() - interval '31 days' FROM store_products WHERE store_id = $1 AND stock <> 0 ORDER BY product_id`,
+    [storeId],
+  )
 
 /** A second shop for the demo, with its own shelves, one of its own prices and its own manager. Never in the tests. */
 export async function addSecondStore(): Promise<void> {
@@ -147,6 +156,7 @@ export async function addSecondStore(): Promise<void> {
      FROM store_products o JOIN products p ON p.id = o.product_id WHERE o.store_id = 1`,
     [storeId],
   )
+  await openingStock(storeId)
   await pool.query(
     `WITH e AS (
        INSERT INTO employees (business_id, store_id, full_name, email, password_hash, role, pin_hmac)

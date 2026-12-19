@@ -325,7 +325,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
     }
     for (const item of items) {
       const product = byId.get(item.productId)!
-      await moveStock(db, { storeId, productId: product.id, quantity: -item.quantity })
+      await moveStock(db, { storeId, productId: product.id, quantity: -item.quantity, reason: 'sale', employeeId, ticketId: created.id })
       const line = lines.get(product.id)!
       await db.query(
         `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity, cost_cents, line_total_cents)
@@ -399,7 +399,8 @@ ticketsRouter.post('/tickets/:id/cancel', requireRole('manager'), async (req, re
       { businessId, storeId },
       sold.map((line) => line.product_id),
     )
-    for (const line of sold) await moveStock(db, { storeId, productId: line.product_id, quantity: line.quantity })
+    for (const line of sold)
+      await moveStock(db, { storeId, productId: line.product_id, quantity: line.quantity, reason: 'cancel', employeeId, ticketId: id })
     const updated = await db.query(
       `UPDATE tickets SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancel_reason = $3
        WHERE id = $1
@@ -548,7 +549,7 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
           lineTotalCents(line.unit_price_cents, item.quantity),
         ],
       )
-      await moveStock(db, { storeId, productId: item.productId, quantity: item.quantity })
+      await moveStock(db, { storeId, productId: item.productId, quantity: item.quantity, reason: 'refund', employeeId, ticketId: refundId })
     }
     return [201, (await findByClientId(db, storeId, body.clientId))!] as const
   }).catch(async (error) => {

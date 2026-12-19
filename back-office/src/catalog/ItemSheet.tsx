@@ -1,9 +1,10 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { useMe } from '../auth/session'
 import { centsToText, formatAmount, formatQuantity, parseDecimal } from '../lib/format'
 import { useImageDraft } from '../lib/image'
 import { toast } from '../lib/toast'
-import { Button } from '../ui/Button'
+import { Button, linkClass } from '../ui/Button'
 import { Check, Field, fieldClass } from '../ui/fields'
 import { ImagePicker } from '../ui/ImagePicker'
 import { Alert, Loading } from '../ui/messages'
@@ -237,12 +238,15 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
   )
 }
 
-const REASONS = { in: 'Livraison', out: 'Perte ou casse', count: 'Inventaire' }
+const REASONS = { receipt: 'Livraison', loss: 'Perte', breakage: 'Casse', count: 'Comptage' }
 
 /** Saved at once, apart from the form. Sends the movement, not the result: the till may sell while this sheet is open. */
 function StockMove({ item }: { item: Item }) {
-  const [reason, setReason] = useState<keyof typeof REASONS>('in')
+  const [reason, setReason] = useState<keyof typeof REASONS>('receipt')
   const [text, setText] = useState('')
+  const [note, setNote] = useState('')
+  // One id per movement: pressing again after a lost answer counts once, but another quantity is another movement.
+  const [clientId, setClientId] = useState(() => crypto.randomUUID())
   const adjust = useAdjustStock(item.id)
 
   const weight = item.soldBy === 'weight'
@@ -251,12 +255,17 @@ function StockMove({ item }: { item: Item }) {
   const ready = quantity !== null && quantity <= 999_999 && (reason === 'count' || quantity > 0)
   const apply = () => {
     if (!ready || adjust.isPending) return
-    adjust.mutate(reason === 'count' ? { count: quantity } : { add: reason === 'in' ? quantity : -quantity }, {
-      onSuccess: () => {
-        setText('')
-        toast('Stock mis à jour')
+    adjust.mutate(
+      { reason, quantity, clientId, ...(note.trim() && { note: note.trim() }) },
+      {
+        onSuccess: () => {
+          setText('')
+          setNote('')
+          setClientId(crypto.randomUUID())
+          toast('Stock mis à jour')
+        },
       },
-    })
+    )
   }
   return (
     <div>
@@ -271,7 +280,10 @@ function StockMove({ item }: { item: Item }) {
         <select
           aria-label="Raison"
           value={reason}
-          onChange={(e) => setReason(e.target.value as keyof typeof REASONS)}
+          onChange={(e) => {
+            setReason(e.target.value as keyof typeof REASONS)
+            setClientId(crypto.randomUUID())
+          }}
           className={`${fieldClass} px-2.5!`}
         >
           {Object.entries(REASONS).map(([value, label]) => (
@@ -285,7 +297,10 @@ function StockMove({ item }: { item: Item }) {
           placeholder="Quantité"
           inputMode={weight ? 'decimal' : 'numeric'}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value)
+            setClientId(crypto.randomUUID())
+          }}
           onKeyDown={(e) => {
             if (e.key !== 'Enter') return
             e.preventDefault() // Enter applies the movement, it does not save the whole form
@@ -297,6 +312,20 @@ function StockMove({ item }: { item: Item }) {
           Appliquer
         </Button>
       </div>
+      {(reason === 'loss' || reason === 'breakage') && (
+        <input
+          aria-label="Ce qui s’est passé"
+          placeholder="Ce qui s’est passé (facultatif)"
+          maxLength={200}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
+          className={`${fieldClass} mt-2.5`}
+        />
+      )}
+      <Link to={`/stock?productId=${item.id}`} className={`${linkClass} mt-3 inline-block`}>
+        Voir les mouvements
+      </Link>
       {adjust.isError && <Alert className="mt-3">{adjust.error.message}</Alert>}
     </div>
   )

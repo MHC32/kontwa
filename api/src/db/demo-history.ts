@@ -17,7 +17,7 @@ function mulberry32(seed: number) {
 /**
  * Fictional sales over the last `days` days, for the demo dashboard only (never used by tests).
  * Written straight to the tables in one transaction: the till rules (stock, rounding) are not replayed,
- * so stock stays as seeded. Prices are multiples of 5 HTG, so cash needs no rounding.
+ * and weekly deliveries of what was sold bring the stock back to where the seed left it. Prices are multiples of 5 HTG, so cash needs no rounding.
  */
 export async function addDemoHistory(days = 30): Promise<number> {
   const random = mulberry32(509)
@@ -110,6 +110,28 @@ export async function addDemoHistory(days = 30): Promise<number> {
         )
       }
     }
+    // The same stories told by the stock: a delivery each Monday-like day covers the sales of the seven days after it.
+    await db.query(
+      `WITH sold AS (
+         SELECT t.store_id, i.product_id, t.id AS ticket_id, t.employee_id, t.created_at AS at, i.quantity,
+                floor(extract(epoch FROM t.created_at - start.at) / 604800)::int AS week
+         FROM tickets t JOIN ticket_items i ON i.ticket_id = t.id JOIN products p ON p.id = i.product_id AND p.track_stock,
+              (SELECT ((now() AT TIME ZONE $1)::date - $2::int + time '06:30') AT TIME ZONE $1 AS at) start
+         WHERE t.status = 'completed'
+       ), moves AS (
+         SELECT store_id, product_id, -quantity AS quantity, 'sale' AS reason, employee_id, ticket_id, at FROM sold
+         UNION ALL
+         SELECT store_id, product_id, sum(quantity), 'receipt', $3::int, NULL,
+                ((now() AT TIME ZONE $1)::date - $2::int + week * 7 + time '06:30') AT TIME ZONE $1
+         FROM sold GROUP BY store_id, product_id, week
+       )
+       INSERT INTO stock_movements (store_id, product_id, quantity, stock_after, reason, employee_id, ticket_id, created_at)
+       SELECT m.store_id, m.product_id, m.quantity,
+              sp.stock + sum(m.quantity) OVER (PARTITION BY m.store_id, m.product_id ORDER BY m.at, m.quantity DESC, m.ticket_id ROWS UNBOUNDED PRECEDING),
+              m.reason, m.employee_id, m.ticket_id, m.at
+       FROM moves m JOIN store_products sp USING (store_id, product_id) ORDER BY m.at, m.quantity DESC, m.ticket_id, m.product_id`,
+      [TIMEZONE, days - 1, owner.id],
+    )
     await db.query('COMMIT')
     return count
   } catch (error) {

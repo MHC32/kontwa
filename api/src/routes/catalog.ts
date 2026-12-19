@@ -4,7 +4,7 @@ import { authOf, requireRole } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 import { TIMEZONE } from '../period.js'
-import { lockProducts, moveStock } from '../stock.js'
+import { assertCountable, lockProducts, moveStock, noteSchema, quantitySchema } from '../stock.js'
 import { MY_STORES } from './stores.js'
 
 // The back-office view of items: cost, alert level, archived ones. The till's own list stays in store.ts.
@@ -12,9 +12,6 @@ export const catalogRouter = Router()
 
 const id = z.coerce.number().int().positive()
 const cents = z.number().int().max(100_000_000)
-const threeDecimals = (n: number) => Math.abs(n * 1000 - Math.round(n * 1000)) < 1e-6
-const quantity = z.number().min(-1_000_000).max(1_000_000).refine(threeDecimals, 'At most 3 decimals')
-const positiveQuantity = z.number().nonnegative().max(1_000_000).refine(threeDecimals, 'At most 3 decimals')
 /** An empty box in the form means "none", and two items without a reference are not duplicates. */
 const reference = z
   .string()
@@ -32,11 +29,11 @@ const itemFields = z.object({
   sku: reference,
   barcode: reference,
   trackStock: z.boolean(),
-  lowStockAt: positiveQuantity.nullable(),
+  lowStockAt: quantitySchema.nullable(),
 })
 const wholeUnits = (item: { soldBy: string; lowStockAt: number | null; stock?: number }) =>
   item.soldBy === 'weight' || (Number.isInteger(item.lowStockAt ?? 0) && Number.isInteger(item.stock ?? 0))
-const createBody = itemFields.extend({ stock: positiveQuantity }).refine(wholeUnits, 'Whole units only')
+const createBody = itemFields.extend({ stock: quantitySchema }).refine(wholeUnits, 'Whole units only')
 // ponytail: two managers editing the same item at once, the last one wins; add a version check if it ever hurts.
 const updateBody = itemFields.refine(wholeUnits, 'Whole units only')
 
@@ -125,7 +122,7 @@ catalogRouter.get('/store/products/:id', requireRole('manager'), async (req, res
   res.json({ ...rows[0], stores })
 })
 
-const shelfBody = z.object({ priceCents: cents.positive().nullable(), lowStockAt: positiveQuantity.nullable(), available: z.boolean() })
+const shelfBody = z.object({ priceCents: cents.positive().nullable(), lowStockAt: quantitySchema.nullable(), available: z.boolean() })
 
 // What differs in one shop: its own price, its alert level, or not sold there at all.
 catalogRouter.put('/store/products/:id/stores/:storeId', requireRole('manager'), async (req, res) => {
@@ -141,7 +138,7 @@ catalogRouter.put('/store/products/:id/stores/:storeId', requireRole('manager'),
 })
 
 catalogRouter.post('/store/products', requireRole('manager'), async (req, res) => {
-  const { businessId, storeId } = authOf(res.locals)
+  const { businessId, storeId, employeeId } = authOf(res.locals)
   const item = createBody.parse(req.body)
   await assertCategory(businessId, item.categoryId)
   const created = await withTransaction(async (db) => {
@@ -159,7 +156,7 @@ catalogRouter.post('/store/products', requireRole('manager'), async (req, res) =
       productId,
       item.lowStockAt,
     ])
-    if (item.stock > 0) await moveStock(db, { storeId, productId, quantity: item.stock })
+    if (item.stock > 0) await moveStock(db, { storeId, productId, quantity: item.stock, reason: 'initial', employeeId })
     return productId
   }).catch(conflict)
   res.status(201).json({ id: created })
@@ -193,21 +190,33 @@ catalogRouter.put('/store/products/:id', requireRole('manager'), async (req, res
   res.json({ id: productId })
 })
 
-// Either a movement (a delivery, a loss) added to whatever the stock is now, or a count that replaces it.
-const stockBody = z.union([z.object({ add: quantity }).strict(), z.object({ count: positiveQuantity }).strict()])
+// A movement (delivery, loss, breakage) adds to whatever the stock is now; a count replaces it.
+const stockBody = z
+  .object({
+    reason: z.enum(['receipt', 'loss', 'breakage', 'count']),
+    quantity: quantitySchema,
+    note: noteSchema,
+    clientId: z.uuid().optional(), // made by the screen: a form sent twice counts once
+  })
+  .refine((body) => body.reason === 'count' || body.quantity > 0, 'Quantity required')
 
-// ponytail: no history of the adjustments; add a stock_movements table when someone asks "who changed it?".
 catalogRouter.post('/store/products/:id/stock', requireRole('manager'), async (req, res) => {
-  const { businessId, storeId } = authOf(res.locals)
+  const { businessId, storeId, employeeId } = authOf(res.locals)
   const productId = id.parse(req.params.id)
-  const body = stockBody.parse(req.body)
-  const value = 'add' in body ? body.add : body.count
+  const { reason, quantity, note, clientId } = stockBody.parse(req.body)
   const stock = await withTransaction(async (db) => {
-    const item = (await lockProducts(db, { businessId, storeId }, [productId])).get(productId)
-    if (!item) throw itemNotFound()
-    if (!item.trackStock) throw new HttpError(422, 'stock_not_tracked', 'Le stock de cet article n’est pas suivi')
-    if (item.soldBy === 'unit' && !Number.isInteger(value)) throw new HttpError(422, 'quantity_not_whole', 'Cet article se compte à l’unité')
-    return moveStock(db, { storeId, productId, quantity: 'add' in body ? value : value - item.stock })
+    const item = assertCountable((await lockProducts(db, { businessId, storeId }, [productId])).get(productId), quantity)
+    // The item is locked: a second copy of the same form arrives here only once the first is written.
+    if (clientId) {
+      const { rowCount } = await db.query('SELECT 1 FROM stock_movements WHERE client_id = $1 AND product_id = $2 AND store_id = $3', [
+        clientId,
+        productId,
+        storeId,
+      ])
+      if (rowCount) return item.stock
+    }
+    const moved = reason === 'count' ? quantity - item.stock : reason === 'receipt' ? quantity : -quantity
+    return (await moveStock(db, { storeId, productId, quantity: moved, reason, employeeId, note, clientId })) ?? item.stock
   })
   res.json({ stock })
 })

@@ -81,7 +81,7 @@ function useTicketAction<T, R = unknown>(id: number, action: 'cancel' | 'refund'
     mutationFn: (body: T) => api<R>(`/tickets/${id}/${action}`, { method: 'POST', body }),
     onSuccess: () =>
       Promise.all(
-        ['ticket', 'tickets', 'summary', 'team-sales', 'items', 'item', 'cards', 'card'].map((key) =>
+        ['ticket', 'tickets', 'summary', 'team-sales', 'items', 'item', 'stock', 'cards', 'card'].map((key) =>
           queryClient.invalidateQueries({ queryKey: [key] }),
         ),
       ),

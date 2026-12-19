@@ -61,7 +61,7 @@ describe('a second shop', () => {
   })
 
   it('has its own stock and its own tickets', async () => {
-    await send('post', `/store/products/${RICE}/stock`, { add: 10 }, owner, second)
+    await send('post', `/store/products/${RICE}/stock`, { reason: 'receipt', quantity: 10 }, owner, second)
     expect((await sell(second, RICE, 4)).status).toBe(201)
     expect((await item(RICE, second)).stock).toBe(6)
     expect((await item(RICE, 1)).stock).toBe(40)

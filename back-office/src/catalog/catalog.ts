@@ -46,14 +46,14 @@ export const useItem = (id: string | undefined) =>
 
 export const useCategories = () => useQuery({ queryKey: ['categories'], queryFn: () => api<{ categories: Category[] }>('/categories') })
 
-/** Every change of the catalog can move the lists, the item and the stock alerts of the dashboard. */
-function useCatalogChange<T>(call: (input: T) => Promise<unknown>) {
+/** Every change of the catalog or of a stock can move the lists, the item and the stock alerts of the dashboard. */
+export function useCatalogChange<T, R>(call: (input: T) => Promise<R>) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: call,
     // Also after an error: if only the answer was lost, the screen shows what was really saved.
     onSettled: () =>
-      Promise.all(['items', 'item', 'categories', 'summary', 'stores'].map((key) => queryClient.invalidateQueries({ queryKey: [key] }))),
+      Promise.all(['items', 'item', 'categories', 'summary', 'stores', 'stock'].map((key) => queryClient.invalidateQueries({ queryKey: [key] }))),
   })
 }
 
@@ -79,8 +79,10 @@ export const useSaveShelf = (id: number, storeId: number) =>
 export const useArchiveItem = (id: number) =>
   useCatalogChange((archived: boolean) => api(`/store/products/${id}/archived`, { method: 'PUT', body: { archived } }))
 
+export type StockChange = { reason: 'receipt' | 'loss' | 'breakage' | 'count'; quantity: number; note?: string; clientId: string }
+
 export const useAdjustStock = (id: number) =>
-  useCatalogChange((change: { add: number } | { count: number }) => api(`/store/products/${id}/stock`, { method: 'POST', body: change }))
+  useCatalogChange((change: StockChange) => api(`/store/products/${id}/stock`, { method: 'POST', body: change }))
 
 export const useSaveCategory = (id: number | undefined) =>
   useCatalogChange((body: { name: string; color: string }) =>

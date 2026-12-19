@@ -79,7 +79,7 @@ describe('who manages the catalog', () => {
       request(app).get(`/store/products/${RICE}`),
       request(app).post('/store/products').send(ITEM),
       request(app).put(`/store/products/${RICE}`).send(ITEM),
-      request(app).post(`/store/products/${RICE}/stock`).send({ add: 1 }),
+      request(app).post(`/store/products/${RICE}/stock`).send({ reason: 'receipt', quantity: 1 }),
       request(app).put(`/store/products/${RICE}/archived`).send({ archived: true }),
       request(app).post('/categories').send({ name: 'X', color: '#000000' }),
       request(app).put(`/categories/${drinks}`).send({ name: 'X', color: '#000000' }),
@@ -92,7 +92,7 @@ describe('who manages the catalog', () => {
     const other = await foreign()
     expect((await get(other.product)).status).toBe(404)
     expect((await update(other.product)).status).toBe(404)
-    expect((await adjust(other.product, { add: 5 })).status).toBe(404)
+    expect((await adjust(other.product, { reason: 'receipt', quantity: 5 })).status).toBe(404)
     expect((await archive(other.product, true)).status).toBe(404)
     expect((await request(app).delete(`/categories/${other.category}`).set(as(owner))).status).toBe(404)
     expect((await create({ categoryId: other.category })).body.error.code).toBe('category_not_found')
@@ -157,28 +157,28 @@ describe('items', () => {
 describe('stock', () => {
   it('adds a delivery to the current stock, or sets what was counted', async () => {
     const { stock } = (await get(RICE)).body
-    expect((await adjust(RICE, { add: 12 })).body).toEqual({ stock: stock + 12 })
-    expect((await adjust(RICE, { add: -2 })).body).toEqual({ stock: stock + 10 })
-    expect((await adjust(RICE, { count: 37 })).body).toEqual({ stock: 37 })
+    expect((await adjust(RICE, { reason: 'receipt', quantity: 12 })).body).toEqual({ stock: stock + 12 })
+    expect((await adjust(RICE, { reason: 'loss', quantity: 2 })).body).toEqual({ stock: stock + 10 })
+    expect((await adjust(RICE, { reason: 'count', quantity: 37 })).body).toEqual({ stock: 37 })
   })
 
   it('counts two deliveries recorded at the same moment', async () => {
     const { stock } = (await get(RICE)).body
-    await Promise.all([adjust(RICE, { add: 5 }), adjust(RICE, { add: 7 })])
+    await Promise.all([adjust(RICE, { reason: 'receipt', quantity: 5 }), adjust(RICE, { reason: 'receipt', quantity: 7 })])
     expect((await get(RICE)).body.stock).toBe(stock + 12)
   })
 
   it('refuses half units, both at once, and an item without stock tracking', async () => {
-    expect((await adjust(RICE, { add: 0.5 })).body.error.code).toBe('quantity_not_whole')
-    expect((await adjust(BULK_RICE, { count: 50.5 })).body).toEqual({ stock: 50.5 })
-    expect((await adjust(RICE, { add: 1, count: 2 })).status).toBe(400)
-    expect((await adjust(14, { add: 1 })).body.error.code).toBe('stock_not_tracked')
+    expect((await adjust(RICE, { reason: 'receipt', quantity: 0.5 })).body.error.code).toBe('quantity_not_whole')
+    expect((await adjust(BULK_RICE, { reason: 'count', quantity: 50.5 })).body).toEqual({ stock: 50.5 })
+    expect((await adjust(RICE, { reason: 'receipt', quantity: 0 })).status).toBe(400)
+    expect((await adjust(14, { reason: 'receipt', quantity: 1 })).body.error.code).toBe('stock_not_tracked')
   })
 })
 
 describe('items list', () => {
   it('filters by status, category and text', async () => {
-    await adjust(RICE, { count: 0 })
+    await adjust(RICE, { reason: 'count', quantity: 0 })
     expect(await names({ status: 'low' })).toContain('Riz 5 lb')
     expect(await names({ status: 'low' })).not.toContain('Riz en vrac')
     const inDrinks = (await list({ categoryId: drinks })).products as Array<{ categoryId?: number }>

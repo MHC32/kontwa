@@ -54,7 +54,7 @@ const TONES = {
 }
 
 export function Badge({ tone, children }: { tone: keyof typeof TONES; children: ReactNode }) {
-  return <span className={`inline-block whitespace-nowrap rounded-md px-2.5 py-0.5 font-bold text-sm ${TONES[tone]}`}>{children}</span>
+  return <span className={`inline-block w-fit whitespace-nowrap rounded-md px-2.5 py-0.5 font-bold text-sm ${TONES[tone]}`}>{children}</span>
 }
 
 type FilterProps = { label: string; value: string; onChange: (value: string) => void; className?: string; children: ReactNode }

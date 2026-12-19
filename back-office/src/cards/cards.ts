@@ -84,4 +84,7 @@ export type CardSale = {
 export type CardSaleDone = { id: number; code: string; totalCents: number; payments: Array<{ card: { id: number; balanceCents: number } | null }> }
 
 export const usePayByCard = () =>
-  useCardChange((body: CardSale) => api<CardSaleDone>('/tickets', { method: 'POST', body }), ['tickets', 'summary', 'team-sales', 'items', 'item'])
+  useCardChange(
+    (body: CardSale) => api<CardSaleDone>('/tickets', { method: 'POST', body }),
+    ['stock', 'tickets', 'summary', 'team-sales', 'items', 'item'],
+  )

@@ -141,6 +141,12 @@ describe('migrate', () => {
       { store_id: 3, business_id: 3 },
     ])
     // The next business gets a free number, and the history of cards is locked again.
+    expect(
+      await all('SELECT store_id, quantity::float AS q, stock_after::float AS after, reason, employee_id FROM stock_movements ORDER BY store_id'),
+    ).toEqual([
+      { store_id: 3, q: 10, after: 10, reason: 'initial', employee_id: null },
+      { store_id: 7, q: -1, after: -1, reason: 'initial', employee_id: null },
+    ])
     expect(await all(`INSERT INTO businesses (name) VALUES ('Trois') RETURNING id`)).toEqual([{ id: 8 }])
     await expect(pool.query('DELETE FROM store_card_movements')).rejects.toThrow('append-only')
   })
