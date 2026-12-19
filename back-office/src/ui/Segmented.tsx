@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
 
 type SegmentedProps<T extends string> = {
   legend: string
@@ -10,8 +10,15 @@ type SegmentedProps<T extends string> = {
 /** A few choices side by side. Radio buttons underneath, so the arrow keys work. */
 export function Segmented<T extends string>({ legend, options, value, onChange }: SegmentedProps<T>) {
   const name = useId()
+  const box = useRef<HTMLFieldSetElement>(null)
+  // On a phone a long row scrolls sideways: bring the chosen one into sight, without moving the page.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the choice is read from the page, and only a new one matters
+  useEffect(() => {
+    const chosen = box.current?.querySelector<HTMLInputElement>('input:checked')?.parentElement
+    if (box.current && chosen) box.current.scrollLeft = chosen.offsetLeft - (box.current.clientWidth - chosen.offsetWidth) / 2
+  }, [value])
   return (
-    <fieldset className="flex w-fit min-w-0 max-w-full overflow-x-auto rounded-[10px] border border-border bg-surface p-1">
+    <fieldset ref={box} className="relative flex w-fit min-w-0 max-w-full overflow-x-auto rounded-[10px] border border-border bg-surface p-1">
       <legend className="sr-only">{legend}</legend>
       {options.map((option) => (
         <label

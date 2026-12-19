@@ -7,6 +7,7 @@ import { EmployeesPage } from './employees/EmployeesPage'
 import { AppShell } from './layout/AppShell'
 import { LoginPage } from './pages/LoginPage'
 import { PurchasesPage } from './purchases/PurchasesPage'
+import { ReportsPage } from './reports/ReportsPage'
 import { SettingsPage } from './settings/SettingsPage'
 import { StockPage } from './stock/StockPage'
 import { StoresPage } from './stores/StoresPage'
@@ -31,6 +32,7 @@ export const routes = [
       { index: true, element: <DashboardPage /> },
       // One route for a list and what is open beside it: the list keeps its place.
       { path: 'tickets/:id?', element: <TicketsPage /> },
+      { path: 'rapports', element: <ReportsPage /> },
       { path: 'articles/:id?', element: <ItemsPage /> },
       { path: 'stock/:section?/:id?', element: <StockPage /> },
       { path: 'fournisseurs/:section?/:id?', element: <PurchasesPage /> },

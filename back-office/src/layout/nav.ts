@@ -1,9 +1,10 @@
-import { Boxes, CreditCard, House, Package, ReceiptText, SlidersHorizontal, Store, Truck, Users } from 'lucide-react'
+import { Boxes, ChartColumn, CreditCard, House, Package, ReceiptText, SlidersHorizontal, Store, Truck, Users } from 'lucide-react'
 
 /** One entry per back-office screen; the sidebar and the mobile bar read the same list. */
 export const NAV = [
   { to: '/', label: 'Accueil', icon: House },
   { to: '/tickets', label: 'Tickets', icon: ReceiptText },
+  { to: '/rapports', label: 'Rapports', icon: ChartColumn },
   { to: '/articles', label: 'Articles', icon: Package },
   { to: '/stock', label: 'Stock', icon: Boxes },
   { to: '/fournisseurs', label: 'Fournisseurs', icon: Truck },

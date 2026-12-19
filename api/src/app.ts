@@ -10,6 +10,7 @@ import { employeesRouter } from './routes/employees.js'
 import { imagesRouter, publicImagesRouter } from './routes/images.js'
 import { purchasesRouter } from './routes/purchases.js'
 import { reportsRouter } from './routes/reports.js'
+import { salesReportsRouter } from './routes/sales-reports.js'
 import { settingsRouter } from './routes/settings.js'
 import { stockRouter } from './routes/stock.js'
 import { storeRouter } from './routes/store.js'
@@ -45,6 +46,7 @@ export function createApp() {
     storeTicketsRouter,
     storeCardsRouter,
     reportsRouter,
+    salesReportsRouter,
     intentsRouter,
   )
 

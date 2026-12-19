@@ -1,0 +1,121 @@
+import { randomUUID } from 'node:crypto'
+import request from 'supertest'
+import { afterAll, beforeEach, expect, it } from 'vitest'
+import { createApp } from '../src/app.js'
+import { migrate } from '../src/db/migrate.js'
+import { pool } from '../src/db/pool.js'
+import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_PASSWORD, seed } from '../src/db/seed.js'
+import { strangerShop } from './helpers.js'
+
+const app = createApp()
+const RICE = 1 // 750, cost 600
+const OIL = 2 // 450, cost 350
+let owner = ''
+let seller = ''
+let second = 0
+let today = ''
+
+const login = async (identifier: string) =>
+  (await request(app).post('/auth/login').send({ identifier, password: DEMO_PASSWORD })).body.token as string
+const call = (method: 'get' | 'post', path: string, token = owner, store = 1) =>
+  request(app)
+    [method](path)
+    .set({ Authorization: `Bearer ${token}`, 'X-Store-Id': String(store) })
+const sell = async (items: Array<{ productId: number; quantity: number }>, token = seller, store = 1) => {
+  const methods = (await call('get', '/payment-methods', token, store)).body.paymentMethods
+  const res = await call('post', '/tickets', token, store).send({
+    clientId: randomUUID(),
+    items,
+    payments: [{ methodId: methods.find((m: { kind: string }) => m.kind === 'cash').id, tenderedCents: 9_000_000 }],
+  })
+  expect(res.status).toBe(201)
+  return res.body.id as number
+}
+const report = async (query: object, token = owner) => {
+  const res = await call('get', '/reports/sales', token).query({ from: today, to: today, ...query })
+  expect(res.status).toBe(200)
+  return res.body
+}
+
+beforeEach(async () => {
+  await migrate()
+  await seed()
+  owner = await login(DEMO_OWNER_EMAIL)
+  seller = await login(DEMO_EMAIL)
+  second = (await call('post', '/stores').send({ name: 'Solèy Jacmel', address: '' })).body.id
+  today = (await pool.query(`SELECT to_char(now() AT TIME ZONE 'America/Port-au-Prince', 'YYYY-MM-DD') AS d`)).rows[0].d
+  // Seller: 2 rice + 1 oil, one rice brought back to the owner. Owner: 1 oil here, 1 rice in the other shop, 1 cancelled.
+  const first = await sell([
+    { productId: RICE, quantity: 2 },
+    { productId: OIL, quantity: 1 },
+  ])
+  await call('post', `/tickets/${first}/refund`).send({ clientId: randomUUID(), items: [{ productId: RICE, quantity: 1 }] })
+  await sell([{ productId: OIL, quantity: 1 }], owner)
+  await sell([{ productId: RICE, quantity: 1 }], owner, second)
+  const wrong = await sell([{ productId: RICE, quantity: 9 }], owner)
+  await call('post', `/tickets/${wrong}/cancel`).send({ reason: 'Erreur' })
+})
+afterAll(() => pool.end())
+
+it('cuts the same sales by item, with the refund taken away and the profit', async () => {
+  const { total, rows } = await report({ by: 'item' })
+  expect(rows).toMatchObject([
+    { key: OIL, quantity: 2, saleCount: 2, netCents: 90_000, costCents: 70_000, profitCents: 20_000 },
+    { key: RICE, quantity: 1, saleCount: 1, netCents: 75_000, costCents: 60_000, profitCents: 15_000 },
+  ])
+  expect(total).toMatchObject({ saleCount: 2, netCents: 165_000, profitCents: 35_000, uncostedCents: 0 })
+})
+
+it('gives the same total whichever way it is cut, for one shop or all of them', async () => {
+  for (const by of ['item', 'category', 'employee', 'store', 'day', 'hour', 'payment']) {
+    for (const [store, expected] of [
+      [undefined, 165_000],
+      [second, 75_000],
+      ['all', 240_000],
+    ] as const) {
+      const { total, rows } = await report({ by, ...(store && { store }) })
+      expect(total.netCents, `${by} ${store}`).toBe(expected)
+      expect(
+        rows.reduce((sum: number, r: { netCents: number }) => sum + r.netCents, 0),
+        `${by} ${store}`,
+      ).toBe(expected)
+    }
+  }
+})
+
+it('charges a refund to the person who sold, and computes the commission as their own report does', async () => {
+  const { rows } = await report({ by: 'employee' })
+  const mine = rows.find((r: { name: string }) => r.name === 'Vendeur Démo')
+  expect(mine).toMatchObject({ saleCount: 1, netCents: 120_000 })
+  const own = (await call('get', '/reports', seller).query({ from: today, to: today })).body
+  expect([mine.netCents, mine.commissionCents]).toEqual([own.totalCents, own.commissionCents])
+  expect((await report({ by: 'item', employeeId: mine.key })).total.netCents).toBe(120_000)
+})
+
+it('says how much of the sales has no known cost', async () => {
+  await pool.query('UPDATE products SET cost_cents = NULL WHERE id = $1', [OIL])
+  await sell([{ productId: OIL, quantity: 1 }])
+  const { total } = await report({ by: 'item' })
+  expect(total).toMatchObject({ netCents: 210_000, uncostedCents: 45_000, profitCents: 35_000 })
+})
+
+it('opens only the shops the person works in', async () => {
+  const other = await strangerShop()
+  expect((await call('get', '/reports/sales', seller).query({ by: 'item', from: today, to: today })).status).toBe(403)
+  expect((await call('get', '/reports/sales').query({ by: 'item', from: today, to: today, store: other.storeId })).status).toBe(403)
+  await pool.query(`UPDATE employees SET role = 'manager' WHERE email = $1`, [DEMO_EMAIL])
+  const manager = await login(DEMO_EMAIL)
+  expect((await report({ by: 'store', store: 'all' }, manager)).rows).toHaveLength(1)
+  expect((await call('get', '/reports/sales', manager).query({ by: 'item', from: today, to: today, store: second })).status).toBe(403)
+})
+
+it('exports what the screen shows', async () => {
+  const res = await call('get', '/reports/sales.csv').query({ by: 'employee', from: today, to: today })
+  expect(res.headers['content-disposition']).toContain(`ventes-par-vendeur-${today}-${today}.csv`)
+  const [header, first] = res.text.replace('\uFEFF', '').split('\r\n')
+  expect(header).toBe('Vendeur;Ventes;Total net HTG;Coût HTG;Bénéfice HTG;Ventes sans coût connu HTG;Commission HTG')
+  expect(first).toMatch(/^Vendeur Démo;1;1200,00;950,00;250,00;0,00;/)
+  expect((await call('get', '/reports/sales.csv').query({ by: 'category', from: today, to: today })).headers['content-disposition']).toContain(
+    'ventes-par-categorie-',
+  )
+})

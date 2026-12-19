@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { authOf, requireRole } from '../auth.js'
+import { cell, money, sendCsv } from '../csv.js'
 import { pool } from '../db/pool.js'
 import { HttpError } from '../http.js'
 import { periodDays, TIMEZONE } from '../period.js'
@@ -86,12 +87,6 @@ storeTicketsRouter.get('/store/tickets', requireRole('manager'), async (req, res
   })
 })
 
-/** One CSV cell. A leading = + - @ would run as a formula in a spreadsheet: a quote in front makes it text. */
-function cell(text: string): string {
-  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text
-  return /[;"\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
-}
-
 storeTicketsRouter.get('/store/tickets.csv', requireRole('manager'), async (req, res) => {
   const { storeId } = authOf(res.locals)
   const f = filters.required({ from: true, to: true }).parse(req.query)
@@ -106,12 +101,12 @@ storeTicketsRouter.get('/store/tickets.csv', requireRole('manager'), async (req,
      WHERE ${WHERE} ORDER BY t.created_at, t.id`,
     whereParams(storeId, f),
   )
-  const lines = rows.map((r) =>
-    [cell(r.code), r.day, r.time, r.type, cell(r.employee), cell(r.methods), (r.total / 100).toFixed(2).replace('.', ',')].join(';'),
+  sendCsv(
+    res,
+    `tickets-${f.from}-${f.to}.csv`,
+    ['Code', 'Date', 'Heure', 'Type', 'Vendeur', 'Paiement', 'Total HTG'],
+    rows.map((r) => [cell(r.code), r.day, r.time, r.type, cell(r.employee), cell(r.methods), money(r.total)]),
   )
-  // Semicolons, decimal commas and a BOM: what a French spreadsheet opens correctly with a double click.
-  res.attachment(`tickets-${f.from}-${f.to}.csv`).type('text/csv')
-  res.send(`\uFEFF${['Code;Date;Heure;Type;Vendeur;Paiement;Total HTG', ...lines, ''].join('\r\n')}`)
 })
 
 storeTicketsRouter.get('/tickets/:id', requireRole('manager'), async (req, res) => {
