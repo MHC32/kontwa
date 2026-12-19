@@ -21,7 +21,7 @@ function setup(change: () => Response = () => reply({})) {
       return change()
     }
     if (url === '/api/settings/receipt') return reply({ footer })
-    if (url === '/api/settings/cards') return reply({ pinFromCents: 100_000, pinlessMaxCents: 200_000 })
+    if (url === '/api/settings/cards') return reply({ design: 'soley', pinFromCents: 100_000, pinlessMaxCents: 200_000 })
     if (url === '/api/store/payment-methods') return reply({ paymentMethods: METHODS })
     return reply({ id: 1, fullName: 'Moi', role: 'owner', email: null, store })
   })
@@ -109,7 +109,8 @@ it('explains when the PIN of a card is asked, then saves the owner’s limits', 
   expect(screen.getByText(/dépassent 2.000,00 HTG depuis le dernier PIN/)).toBeInTheDocument()
   await user.clear(from)
   await user.type(from, '0')
+  await user.click(screen.getByRole('radio', { name: 'Madras' }))
   expect(screen.getByText('Le PIN est demandé à chaque paiement.')).toBeInTheDocument()
   await user.click(within(screen.getByRole('region', { name: 'Cartes des clients' })).getByRole('button', { name: 'Enregistrer' }))
-  expect(changes()).toEqual([{ call: 'PUT /api/settings/cards', body: { pinFromCents: 0, pinlessMaxCents: 200_000 } }])
+  expect(changes()).toEqual([{ call: 'PUT /api/settings/cards', body: { design: 'madras', pinFromCents: 0, pinlessMaxCents: 200_000 } }])
 })

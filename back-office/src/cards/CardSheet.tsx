@@ -2,13 +2,16 @@ import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { PIN_INPUT } from '../employees/AccessDialogs'
-import { formatAmount, formatDateTime } from '../lib/format'
+import { formatAmount, formatDateTime, formatHtg } from '../lib/format'
 import { toast } from '../lib/toast'
+import { useCardRules } from '../settings/settings'
 import { Button, linkClass } from '../ui/Button'
 import { Field, fieldClass } from '../ui/fields'
 import { Alert, Loading } from '../ui/messages'
 import { Sheet, SheetForm } from '../ui/Sheet'
 import { type CardEvent, lookupCard, type Movement, type NewChip, useCard, useCreateCard } from './cards'
+import { DesignPicker } from './DesignPicker'
+import { DEFAULT_DESIGN, type DesignId } from './designs'
 import { BlockDialog, CancelTopUpDialog, ReplaceDialog, TopUpDialog } from './dialogs'
 import { PlasticCard } from './PlasticCard'
 import { ReadCard, WriteCard } from './TapZone'
@@ -16,12 +19,15 @@ import { ReadCard, WriteCard } from './TapZone'
 export function NewCardSheet({ onClose }: { onClose: () => void }) {
   const [holderName, setHolderName] = useState('')
   const [pin, setPin] = useState('')
+  const [chosen, setChosen] = useState<DesignId>() // none: the API prints the store's own
+  const rules = useCardRules()
+  const design = chosen ?? rules.data?.design ?? DEFAULT_DESIGN
   const create = useCreateCard()
   if (create.data) return <WriteSheet chip={create.data} onClose={onClose} />
   return (
     <Sheet title="Nouvelle carte" onClose={onClose} top={<p className="mt-1 text-on-soft">Une carte vide, à recharger ensuite.</p>}>
       <SheetForm
-        onSubmit={() => !create.isPending && create.mutate({ holderName: holderName.trim(), pin })}
+        onSubmit={() => !create.isPending && create.mutate({ holderName: holderName.trim(), pin, design: chosen })}
         footer={
           <Button type="submit" variant="main" pending={create.isPending} className="flex-1">
             Créer la carte
@@ -29,12 +35,16 @@ export function NewCardSheet({ onClose }: { onClose: () => void }) {
         }
       >
         {create.error && <Alert>{create.error.message}</Alert>}
+        <PlasticCard
+          card={{ holderName: holderName || 'Nom du client', cardNumber: '9509••••••••', customerNumber: null, design, status: 'active' }}
+        />
         <Field label="Nom du client">
           <input required maxLength={60} value={holderName} onChange={(e) => setHolderName(e.target.value)} className={fieldClass} />
         </Field>
         <Field label="PIN de la carte (4 chiffres)" hint="Choisi par le client. Demandé pour les gros montants.">
           <input {...PIN_INPUT} required value={pin} onChange={(e) => setPin(e.target.value)} className={fieldClass} />
         </Field>
+        <DesignPicker legend="Style de la carte" value={design} onChange={setChosen} />
       </SheetForm>
     </Sheet>
   )
@@ -92,6 +102,10 @@ export function CardSheet({ id, onClose }: { id: string; onClose: () => void }) 
     <Sheet title={card.data.holderName} onClose={onClose}>
       <div className="flex flex-col gap-6 px-7 py-6">
         <PlasticCard card={card.data} />
+        <p>
+          <span className="block text-muted">Solde</span>
+          <strong className="font-display text-[2rem] tabular-nums leading-tight">{formatHtg(card.data.balanceCents)}</strong>
+        </p>
         <div className="flex flex-wrap gap-3 *:flex-1">
           {!blocked && (
             <Button variant="main" onClick={() => setDialog('top-up')}>

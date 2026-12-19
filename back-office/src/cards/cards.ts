@@ -1,7 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
+import type { DesignId } from './designs'
 
-export type StoreCard = { id: number; holderName: string; balanceCents: number; status: 'active' | 'blocked'; createdAt: string }
+export type StoreCard = {
+  id: number
+  holderName: string
+  cardNumber: string // printed on the card; it cannot pay, only the code on the chip can
+  customerNumber: number
+  design: DesignId
+  balanceCents: number
+  status: 'active' | 'blocked'
+  createdAt: string
+}
 export type Movement = {
   id: number
   kind: 'top_up' | 'top_up_reversal' | 'payment' | 'refund' | 'cancel'
@@ -41,7 +51,7 @@ function useCardChange<T, R>(call: (input: T) => Promise<R>, alsoStale: string[]
 }
 
 export const useCreateCard = () =>
-  useCardChange((body: { holderName: string; pin: string }) => api<NewChip>('/store-cards', { method: 'POST', body }))
+  useCardChange((body: { holderName: string; pin: string; design?: DesignId }) => api<NewChip>('/store-cards', { method: 'POST', body }))
 
 export const useTopUp = (id: number) =>
   useCardChange((body: { clientId: string; amountCents: number; methodId: number }) =>

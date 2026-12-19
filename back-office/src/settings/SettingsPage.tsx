@@ -117,7 +117,7 @@ function Settings({ store, savedFooter }: { store: Store; savedFooter: string })
         <PaymentMethods methods={methods.data?.paymentMethods} error={methods.error} />
       </Setting>
 
-      <Setting title="Cartes des clients" help="Quand le client doit taper le PIN de sa carte.">
+      <Setting title="Cartes des clients" help="Leur style, et quand le client doit taper son PIN.">
         <CardRulesForm />
       </Setting>
 

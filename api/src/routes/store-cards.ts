@@ -4,6 +4,7 @@ import { authOf, requireRole } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 import {
+  cardDesignSchema,
   cardNotFound,
   cardPinHmac,
   cardTokenSchema,
@@ -16,10 +17,11 @@ import {
 
 export const storeCardsRouter = Router()
 
-const COLUMNS = 'id, holder_name AS "holderName", balance_cents AS "balanceCents", status, created_at AS "createdAt"'
+const COLUMNS = `id, holder_name AS "holderName", card_number AS "cardNumber", customer_number AS "customerNumber", design,
+  balance_cents AS "balanceCents", status, created_at AS "createdAt"`
 const idOf = (params: Record<string, unknown>) => z.coerce.number().int().positive().parse(params.id)
 
-const createBody = z.object({ holderName: z.string().trim().min(1).max(60) })
+const createBody = z.object({ holderName: z.string().trim().min(1).max(60), design: cardDesignSchema.optional() })
 const reasonBody = z.object({ reason: z.string().trim().min(1).max(200) })
 const topUpBody = z.object({
   clientId: z.uuid(),
@@ -70,14 +72,18 @@ storeCardsRouter.get('/store-cards/:id', requireRole('manager'), async (req, res
 // The code is returned once, to be written on the chip; afterwards only its hash exists.
 storeCardsRouter.post('/store-cards', requireRole('manager'), async (req, res) => {
   const { storeId, employeeId } = authOf(res.locals)
-  const { holderName } = createBody.parse(req.body)
+  const { holderName, design } = createBody.parse(req.body)
   const pin = parseNewPin(req.body)
   const token = newCardToken()
   const tokenHash = hashCardToken(token)
   const card = await withTransaction(async (db) => {
+    // Two cards created at the same moment wait for each other here, so they never take the same customer number.
+    await db.query('SELECT 1 FROM stores WHERE id = $1 FOR NO KEY UPDATE', [storeId])
     const { rows } = await db.query<{ id: number }>(
-      `INSERT INTO store_cards (store_id, token_hash, holder_name, pin_hmac) VALUES ($1, $2, $3, $4) RETURNING ${COLUMNS}`,
-      [storeId, tokenHash, holderName, cardPinHmac(tokenHash, pin)],
+      `INSERT INTO store_cards (store_id, token_hash, holder_name, pin_hmac, design, customer_number)
+       VALUES ($1, $2, $3, $4, coalesce($5, (SELECT card_design FROM stores WHERE id = $1)),
+               (SELECT coalesce(max(customer_number), 0) + 1 FROM store_cards WHERE store_id = $1)) RETURNING ${COLUMNS}`,
+      [storeId, tokenHash, holderName, cardPinHmac(tokenHash, pin), design ?? null],
     )
     await db.query(`INSERT INTO store_card_events (card_id, kind, employee_id) VALUES ($1, 'created', $2)`, [rows[0]!.id, employeeId])
     return rows[0]
@@ -155,7 +161,8 @@ storeCardsRouter.post('/store-cards/:id/replace', requireRole('manager'), async 
   const pin = parseNewPin(req.body)
   const token = newCardToken()
   const tokenHash = hashCardToken(token)
-  const set = `token_hash = $3, pin_hmac = $4, pin_failures = 0, pinless_cents = 0, status = 'active'`
+  // A new plastic card, so a new printed number: the lost one can be told apart if it comes back.
+  const set = `card_number = DEFAULT, token_hash = $3, pin_hmac = $4, pin_failures = 0, pinless_cents = 0, status = 'active'`
   const card = await changeCard(idOf(req.params), storeId, employeeId, 'replaced', reason, set, [tokenHash, cardPinHmac(tokenHash, pin)])
   res.json({ ...card, token })
 })

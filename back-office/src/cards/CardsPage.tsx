@@ -1,6 +1,6 @@
 import { Nfc, Plus, ScanLine } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { formatWhole, plural } from '../lib/format'
+import { formatHtg, formatWhole, plural } from '../lib/format'
 import { buttonClass } from '../ui/Button'
 import { Alert, Empty, Loading } from '../ui/messages'
 import { PageHeader } from '../ui/PageHeader'
@@ -80,6 +80,10 @@ export function CardsPage() {
                   className="block rounded-[18px] transition-transform hover:-translate-y-[5px]"
                 >
                   <PlasticCard card={card} />
+                  <span className="mt-3 flex items-baseline justify-between gap-3 px-1">
+                    <span className="text-muted">Solde</span>
+                    <strong className="shrink-0 font-display text-lg tabular-nums">{formatHtg(card.balanceCents)}</strong>
+                  </span>
                 </Link>
               </li>
             ))}

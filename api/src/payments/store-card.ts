@@ -8,6 +8,9 @@ import { HttpError } from '../http.js'
 
 // The rules and the attacks they answer are in api/STORE_CARDS.md.
 
+/** The card collection. The database checks the same list, and the back-office draws it. */
+export const cardDesignSchema = z.enum(['auvan', 'gwo-k', 'soley', 'panyen', 'madras', 'taptap', 'lanme', 'bannann'])
+
 export const MAX_BALANCE_CENTS = 5_000_000 // 50 000 HTG
 const MAX_PIN_FAILURES = 5
 

@@ -156,10 +156,10 @@ describe('small payments that add up', () => {
       request(app)
         .put('/settings/cards')
         .set({ Authorization: `Bearer ${token}` })
-        .send({ pinFromCents: 0, pinlessMaxCents: 0 })
+        .send({ design: 'soley', pinFromCents: 0, pinlessMaxCents: 0 })
     await pool.query(`UPDATE employees SET role = 'manager' WHERE email = $1`, [DEMO_EMAIL])
     expect((await put(seller)).status).toBe(403)
-    expect((await put(owner)).body).toEqual({ pinFromCents: 0, pinlessMaxCents: 0 })
+    expect((await put(owner)).body).toEqual({ design: 'soley', pinFromCents: 0, pinlessMaxCents: 0 })
     expect((await pay(card.token)).body.error.code).toBe('card_pin_required')
   })
 })
@@ -305,6 +305,34 @@ describe('managing cards', () => {
     expect((await pay(card.token)).body.error.code).toBe('card_not_found')
     expect((await pay(fresh.token, BIG, '8765')).status).toBe(201)
     expect(await balanceOf(card.id)).toBe(50_000)
+  })
+
+  it('numbers the customers of each shop, even created together, and prints a new card number on a replacement', async () => {
+    const made = await Promise.all(['A', 'B', 'C'].map((holderName) => post('/store-cards', { holderName, pin: '4321' })))
+    expect(made.map((r) => r.status)).toEqual([201, 201, 201])
+    const numbers = made.map((r) => r.body.customerNumber as number).sort((a, b) => a - b)
+    expect(numbers).toEqual([numbers[0], numbers[0]! + 1, numbers[0]! + 2])
+    const first = made[0]!.body
+    expect(first.cardNumber).toMatch(/^9509\d{8}$/)
+    const fresh = (await post(`/store-cards/${first.id}/replace`, { pin: '8765', reason: 'Perdue' })).body
+    expect(fresh.customerNumber).toBe(first.customerNumber)
+    expect(fresh.cardNumber).not.toBe(first.cardNumber)
+    // The printed number is no secret, so it must not open the card.
+    expect((await post('/store-cards/lookup', { token: fresh.cardNumber })).status).not.toBe(200)
+  })
+
+  it('prints the design of the store unless another is chosen, and never repaints a card already made', async () => {
+    const create = async (body: object = {}) => (await post('/store-cards', { holderName: 'A', pin: '4321', ...body })).body
+    const before = await create()
+    expect(before.design).toBe('soley')
+    await pool.query(`UPDATE stores SET card_design = 'madras'`)
+    expect((await create()).design).toBe('madras')
+    expect((await create({ design: 'lanme' })).design).toBe('lanme')
+    const read = await request(app)
+      .get(`/store-cards/${before.id}`)
+      .set({ Authorization: `Bearer ${owner}` })
+    expect(read.body.design).toBe('soley')
+    expect((await post('/store-cards', { holderName: 'A', pin: '4321', design: 'visa' })).status).toBe(400)
   })
 
   it('lists the cards and what the shop owes their holders, blocked ones included', async () => {

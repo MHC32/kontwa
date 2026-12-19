@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { useMe } from '../auth/session'
+import { DesignPicker } from '../cards/DesignPicker'
+import { PlasticCard } from '../cards/PlasticCard'
 import { centsToText, formatHtg, parseDecimal } from '../lib/format'
 import { toast } from '../lib/toast'
 import { Button } from '../ui/Button'
@@ -7,7 +9,7 @@ import { Field, fieldClass } from '../ui/fields'
 import { Alert, Loading } from '../ui/messages'
 import { type CardRules, useCardRules, useSaveCardRules } from './settings'
 
-/** When the customer's PIN is asked. Only the owner changes it: these limits also protect customers from the staff. */
+/** The look of the store's cards, and when the customer's PIN is asked. Only the owner changes them. */
 export function CardRulesForm() {
   const rules = useCardRules()
   if (rules.error) return <Alert>{rules.error.message}</Alert>
@@ -22,21 +24,28 @@ function explain(pinFromCents: number | null, pinlessMaxCents: number | null) {
 
 function RulesForm({ saved }: { saved: CardRules }) {
   const owner = useMe().data?.role === 'owner'
+  const [design, setDesign] = useState(saved.design)
   const [from, setFrom] = useState(centsToText(saved.pinFromCents))
   const [total, setTotal] = useState(centsToText(saved.pinlessMaxCents))
   const save = useSaveCardRules()
   const pinFromCents = parseDecimal(from, 2)
   const pinlessMaxCents = parseDecimal(total, 2)
   const valid = pinFromCents !== null && pinlessMaxCents !== null
-  const changed = pinFromCents !== saved.pinFromCents || pinlessMaxCents !== saved.pinlessMaxCents
+  const changed = design !== saved.design || pinFromCents !== saved.pinFromCents || pinlessMaxCents !== saved.pinlessMaxCents
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault()
-        if (valid && !save.isPending) save.mutate({ pinFromCents, pinlessMaxCents }, { onSuccess: () => toast('Règles du PIN enregistrées') })
+        if (valid && !save.isPending)
+          save.mutate({ design, pinFromCents, pinlessMaxCents }, { onSuccess: () => toast('Cartes des clients enregistrées') })
       }}
       className="grid gap-5"
     >
+      <fieldset disabled={!owner} className="grid gap-5">
+        <PlasticCard card={{ holderName: 'Nom du client', cardNumber: '950900000000', customerNumber: 1, design, status: 'active' }} />
+        <DesignPicker legend="Style des nouvelles cartes" value={design} onChange={setDesign} />
+        <p className="text-muted">Les cartes déjà données à vos clients gardent leur style.</p>
+      </fieldset>
       <fieldset disabled={!owner} className="grid gap-5 sm:grid-cols-2">
         <Field label="PIN dès un achat de (HTG)">
           <input inputMode="decimal" required value={from} onChange={(e) => setFrom(e.target.value)} className={fieldClass} />
@@ -52,7 +61,7 @@ function RulesForm({ saved }: { saved: CardRules }) {
           Enregistrer
         </Button>
       ) : (
-        <p className="text-muted">Seul le propriétaire peut changer ces montants.</p>
+        <p className="text-muted">Seul le propriétaire peut changer ces réglages.</p>
       )}
     </form>
   )

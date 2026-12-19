@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -7,7 +7,16 @@ import { CardsPage } from './CardsPage'
 import type { CardSale, StoreCard } from './cards'
 import { pocketCards, putInPocket } from './reader'
 
-const CARD: StoreCard = { id: 7, holderName: 'Nadia Essai', balanceCents: 200_000, status: 'active', createdAt: '2026-12-19T12:00:00Z' }
+const CARD: StoreCard = {
+  id: 7,
+  holderName: 'Nadia Essai',
+  cardNumber: '950948217730',
+  customerNumber: 12,
+  design: 'soley',
+  balanceCents: 200_000,
+  status: 'active',
+  createdAt: '2026-12-19T12:00:00Z',
+}
 const TOP_UP = {
   id: 31,
   kind: 'top_up',
@@ -27,6 +36,7 @@ function setup(path: string, change: (url: string, body: CardSale) => Response =
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== 'GET') return change(url, init.body ? JSON.parse(String(init.body)) : undefined)
     if (url === '/api/me') return reply({ id: 1, fullName: 'Moi', role: 'owner', store: { id: 1, name: 'Boutik', address: null, logoId: null } })
+    if (url === '/api/settings/cards') return reply({ design: 'taptap', pinFromCents: 100_000, pinlessMaxCents: 200_000 })
     if (url === '/api/store-cards') return reply({ cards: [CARD, { ...CARD, id: 8, holderName: 'Perdue', status: 'blocked' }], owedCents: 400_000 })
     if (url === '/api/store-cards/7')
       return reply({
@@ -68,6 +78,8 @@ it('shows the active cards and what the shop owes, the blocked ones behind the t
   const { user } = setup('/cartes')
   expect(await screen.findByRole('link', { name: /Nadia Essai/ })).toHaveAttribute('href', '/cartes/7')
   expect(screen.getByText(/4.000 HTG sur les cartes/)).toBeInTheDocument()
+  expect(screen.getByText('9509 4821 7730')).toBeInTheDocument()
+  expect(screen.getByText('Client nº 12')).toBeInTheDocument()
   expect(screen.queryByText('Perdue')).not.toBeInTheDocument()
   await user.click(screen.getByRole('radio', { name: /Bloquées 1/ }))
   expect(screen.getByText('Perdue')).toBeInTheDocument()
@@ -77,9 +89,11 @@ it('creates a card, then writes its code on a simulated chip', async () => {
   const { user, changes } = setup('/cartes/nouvelle', () => reply({ ...CARD, balanceCents: 0, token: 'code-de-la-puce' }, 201))
   await user.type(await screen.findByLabelText('Nom du client'), 'Nadia Essai')
   await user.type(screen.getByLabelText(/PIN de la carte/), '4321')
+  await waitFor(() => expect(screen.getByRole('radio', { name: 'Taptap' })).toBeChecked()) // the store's own
+  await user.click(screen.getByRole('radio', { name: 'Lanmè' }))
   await user.click(screen.getByRole('button', { name: 'Créer la carte' }))
   await user.click(await screen.findByRole('button', { name: 'Poser une carte vierge' }))
-  expect(changes()).toEqual([{ url: '/api/store-cards', body: { holderName: 'Nadia Essai', pin: '4321' } }])
+  expect(changes()).toEqual([{ url: '/api/store-cards', body: { holderName: 'Nadia Essai', pin: '4321', design: 'lanme' } }])
   expect(pocketCards()).toEqual([{ token: 'code-de-la-puce', label: 'Nadia Essai' }])
 })
 

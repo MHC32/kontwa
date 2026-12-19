@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { DesignId } from '../cards/designs'
 import { api } from '../lib/api'
 import type { RoundingRule } from '../lib/format'
 import { type ImageChange, saveImage } from '../lib/image'
@@ -26,7 +27,7 @@ export const useUpdateMethod = (id: number) =>
 
 export const useSaveReceipt = () => useSettingsChange('receipt', (footer: string) => api('/settings/receipt', { method: 'PUT', body: { footer } }))
 
-export type CardRules = { pinFromCents: number; pinlessMaxCents: number }
+export type CardRules = { design: DesignId; pinFromCents: number; pinlessMaxCents: number }
 export const useCardRules = () => useQuery({ queryKey: ['card-rules'], queryFn: () => api<CardRules>('/settings/cards') })
 export const useSaveCardRules = () => useSettingsChange('card-rules', (body: CardRules) => api('/settings/cards', { method: 'PUT', body }))
 
