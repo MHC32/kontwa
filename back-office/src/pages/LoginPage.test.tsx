@@ -17,6 +17,7 @@ const OWNER = {
   role: 'owner',
   email: 'patron@kontwa.app',
   store: { id: 1, name: 'Boutique Démo', address: null, logoId: null },
+  stores: [],
 }
 
 /** A fake API: /me answers 401 until the session is opened, as the real cookie flow does. */

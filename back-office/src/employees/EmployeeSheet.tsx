@@ -3,7 +3,7 @@ import { type Me, ROLE_LABEL, type Role, useMe } from '../auth/session'
 import { parseDecimal } from '../lib/format'
 import { toast } from '../lib/toast'
 import { Button } from '../ui/Button'
-import { Field, fieldClass } from '../ui/fields'
+import { Check, Field, fieldClass } from '../ui/fields'
 import { Alert, Loading } from '../ui/messages'
 import { Sheet, SheetForm } from '../ui/Sheet'
 import { DeactivateDialog, PASSWORD_INPUT, PasswordDialog, PIN_INPUT, PinDialog } from './AccessDialogs'
@@ -36,6 +36,7 @@ function EmployeeForm({ employee, me, onClose }: { employee: Employee | undefine
     commission: String(employee?.commissionRate ?? 0).replace('.', ','),
     password: '',
     pin: '',
+    storeIds: employee?.storeIds ?? [me.store.id],
   })
   const set = (change: Partial<typeof form>) => setForm({ ...form, ...change })
   const [dialog, setDialog] = useState<'pin' | 'password' | 'deactivate' | null>(null)
@@ -47,6 +48,7 @@ function EmployeeForm({ employee, me, onClose }: { employee: Employee | undefine
   const editable = employee?.editable ?? true
   // The API has the last word; this only avoids offering what it would refuse.
   const roles: Role[] = own || !editable ? [form.role] : me.role === 'owner' ? ['seller', 'manager'] : ['seller']
+  const chooseStores = me.stores.length > 1 && form.role !== 'owner'
   const firstAccess = form.role !== 'seller' && !employee?.hasPassword
 
   const done = (message: string) => {
@@ -63,6 +65,7 @@ function EmployeeForm({ employee, me, onClose }: { employee: Employee | undefine
         phone: form.phone.trim() || null,
         commissionRate: (parseDecimal(form.commission, 2) ?? 0) / 100,
         password: firstAccess ? form.password : null,
+        ...(chooseStores && { storeIds: me.stores.map((s) => s.id).filter((id) => form.storeIds.includes(id)) }),
         ...(employee ? {} : { pin: form.pin || null }),
       },
       { onSuccess: () => done(employee ? 'Fiche enregistrée' : 'Employé créé') },
@@ -131,6 +134,19 @@ function EmployeeForm({ employee, me, onClose }: { employee: Employee | undefine
             )}
           </div>
           <p className="text-muted">{ROLE_HELP[form.role]}</p>
+          {chooseStores && (
+            <fieldset className="grid gap-3">
+              <legend className="mb-2.5 font-semibold">Travaille à</legend>
+              {me.stores.map((s) => (
+                <Check
+                  key={s.id}
+                  label={s.name}
+                  checked={form.storeIds.includes(s.id)}
+                  onChange={(on) => set({ storeIds: on ? [...form.storeIds, s.id] : form.storeIds.filter((id) => id !== s.id) })}
+                />
+              ))}
+            </fieldset>
+          )}
           {employee?.role === 'manager' && form.role === 'seller' && (
             <p className="rounded-[10px] bg-warning-soft px-4 py-3 font-semibold text-warning">
               Son accès au back-office s’arrêtera et son mot de passe sera effacé.

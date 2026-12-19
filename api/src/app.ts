@@ -13,6 +13,7 @@ import { settingsRouter } from './routes/settings.js'
 import { storeRouter } from './routes/store.js'
 import { storeCardsRouter } from './routes/store-cards.js'
 import { storeTicketsRouter } from './routes/store-tickets.js'
+import { storesRouter } from './routes/stores.js'
 import { ticketsRouter } from './routes/tickets.js'
 
 export function createApp() {
@@ -31,6 +32,7 @@ export function createApp() {
   app.use(
     requireAuth,
     storeRouter,
+    storesRouter,
     imagesRouter,
     settingsRouter,
     employeesRouter,

@@ -23,23 +23,23 @@ function imageType(data: Buffer): string | null {
 }
 
 const TARGETS = {
-  photo: { table: 'products', column: 'photo_id', store: 'store_id', notFound: 'Article introuvable' },
-  logo: { table: 'stores', column: 'logo_id', store: 'id', notFound: 'Magasin introuvable' },
+  photo: { table: 'products', column: 'photo_id', notFound: 'Article introuvable' },
+  logo: { table: 'stores', column: 'logo_id', notFound: 'Magasin introuvable' },
 } as const
 
 /** Puts an image in place of the current one, or removes it with null. The old one is deleted: nothing else points to it. */
-export async function setImage(target: keyof typeof TARGETS, id: number, storeId: number, data: Buffer | null): Promise<string | null> {
+export async function setImage(target: keyof typeof TARGETS, id: number, businessId: number, data: Buffer | null): Promise<string | null> {
   const type = data && imageType(data)
   if (data && !type) throw new HttpError(415, 'image_type', 'Choisissez une image PNG, JPG ou WebP')
-  const { table, column, store, notFound } = TARGETS[target]
+  const { table, column, notFound } = TARGETS[target]
   return withTransaction(async (db) => {
-    const { rows } = await db.query<{ old: string | null }>(`SELECT ${column} AS old FROM ${table} WHERE id = $1 AND ${store} = $2 FOR UPDATE`, [
+    const { rows } = await db.query<{ old: string | null }>(`SELECT ${column} AS old FROM ${table} WHERE id = $1 AND business_id = $2 FOR UPDATE`, [
       id,
-      storeId,
+      businessId,
     ])
     if (!rows[0]) throw new HttpError(404, 'not_found', notFound)
     const added = data
-      ? await db.query<{ id: string }>('INSERT INTO images (store_id, type, data) VALUES ($1, $2, $3) RETURNING id', [storeId, type, data])
+      ? await db.query<{ id: string }>('INSERT INTO images (business_id, type, data) VALUES ($1, $2, $3) RETURNING id', [businessId, type, data])
       : null
     const imageId = added?.rows[0]?.id ?? null
     await db.query(`UPDATE ${table} SET ${column} = $2 WHERE id = $1`, [id, imageId])
@@ -54,21 +54,21 @@ const bytes = (body: unknown) => (Buffer.isBuffer(body) ? body : Buffer.alloc(0)
 const productId = (text: unknown) => z.coerce.number().int().positive().parse(text)
 
 imagesRouter.put('/store/products/:id/photo', requireRole('manager'), readFile, async (req, res) => {
-  res.json({ photoId: await setImage('photo', productId(req.params.id), authOf(res.locals).storeId, bytes(req.body)) })
+  res.json({ photoId: await setImage('photo', productId(req.params.id), authOf(res.locals).businessId, bytes(req.body)) })
 })
 
 imagesRouter.delete('/store/products/:id/photo', requireRole('manager'), async (req, res) => {
-  await setImage('photo', productId(req.params.id), authOf(res.locals).storeId, null)
+  await setImage('photo', productId(req.params.id), authOf(res.locals).businessId, null)
   res.status(204).end()
 })
 
 imagesRouter.put('/settings/store/logo', requireRole('manager'), readFile, async (req, res) => {
-  const { storeId } = authOf(res.locals)
-  res.json({ logoId: await setImage('logo', storeId, storeId, bytes(req.body)) })
+  const { businessId, storeId } = authOf(res.locals)
+  res.json({ logoId: await setImage('logo', storeId, businessId, bytes(req.body)) })
 })
 
 imagesRouter.delete('/settings/store/logo', requireRole('manager'), async (_req, res) => {
-  const { storeId } = authOf(res.locals)
-  await setImage('logo', storeId, storeId, null)
+  const { businessId, storeId } = authOf(res.locals)
+  await setImage('logo', storeId, businessId, null)
   res.status(204).end()
 })

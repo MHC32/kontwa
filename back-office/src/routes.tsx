@@ -7,6 +7,7 @@ import { EmployeesPage } from './employees/EmployeesPage'
 import { AppShell } from './layout/AppShell'
 import { LoginPage } from './pages/LoginPage'
 import { SettingsPage } from './settings/SettingsPage'
+import { StoresPage } from './stores/StoresPage'
 import { TicketsPage } from './tickets/TicketsPage'
 import { Loading } from './ui/messages'
 
@@ -31,6 +32,7 @@ export const routes = [
       { path: 'articles/:id?', element: <ItemsPage /> },
       { path: 'cartes/:id?', element: <CardsPage /> },
       { path: 'employes/:id?', element: <EmployeesPage /> },
+      { path: 'magasins', element: <StoresPage /> },
       { path: 'reglages', element: <SettingsPage /> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],

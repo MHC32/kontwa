@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '../lib/api'
+import { openStore, setOpenStore } from '../lib/open-store'
 
 export type Role = 'owner' | 'manager' | 'seller'
 export const ROLE_LABEL: Record<Role, string> = { owner: 'Propriétaire', manager: 'Gestionnaire', seller: 'Vendeur' }
@@ -11,7 +12,8 @@ export type Me = {
   fullName: string
   role: Role
   email: string | null
-  store: Store
+  store: Store // the open one
+  stores: Array<Pick<Store, 'id' | 'name' | 'logoId'>> // every shop this person may open
 }
 
 export const ME = ['me'] as const
@@ -24,6 +26,11 @@ export function useMe() {
       try {
         return await api<Me>('/me')
       } catch (error) {
+        // Someone else signed in on this device, or the shop was taken away: back to the person's own shop.
+        if (error instanceof ApiError && error.code === 'store_forbidden' && openStore() !== null) {
+          setOpenStore(null)
+          return await api<Me>('/me')
+        }
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) return null
         throw error
       }

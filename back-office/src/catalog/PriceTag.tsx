@@ -3,7 +3,7 @@ import { ProductPhoto } from '../ui/pictures'
 import { StockGauge } from '../ui/StockGauge'
 import type { ItemRow } from './catalog'
 
-export type Tag = Pick<ItemRow, 'name' | 'priceCents' | 'soldBy' | 'trackStock' | 'stock' | 'lowStockAt' | 'low'> & { photo: string | null }
+export type Tag = Pick<ItemRow, 'name' | 'priceCents' | 'soldBy' | 'trackStock' | 'stock' | 'lowStockAt' | 'low'> & { photo: string | null; available?: boolean }
 
 /** The label under a product on a shop's shelf. It changes colour when the product has to be ordered. */
 export function PriceTag({ tag, className = '' }: { tag: Tag; className?: string }) {
@@ -30,7 +30,9 @@ export function PriceTag({ tag, className = '' }: { tag: Tag; className?: string
         )}
       </span>
       <span className={`mt-1.5 text-sm ${low ? '' : 'text-muted'}`}>
-        {tag.trackStock ? (
+        {tag.available === false ? (
+          'Pas vendu dans ce magasin'
+        ) : tag.trackStock ? (
           <>
             <span className="mb-1.5 block">
               <StockGauge stock={stock} lowStockAt={lowStockAt} onTag={low ? 'low' : 'calm'} />

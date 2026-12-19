@@ -5,6 +5,7 @@ import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
 import { DEMO_OWNER_EMAIL, DEMO_OWNER_PIN, DEMO_PASSWORD, DEMO_SELLER_PIN, seed } from '../src/db/seed.js'
 import { pinHmac } from '../src/pin.js'
+import { strangerShop } from './helpers.js'
 
 const app = createApp()
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` })
@@ -101,11 +102,12 @@ describe('setting a PIN', () => {
   })
 
   it('allows the same PIN in another store', async () => {
-    const other = (await pool.query<{ id: number }>(`INSERT INTO stores (name) VALUES ('Autre boutique') RETURNING id`)).rows[0]!.id
-    await pool.query(`INSERT INTO employees (store_id, full_name, phone, password_hash, pin_hmac) VALUES ($1, 'Autre', '+50900000099', 'x', $2)`, [
-      other,
-      pinHmac(other, DEMO_OWNER_PIN),
-    ])
+    const { businessId, storeId: other } = await strangerShop()
+    await pool.query(
+      `WITH e AS (INSERT INTO employees (business_id, store_id, full_name, pin_hmac) VALUES ($1, $2, 'Autre', $3) RETURNING id)
+       INSERT INTO employee_stores (employee_id, store_id) SELECT id, $2 FROM e`,
+      [businessId, other, pinHmac(businessId, DEMO_OWNER_PIN)],
+    )
     expect((await pinLogin(DEMO_OWNER_PIN)).body.employee.role).toBe('owner')
     expect((await pinLogin(DEMO_OWNER_PIN, other)).status).toBe(200)
   })

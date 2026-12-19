@@ -38,11 +38,11 @@ export type Tap = { cardId: number; tokenHash: string; pinChecked: boolean }
  * Finds the tapped card and checks the PIN if one was typed. Runs before the sale's transaction:
  * a failed try must stay counted even though the sale is rolled back.
  */
-export async function readTap(storeId: number, token: string, pin: string | undefined): Promise<Tap> {
+export async function readTap(businessId: number, token: string, pin: string | undefined): Promise<Tap> {
   const tokenHash = hashCardToken(token)
   const { rows } = await pool.query<{ id: number; pin_hmac: string; status: string }>(
-    'SELECT id, pin_hmac, status FROM store_cards WHERE store_id = $1 AND token_hash = $2',
-    [storeId, tokenHash],
+    'SELECT id, pin_hmac, status FROM store_cards WHERE business_id = $1 AND token_hash = $2',
+    [businessId, tokenHash],
   )
   const card = rows[0]
   if (!card) throw cardNotFound()
@@ -68,11 +68,11 @@ export async function readTap(storeId: number, token: string, pin: string | unde
 }
 
 /** Pays with a tapped card, inside the sale's transaction. Everything is checked again under the card's lock. */
-export async function chargeCard(db: pg.PoolClient, tap: Tap, sale: { amountCents: number; employeeId: number; ticketId: number }) {
+export async function chargeCard(db: pg.PoolClient, tap: Tap, sale: { amountCents: number; employeeId: number; storeId: number; ticketId: number }) {
   // The token again: a card replaced since the tap no longer pays.
   const { rows } = await db.query<{ status: string; pinless_cents: number; pin_from: number; pinless_max: number }>(
-    `SELECT c.status, c.pinless_cents, s.card_pin_from_cents AS pin_from, s.card_pinless_max_cents AS pinless_max
-     FROM store_cards c JOIN stores s ON s.id = c.store_id WHERE c.id = $1 AND c.token_hash = $2 FOR UPDATE OF c`,
+    `SELECT c.status, c.pinless_cents, b.card_pin_from_cents AS pin_from, b.card_pinless_max_cents AS pinless_max
+     FROM store_cards c JOIN businesses b ON b.id = c.business_id WHERE c.id = $1 AND c.token_hash = $2 FOR UPDATE OF c`,
     [tap.cardId, tap.tokenHash],
   )
   const card = rows[0]
@@ -90,6 +90,7 @@ type Movement = {
   cardId: number
   amountCents: number // negative when money leaves the card
   employeeId: number
+  storeId: number // the shop where it happens: the card works in all of them
 } & (
   | { kind: 'payment' | 'refund' | 'cancel'; ticketId: number }
   | { kind: 'top_up'; methodId: number; clientId: string }
@@ -114,8 +115,8 @@ export async function moveBalance(db: pg.PoolClient, move: Movement): Promise<nu
   }
   await db.query(
     `INSERT INTO store_card_movements
-       (card_id, kind, amount_cents, balance_after_cents, employee_id, ticket_id, method_id, client_id, reverses_id, reason)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+       (card_id, kind, amount_cents, balance_after_cents, employee_id, ticket_id, method_id, client_id, reverses_id, reason, store_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
     [
       move.cardId,
       move.kind,
@@ -127,6 +128,7 @@ export async function moveBalance(db: pg.PoolClient, move: Movement): Promise<nu
       move.kind === 'top_up' ? move.clientId : null,
       move.kind === 'top_up_reversal' ? move.reversesId : null,
       move.kind === 'top_up_reversal' ? move.reason : null,
+      move.storeId,
     ],
   )
   return balance

@@ -14,9 +14,9 @@ export const useStoreMethods = () =>
 
 export const useReceipt = () => useQuery({ queryKey: ['receipt'], queryFn: () => api<{ footer: string }>('/settings/receipt') })
 
-function useSettingsChange<T>(key: string, call: (input: T) => Promise<unknown>) {
+function useSettingsChange<T>(key: string | string[], call: (input: T) => Promise<unknown>) {
   const queryClient = useQueryClient()
-  return useMutation({ mutationFn: call, onSettled: () => queryClient.invalidateQueries({ queryKey: [key] }) })
+  return useMutation({ mutationFn: call, onSettled: () => Promise.all([key].flat().map((k) => queryClient.invalidateQueries({ queryKey: [k] }))) })
 }
 
 export const useCreateMethod = () =>
@@ -33,7 +33,7 @@ export const useSaveCardRules = () => useSettingsChange('card-rules', (body: Car
 
 /** Read through /me, like everything the menu shows. */
 export const useSaveStore = () =>
-  useSettingsChange('me', async ({ name, address, logo }: { name: string; address: string; logo: ImageChange }) => {
+  useSettingsChange(['me', 'stores'], async ({ name, address, logo }: { name: string; address: string; logo: ImageChange }) => {
     await api('/settings/store', { method: 'PUT', body: { name, address } })
     if (logo !== undefined) await saveImage('/settings/store/logo', logo)
   })

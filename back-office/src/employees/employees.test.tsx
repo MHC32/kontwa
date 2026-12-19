@@ -18,6 +18,7 @@ const ROSE: Employee = {
   hasPin: true,
   hasPassword: false,
   editable: true,
+  storeIds: [1],
 }
 const reply = (body: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), { status })
 
@@ -26,7 +27,7 @@ type Options = { me?: { id: number; role: Role }; employee?: Employee; change?: 
 function setup(path: string, { me = { id: 2, role: 'owner' }, employee = ROSE, change = () => reply(null, 204) }: Options = {}) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== 'GET') return change()
-    if (url === '/api/me') return reply({ ...me, fullName: 'Moi', email: null, store: { id: 1, name: 'Boutik' } })
+    if (url === '/api/me') return reply({ ...me, fullName: 'Moi', email: null, store: { id: 1, name: 'Boutik' }, stores: [] })
     if (url === '/api/employees') return reply({ employees: [ROSE, { ...ROSE, id: 3, fullName: 'Ancien Essai', status: 'inactive', hasPin: false }] })
     if (url.startsWith('/api/reports/employees'))
       return reply({

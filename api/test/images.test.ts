@@ -4,6 +4,7 @@ import { createApp } from '../src/app.js'
 import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
 import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_PASSWORD, seed } from '../src/db/seed.js'
+import { putItem, strangerShop } from './helpers.js'
 
 const app = createApp()
 const RICE = 1
@@ -68,11 +69,8 @@ it('is closed to sellers and to other stores', async () => {
     expect((await put(path, PNG, seller)).status).toBe(403)
     expect((await request(app).delete(path).set(as(seller))).status).toBe(403)
   }
-  const { rows } = await pool.query<{ id: number }>(
-    `WITH s AS (INSERT INTO stores (name) VALUES ('Autre') RETURNING id)
-     INSERT INTO products (store_id, name, price_cents, stock) SELECT id, 'Autre', 100, 1 FROM s RETURNING id`,
-  )
-  expect((await put(`/store/products/${rows[0]!.id}/photo`, PNG)).status).toBe(404)
+  const foreignId = await putItem(await strangerShop(), 'Autre', 100, 1)
+  expect((await put(`/store/products/${foreignId}/photo`, PNG)).status).toBe(404)
 })
 
 it('changes the name, the address and the logo of the store', async () => {

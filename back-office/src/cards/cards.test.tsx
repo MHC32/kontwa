@@ -35,7 +35,8 @@ const refusal = (status: number, code: string, message: string) => reply({ error
 function setup(path: string, change: (url: string, body: CardSale) => Response = () => reply({})) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== 'GET') return change(url, init.body ? JSON.parse(String(init.body)) : undefined)
-    if (url === '/api/me') return reply({ id: 1, fullName: 'Moi', role: 'owner', store: { id: 1, name: 'Boutik', address: null, logoId: null } })
+    if (url === '/api/me')
+      return reply({ id: 1, fullName: 'Moi', role: 'owner', store: { id: 1, name: 'Boutik', address: null, logoId: null }, stores: [] })
     if (url === '/api/settings/cards') return reply({ design: 'taptap', pinFromCents: 100_000, pinlessMaxCents: 200_000 })
     if (url === '/api/store-cards') return reply({ cards: [CARD, { ...CARD, id: 8, holderName: 'Perdue', status: 'blocked' }], owedCents: 400_000 })
     if (url === '/api/store-cards/7')

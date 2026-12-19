@@ -17,6 +17,7 @@ import {
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 import { pinHmac } from '../pin.js'
+import { MY_STORES } from './stores.js'
 
 export const employeesRouter = Router()
 
@@ -55,12 +56,18 @@ const fields = z.object({
     .min(0)
     .max(100)
     .refine((n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6, 'At most 2 decimals'),
+  // Left out: unchanged, or the open shop for a new person.
+  storeIds: z
+    .array(z.number().int().positive())
+    .max(200)
+    .transform((ids) => [...new Set(ids)])
+    .optional(),
   password: password.nullable().default(null), // only read when the account gets its first back-office access
 })
 const createBody = fields.extend({ pin: pinSchema.nullable() })
 
 const conflict = wordConflict({
-  employees_store_pin_key: ['pin_taken', 'Ce PIN est déjà utilisé dans ce magasin'],
+  employees_store_pin_key: ['pin_taken', 'Ce PIN est déjà utilisé par un autre employé'],
   employees_email_key: ['email_taken', 'Cet e-mail est déjà utilisé par un autre compte'],
   employees_phone_key: ['phone_taken', 'Ce numéro est déjà utilisé par un autre compte'],
 })
@@ -87,11 +94,40 @@ const canManage = (me: Auth, target: Pick<Target, 'id' | 'role'>) =>
 const visibleRate = (me: Auth, e: Pick<Target, 'id' | 'role'> & { commissionRate: number }) =>
   canManage(me, e) || e.id === me.employeeId ? e.commissionRate : null
 
+/**
+ * Who this screen shows ($1 = business, $2 = open shop, $3 = role): the owner sees the whole business,
+ * a manager the people of the open shop, owners included.
+ */
+const VISIBLE = `e.business_id = $1 AND ($3 = 'owner' OR e.role = 'owner'
+  OR EXISTS (SELECT 1 FROM employee_stores es WHERE es.employee_id = e.id AND es.store_id = $2))`
+const STORE_IDS = `ARRAY(SELECT es.store_id FROM employee_stores es WHERE es.employee_id = e.id ORDER BY es.store_id) AS "storeIds"`
+
+/**
+ * Gives a person their shops. A manager only hands out the shops they work in themselves,
+ * and leaves the person's other shops as they are.
+ */
+async function assignStores(db: PoolClient, me: Auth, employeeId: number, storeIds: number[]) {
+  const { rows } = await db.query<{ id: number }>(`SELECT s.id FROM stores s WHERE ${MY_STORES}`, [me.businessId, me.employeeId, me.role])
+  const mine = rows.map((s) => s.id)
+  if (storeIds.some((id) => !mine.includes(id))) throw new HttpError(403, 'store_forbidden', 'Vous n’avez pas accès à ce magasin')
+  await db.query('DELETE FROM employee_stores WHERE employee_id = $1 AND store_id = ANY($2::int[])', [employeeId, mine])
+  await db.query('INSERT INTO employee_stores (employee_id, store_id) SELECT $1, unnest($2::int[])', [employeeId, storeIds])
+  const { rowCount } = await db.query(
+    `UPDATE employees e SET store_id = CASE WHEN EXISTS (SELECT 1 FROM employee_stores es WHERE es.employee_id = e.id AND es.store_id = e.store_id)
+                                            THEN e.store_id ELSE (SELECT min(store_id) FROM employee_stores WHERE employee_id = e.id) END
+     WHERE e.id = $1 AND EXISTS (SELECT 1 FROM employee_stores WHERE employee_id = e.id)`,
+    [employeeId],
+  )
+  if (!rowCount) throw new HttpError(422, 'store_required', 'Choisissez au moins un magasin')
+}
+
 /** FOR UPDATE: the role we check is still the role when we write. */
 async function lockEmployee(db: PoolClient, me: Auth, employeeId: number): Promise<Target> {
-  const { rows } = await db.query<Target>('SELECT id, role, status, password_hash FROM employees WHERE id = $1 AND store_id = $2 FOR UPDATE', [
-    employeeId,
+  const { rows } = await db.query<Target>(`SELECT id, role, status, password_hash FROM employees e WHERE id = $4 AND ${VISIBLE} FOR UPDATE`, [
+    me.businessId,
     me.storeId,
+    me.role,
+    employeeId,
   ])
   if (!rows[0]) throw new HttpError(404, 'not_found', 'Employé introuvable')
   return rows[0]
@@ -108,9 +144,10 @@ function assertBackOfficeAccess(person: { role: Role; email: string | null; phon
 employeesRouter.get('/employees', requireRole('manager'), async (_req, res) => {
   const me = authOf(res.locals)
   const { rows } = await pool.query(
-    `SELECT id, full_name AS "fullName", role, status, pin_hmac IS NOT NULL AS "hasPin", commission_rate::float AS "commissionRate"
-     FROM employees WHERE store_id = $1 ORDER BY lower(full_name), id`,
-    [me.storeId],
+    `SELECT id, full_name AS "fullName", role, status, pin_hmac IS NOT NULL AS "hasPin", commission_rate::float AS "commissionRate",
+            ${STORE_IDS}
+     FROM employees e WHERE ${VISIBLE} ORDER BY lower(full_name), id`,
+    [me.businessId, me.storeId, me.role],
   )
   res.json({ employees: rows.map((e) => ({ ...e, commissionRate: visibleRate(me, e) })) })
 })
@@ -119,9 +156,9 @@ employeesRouter.get('/employees/:id', requireRole('manager'), async (req, res) =
   const me = authOf(res.locals)
   const { rows } = await pool.query(
     `SELECT id, full_name AS "fullName", role, status, email, phone, commission_rate::float AS "commissionRate",
-            pin_hmac IS NOT NULL AS "hasPin", password_hash IS NOT NULL AS "hasPassword"
-     FROM employees WHERE id = $1 AND store_id = $2`,
-    [id.parse(req.params.id), me.storeId],
+            pin_hmac IS NOT NULL AS "hasPin", password_hash IS NOT NULL AS "hasPassword", ${STORE_IDS}
+     FROM employees e WHERE id = $4 AND ${VISIBLE}`,
+    [me.businessId, me.storeId, me.role, id.parse(req.params.id)],
   )
   const employee = rows[0]
   if (!employee) throw new HttpError(404, 'not_found', 'Employé introuvable')
@@ -135,23 +172,28 @@ employeesRouter.post('/employees', requireRole('manager'), async (req, res) => {
   if (!outranks(me.role, person.role)) throw forbidden()
   assertBackOfficeAccess(person, person.password !== null)
   const passwordHash = person.role !== 'seller' && person.password ? await bcrypt.hash(person.password, 10) : null
-  const { rows } = await choosingPin(me, () =>
-    pool.query<{ id: number }>(
-      `INSERT INTO employees (store_id, full_name, role, email, phone, commission_rate, password_hash, pin_hmac)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-      [
-        me.storeId,
-        person.fullName,
-        person.role,
-        person.email,
-        person.phone,
-        person.commissionRate,
-        passwordHash,
-        person.pin && pinHmac(me.storeId, person.pin),
-      ],
-    ),
+  const employeeId = await choosingPin(me, () =>
+    withTransaction(async (db) => {
+      const { rows } = await db.query<{ id: number }>(
+        `INSERT INTO employees (business_id, store_id, full_name, role, email, phone, commission_rate, password_hash, pin_hmac)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+        [
+          me.businessId,
+          me.storeId,
+          person.fullName,
+          person.role,
+          person.email,
+          person.phone,
+          person.commissionRate,
+          passwordHash,
+          person.pin && pinHmac(me.businessId, person.pin),
+        ],
+      )
+      await assignStores(db, me, rows[0]!.id, person.storeIds ?? [me.storeId])
+      return rows[0]!.id
+    }),
   )
-  res.status(201).json(rows[0])
+  res.status(201).json({ id: employeeId })
 })
 
 employeesRouter.put('/employees/:id', requireRole('manager'), async (req, res) => {
@@ -178,6 +220,7 @@ employeesRouter.put('/employees/:id', requireRole('manager'), async (req, res) =
       person.commissionRate,
       passwordHash,
     ])
+    if (person.storeIds) await assignStores(db, me, employeeId, person.storeIds)
     if (person.role === 'seller') await db.query('DELETE FROM sessions WHERE employee_id = $1', [employeeId])
   }).catch(conflict)
   res.json({ id: employeeId })
@@ -194,8 +237,8 @@ employeesRouter.put('/employees/:id/pin', requireRole('manager'), async (req, re
       const target = await lockEmployee(db, me, employeeId)
       if (target.id !== me.employeeId && !canManage(me, target)) throw forbidden()
       if (target.status !== 'active') throw new HttpError(409, 'inactive', 'Réactivez ce compte avant de lui donner un PIN')
-      // The UNIQUE (store_id, pin_hmac) constraint decides, even if two PINs are set at the same moment.
-      await db.query('UPDATE employees SET pin_hmac = $1 WHERE id = $2', [pinHmac(me.storeId, pin), employeeId])
+      // The UNIQUE (business_id, pin_hmac) constraint decides, even if two PINs are set at the same moment.
+      await db.query('UPDATE employees SET pin_hmac = $1 WHERE id = $2', [pinHmac(me.businessId, pin), employeeId])
     }),
   )
   res.status(204).end()

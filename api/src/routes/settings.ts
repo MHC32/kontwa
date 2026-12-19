@@ -37,7 +37,7 @@ const limit = z.number().int().min(0).max(5_000_000)
 const cardRulesBody = z.object({ design: cardDesignSchema, pinFromCents: limit, pinlessMaxCents: limit })
 
 settingsRouter.get('/settings/cards', requireRole('manager'), async (_req, res) => {
-  const { rows } = await pool.query(`SELECT ${CARD_RULES} FROM stores WHERE id = $1`, [authOf(res.locals).storeId])
+  const { rows } = await pool.query(`SELECT ${CARD_RULES} FROM businesses WHERE id = $1`, [authOf(res.locals).businessId])
   res.json(rows[0])
 })
 
@@ -45,8 +45,8 @@ settingsRouter.get('/settings/cards', requireRole('manager'), async (_req, res) 
 settingsRouter.put('/settings/cards', requireRole('owner'), async (req, res) => {
   const { design, pinFromCents, pinlessMaxCents } = cardRulesBody.parse(req.body)
   const { rows } = await pool.query(
-    `UPDATE stores SET card_pin_from_cents = $2, card_pinless_max_cents = $3, card_design = $4 WHERE id = $1 RETURNING ${CARD_RULES}`,
-    [authOf(res.locals).storeId, pinFromCents, pinlessMaxCents, design],
+    `UPDATE businesses SET card_pin_from_cents = $2, card_pinless_max_cents = $3, card_design = $4 WHERE id = $1 RETURNING ${CARD_RULES}`,
+    [authOf(res.locals).businessId, pinFromCents, pinlessMaxCents, design],
   )
   res.json(rows[0])
 })

@@ -104,6 +104,47 @@ describe('migrate', () => {
     expect(rows).toEqual([{ quantity: 2, line_total_cents: 150_000 }])
   })
 
+  it('0021 turns each shop into a business that keeps its stock, its people, their PINs and its cards', async () => {
+    const before0021 = await mkdtemp(join(tmpdir(), 'kontwa-before-0021-'))
+    for (const f of real.filter((v) => v < '0021')) await cp(join(dir, `${f}.sql`), join(before0021, `${f}.sql`))
+    await migrate(before0021)
+    await pool.query(`INSERT INTO stores (id, name, card_pin_from_cents, card_design) VALUES (3, 'Un', 5000, 'madras'), (7, 'Deux', 0, 'soley')`)
+    await pool.query(`INSERT INTO employees (store_id, full_name, pin_hmac) VALUES (3, 'Rose', 'abc'), (7, 'Jean', 'abc')`)
+    await pool.query(
+      `INSERT INTO products (store_id, name, price_cents, stock, low_stock_at) VALUES (3, 'Riz', 75000, 10, 2), (7, 'Riz', 80000, -1, NULL)`,
+    )
+    await pool.query(`INSERT INTO payment_methods (store_id, name, kind) VALUES (3, 'Espèces', 'cash')`)
+    await pool.query(
+      `INSERT INTO store_cards (store_id, token_hash, holder_name, pin_hmac, balance_cents, customer_number) VALUES (3, 'h', 'Cliente', 'x', 500, 1)`,
+    )
+    await pool.query(
+      `INSERT INTO store_card_movements (card_id, kind, amount_cents, balance_after_cents, employee_id, method_id, client_id)
+       VALUES (1, 'top_up', 500, 500, 1, 1, gen_random_uuid())`,
+    )
+    await rm(before0021, { recursive: true, force: true })
+
+    await migrate(dir)
+    const all = async (sql: string) => (await pool.query(sql)).rows
+    expect(await all('SELECT id, name, card_pin_from_cents AS pin, card_design AS design FROM businesses ORDER BY id')).toEqual([
+      { id: 3, name: 'Un', pin: 5000, design: 'madras' },
+      { id: 7, name: 'Deux', pin: 0, design: 'soley' },
+    ])
+    expect(await all('SELECT store_id, product_id, stock::float AS stock, low_stock_at::float AS low FROM store_products ORDER BY 1')).toEqual([
+      { store_id: 3, product_id: 1, stock: 10, low: 2 },
+      { store_id: 7, product_id: 2, stock: -1, low: null },
+    ])
+    expect(await all('SELECT business_id, store_id, pin_hmac FROM employees ORDER BY id')).toEqual([
+      { business_id: 3, store_id: 3, pin_hmac: 'abc' },
+      { business_id: 7, store_id: 7, pin_hmac: 'abc' },
+    ])
+    expect(await all('SELECT m.store_id, c.business_id FROM store_card_movements m JOIN store_cards c ON c.id = m.card_id')).toEqual([
+      { store_id: 3, business_id: 3 },
+    ])
+    // The next business gets a free number, and the history of cards is locked again.
+    expect(await all(`INSERT INTO businesses (name) VALUES ('Trois') RETURNING id`)).toEqual([{ id: 8 }])
+    await expect(pool.query('DELETE FROM store_card_movements')).rejects.toThrow('append-only')
+  })
+
   it('rolls back a failing migration entirely and does not record it', async () => {
     await writeFile(join(dir, '9999_broken.sql'), 'CREATE TABLE half (id int); SELECT no_such_function();')
     await expect(migrate(dir)).rejects.toThrow()

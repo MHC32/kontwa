@@ -13,6 +13,7 @@ const RICE: Item = {
   categoryName: 'Épicerie',
   categoryColor: '#d97706',
   priceCents: 75_000,
+  basePriceCents: 75_000,
   costCents: 60_000,
   soldBy: 'unit',
   sku: 'RIZ-5LB',
@@ -24,16 +25,20 @@ const RICE: Item = {
   low: false,
   photoId: null,
   sold: true,
+  available: true,
+  stores: [{ storeId: 1, name: 'Boutik', stock: 40, lowStockAt: 10, priceCents: null, available: true }],
 }
 const LIST = { products: [{ ...RICE, soldThisWeek: 72, categoryCount: 9 }], total: 1, counts: { selling: 13, low: 0, archived: 2 } }
 const reply = (body: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), { status })
 
-function setup(path: string, change: (url: string) => Response = () => reply({ id: 9 })) {
+function setup(path: string, change: (url: string) => Response = () => reply({ id: 9 }), item = RICE) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== 'GET') return change(url)
+    if (url === '/api/me')
+      return reply({ id: 2, fullName: 'Moi', role: 'owner', store: { id: 1, name: 'Boutik', address: null, logoId: null }, stores: [] })
     if (url === '/api/categories') return reply({ categories: [{ id: 4, name: 'Épicerie', color: '#d97706', itemCount: 1 }] })
     if (url.startsWith('/api/store/products?')) return reply(LIST)
-    return reply(RICE)
+    return reply(item)
   })
   vi.stubGlobal('fetch', fetchMock)
   const router = createMemoryRouter([{ path: '/articles/:id?', element: <ItemsPage /> }], { initialEntries: [path] })
@@ -186,4 +191,16 @@ it('creates a category, and warns before deleting one', async () => {
     { call: 'POST /api/categories', body: { name: 'Hygiène', color: '#b4c0f0' } },
     { call: 'DELETE /api/categories/4', body: undefined },
   ])
+})
+
+it('gives an item its own price in one shop, without touching the common one', async () => {
+  const stores = [RICE.stores[0]!, { storeId: 2, name: 'Solèy Jacmel', stock: 6, lowStockAt: null, priceCents: null, available: true }]
+  const { user, changes } = setup('/articles/1', () => reply(null, 204), { ...RICE, stores })
+  await user.click(await screen.findByRole('button', { name: 'Modifier à Solèy Jacmel' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Solèy Jacmel' }))
+  expect(dialog.getByText('Vide : le prix commun, 750,00 HTG.')).toBeInTheDocument()
+  await user.type(dialog.getByLabelText(/Prix dans ce magasin/), '800')
+  await user.click(dialog.getByRole('button', { name: 'Enregistrer' }))
+  await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Solèy Jacmel' })).not.toBeInTheDocument())
+  expect(changes()).toEqual([{ call: 'PUT /api/store/products/1/stores/2', body: { priceCents: 80_000, lowStockAt: null, available: true } }])
 })

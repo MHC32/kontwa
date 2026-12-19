@@ -6,6 +6,7 @@ import { DEFAULT_DESIGN, designOf } from '../cards/designs'
 import { imageUrl } from '../lib/image'
 import { toggleTheme, useLook } from '../lib/look'
 import { useCardRules } from '../settings/settings'
+import { Awning } from '../ui/Awning'
 import { StoreLogo } from '../ui/pictures'
 import { NAV } from './nav'
 
@@ -32,7 +33,7 @@ export function MenuDrawer({ me, onSignOut, onClose }: { me: Me; onSignOut: () =
       onClose={onClose}
       className="mx-0 mt-auto mb-0 max-h-[92dvh] w-full max-w-none animate-rise overflow-y-auto rounded-t-[30px] bg-surface pb-6 text-text backdrop:bg-[#1a1c33a6] md:hidden"
     >
-      <Awning />
+      <Awning className="h-[46px]" />
       <div className="flex items-center gap-3.5 px-5 pt-3 pb-4">
         <StoreLogo name={me.store.name} src={imageUrl(me.store.logoId)} />
         <p className="min-w-0 flex-1 text-muted">
@@ -76,15 +77,5 @@ export function MenuDrawer({ me, onSignOut, onClose }: { me: Me; onSignOut: () =
         </button>
       </div>
     </dialog>
-  )
-}
-
-function Awning() {
-  return (
-    <svg viewBox="0 0 384 46" preserveAspectRatio="none" className="block h-[46px] w-full" aria-hidden="true">
-      {[0, 48, 96, 144, 192, 240, 288, 336].map((x) => (
-        <path key={x} d={`M${x} 0h48v22a24 24 0 0 1-48 0z`} className={x % 96 ? 'fill-wall' : 'fill-accent'} />
-      ))}
-    </svg>
   )
 }

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useMe } from '../auth/session'
 import { centsToText, formatAmount, formatQuantity, parseDecimal } from '../lib/format'
 import { useImageDraft } from '../lib/image'
 import { toast } from '../lib/toast'
@@ -8,8 +9,10 @@ import { ImagePicker } from '../ui/ImagePicker'
 import { Alert, Loading } from '../ui/messages'
 import { ProductPhoto } from '../ui/pictures'
 import { Sheet, SheetForm } from '../ui/Sheet'
-import { type Category, type Item, useAdjustStock, useArchiveItem, useCategories, useItem, useSaveItem } from './catalog'
+import { type Category, type Item, type ItemInStore, useAdjustStock, useArchiveItem, useCategories, useItem, useSaveItem } from './catalog'
+import { AMOUNT, KILOS, toQuantity, UNITS } from './inputs'
 import { PriceTag } from './PriceTag'
+import { ShelfDialog, StoreShelves } from './StoreShelves'
 
 /** `id` is "nouveau" to create one. */
 export function ItemSheet({ id, onClose }: { id: string; onClose: () => void }) {
@@ -25,22 +28,12 @@ export function ItemSheet({ id, onClose }: { id: string; onClose: () => void }) 
   )
 }
 
-// The browser checks these before sending, and says what is wrong next to the field.
-const AMOUNT = { inputMode: 'decimal', pattern: '\\s*(\\d\\s*){1,6}([.,]\\d{1,2})?\\s*', title: 'Un montant, par exemple 750 ou 750,50' } as const
-const UNITS = { inputMode: 'numeric', pattern: '\\s*(\\d\\s*){1,6}', title: 'Un nombre entier' } as const
-const KILOS = { inputMode: 'decimal', pattern: '\\s*(\\d\\s*){1,6}([.,]\\d{1,3})?\\s*', title: 'Un poids en kg, par exemple 2,5' } as const
-
-const toQuantity = (text: string) => {
-  const thousandths = parseDecimal(text, 3)
-  return thousandths === null ? null : thousandths / 1000
-}
-
 function ItemForm({ item, categories, onClose }: { item: Item | undefined; categories: Category[]; onClose: () => void }) {
   const [form, setForm] = useState({
     name: item?.name ?? '',
     categoryId: String(item?.categoryId ?? ''),
-    priceAtTill: item !== undefined && item.priceCents === null,
-    price: centsToText(item?.priceCents ?? null),
+    priceAtTill: item !== undefined && item.basePriceCents === null,
+    price: centsToText(item?.basePriceCents ?? null),
     cost: centsToText(item?.costCents ?? null),
     soldBy: item?.soldBy ?? 'unit',
     sku: item?.sku ?? '',
@@ -53,6 +46,11 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
   const photo = useImageDraft(item?.photoId ?? null)
   const save = useSaveItem(item?.id)
   const archive = useArchiveItem(item?.id ?? 0)
+
+  const [shelf, setShelf] = useState<ItemInStore | null>(null)
+  const openStoreId = useMe().data?.store.id
+  const several = item !== undefined && item.stores.length > 1
+  const ownPrice = item?.stores.find((s) => s.storeId === openStoreId)?.priceCents ?? null
 
   const priceCents = form.priceAtTill ? null : parseDecimal(form.price, 2)
   const costCents = parseDecimal(form.cost, 2)
@@ -91,7 +89,7 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
   const tag = {
     name: form.name,
     photo: photo.src,
-    priceCents: form.priceAtTill ? null : (priceCents ?? 0),
+    priceCents: ownPrice ?? (form.priceAtTill ? null : (priceCents ?? 0)),
     soldBy: form.soldBy,
     trackStock: form.trackStock,
     stock,
@@ -165,7 +163,7 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
             </select>
           </Field>
           {!form.priceAtTill && (
-            <Field label="Prix de vente (HTG)">
+            <Field label="Prix de vente (HTG)" hint={several ? 'Commun à vos magasins.' : undefined}>
               <input
                 {...AMOUNT}
                 pattern={`(?=.*[1-9])${AMOUNT.pattern}`}
@@ -204,6 +202,13 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
           </>
         )}
 
+        {several && (
+          <>
+            <hr className="border-border" />
+            <StoreShelves item={item} onEdit={setShelf} />
+          </>
+        )}
+
         <hr className="border-border" />
         <div className="grid grid-cols-2 gap-5">
           <Field label="Référence">
@@ -214,6 +219,20 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
           </Field>
         </div>
       </SheetForm>
+
+      {/* Outside the form: saving one shop must not also save the sheet behind it. */}
+      {item && shelf && (
+        <ShelfDialog
+          item={item}
+          shelf={shelf}
+          onClose={() => setShelf(null)}
+          onSaved={(saved) => {
+            setShelf(null)
+            // The alert of the open shop is also a field of this form: both must say the same.
+            if (saved.storeId === openStoreId) set({ lowStockAt: saved.lowStockAt === null ? '' : String(saved.lowStockAt).replace('.', ',') })
+          }}
+        />
+      )}
     </Sheet>
   )
 }

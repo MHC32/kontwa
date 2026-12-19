@@ -5,6 +5,7 @@ import { createApp } from '../src/app.js'
 import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
 import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_PASSWORD, seed } from '../src/db/seed.js'
+import { strangerShop } from './helpers.js'
 
 const app = createApp()
 let seller = ''
@@ -325,7 +326,7 @@ describe('managing cards', () => {
     const create = async (body: object = {}) => (await post('/store-cards', { holderName: 'A', pin: '4321', ...body })).body
     const before = await create()
     expect(before.design).toBe('soley')
-    await pool.query(`UPDATE stores SET card_design = 'madras'`)
+    await pool.query(`UPDATE businesses SET card_design = 'madras'`)
     expect((await create()).design).toBe('madras')
     expect((await create({ design: 'lanme' })).design).toBe('lanme')
     const read = await request(app)
@@ -353,10 +354,10 @@ describe('managing cards', () => {
     expect((await post(`/store-cards/${card.id}/top-ups`, {}, seller)).status).toBe(403)
   })
 
-  it('a card of one store does not exist in another', async () => {
+  it('a card of one business does not exist in another', async () => {
     const card = await newCard()
-    const other = await pool.query<{ id: number }>(`INSERT INTO stores (name) VALUES ('Autre') RETURNING id`)
-    await pool.query('UPDATE store_cards SET store_id = $1 WHERE id = $2', [other.rows[0]!.id, card.id])
+    const { businessId } = await strangerShop()
+    await pool.query('UPDATE store_cards SET business_id = $1 WHERE id = $2', [businessId, card.id])
     expect((await pay(card.token)).body.error.code).toBe('card_not_found')
     expect((await topUp(card.id, 1_000)).status).toBe(404)
     expect((await post(`/store-cards/${card.id}/replace`, { pin: '8765', reason: 'Perdue' })).status).toBe(404)

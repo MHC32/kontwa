@@ -5,6 +5,7 @@ import { config } from '../src/config.js'
 import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
 import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_OWNER_PIN, DEMO_PASSWORD, DEMO_SELLER_PIN, seed } from '../src/db/seed.js'
+import { strangerShop } from './helpers.js'
 
 const app = createApp()
 const SELLER = 1
@@ -83,9 +84,10 @@ describe('who may do what', () => {
   })
 
   it('never reaches another store', async () => {
+    const other = await strangerShop()
     const { rows } = await pool.query<{ id: number }>(
-      `WITH s AS (INSERT INTO stores (name) VALUES ('Autre') RETURNING id)
-       INSERT INTO employees (store_id, full_name) SELECT id, 'Autre' FROM s RETURNING id`,
+      `INSERT INTO employees (business_id, store_id, full_name) VALUES ($1, $2, 'Autre') RETURNING id`,
+      [other.businessId, other.storeId],
     )
     const { id } = rows[0]!
     const answers = [
@@ -101,6 +103,7 @@ describe('who may do what', () => {
   it('shows no secret, and no colleague’s commission', async () => {
     const own = (await get(managerId, manager)).body
     expect(own).toEqual({
+      storeIds: [1],
       id: managerId,
       fullName: 'Max Essai',
       role: 'manager',
@@ -114,7 +117,15 @@ describe('who may do what', () => {
     })
     expect((await get(OWNER, manager)).body.commissionRate).toBeNull()
     const team = (await request(app).get('/employees').set(as(manager))).body.employees
-    expect(team[0]).toEqual({ id: managerId, fullName: 'Max Essai', role: 'manager', status: 'active', hasPin: false, commissionRate: 2.5 })
+    expect(team[0]).toEqual({
+      id: managerId,
+      fullName: 'Max Essai',
+      role: 'manager',
+      status: 'active',
+      hasPin: false,
+      commissionRate: 2.5,
+      storeIds: [1],
+    })
     expect(team.find((e: { id: number }) => e.id === OWNER).commissionRate).toBeNull()
   })
 })

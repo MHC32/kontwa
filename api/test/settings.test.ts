@@ -5,6 +5,7 @@ import { createApp } from '../src/app.js'
 import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
 import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_PASSWORD, seed } from '../src/db/seed.js'
+import { strangerShop } from './helpers.js'
 
 const app = createApp()
 const [CASH, CARD, MOBILE] = [1, 2, 3]
@@ -85,10 +86,9 @@ it('applies the new cash rounding to the next sale', async () => {
 })
 
 it('never reaches another store', async () => {
-  const { rows } = await pool.query<{ id: number }>(
-    `WITH s AS (INSERT INTO stores (name) VALUES ('Autre') RETURNING id)
-     INSERT INTO payment_methods (store_id, name, kind) SELECT id, 'Carte', 'card' FROM s RETURNING id`,
-  )
+  const { rows } = await pool.query<{ id: number }>(`INSERT INTO payment_methods (store_id, name, kind) VALUES ($1, 'Carte', 'card') RETURNING id`, [
+    (await strangerShop()).storeId,
+  ])
   expect((await update(rows[0]!.id, {})).status).toBe(404)
   expect(await list()).toHaveLength(4)
 })

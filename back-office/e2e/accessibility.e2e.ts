@@ -12,6 +12,7 @@ const SCREENS = [
   '/cartes/nouvelle',
   '/cartes/encaisser',
   '/employes',
+  '/magasins',
   '/reglages',
 ]
 

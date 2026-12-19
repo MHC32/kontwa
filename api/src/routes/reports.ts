@@ -108,8 +108,8 @@ reportsRouter.get('/reports/summary', requireRole('manager'), async (req, res) =
     ),
     pool.query(
       `SELECT id AS "productId", name, stock::float AS stock, low_stock_at::float AS "lowStockAt", photo_id AS "photoId"
-       FROM products
-       WHERE store_id = $1 AND ${LOW_STOCK}
+       FROM products p JOIN store_products sp ON sp.product_id = p.id
+       WHERE sp.store_id = $1 AND ${LOW_STOCK}
        ORDER BY stock - coalesce(low_stock_at, 0), name LIMIT 10`,
       [storeId],
     ),

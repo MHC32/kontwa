@@ -145,8 +145,8 @@ describe('store summary', () => {
   })
 
   it('lists tracked items at or below their alert level, never untracked ones', async () => {
-    await pool.query('UPDATE products SET stock = 3, low_stock_at = 5 WHERE id = 2')
-    await pool.query(`UPDATE products SET stock = -1 WHERE name = 'Recharge téléphone'`)
+    await pool.query('UPDATE store_products SET stock = 3, low_stock_at = 5 WHERE product_id = 2')
+    await pool.query(`UPDATE store_products SET stock = -1 WHERE product_id = (SELECT id FROM products WHERE name = 'Recharge téléphone')`)
     const alerts = (await summary()).body.stockAlerts as Array<{ name: string }>
     expect(alerts).toContainEqual({ productId: 2, name: 'Huile 1 L', stock: 3, lowStockAt: 5, photoId: expect.any(String) })
     expect(alerts.map((a) => a.name)).not.toContain('Recharge téléphone')

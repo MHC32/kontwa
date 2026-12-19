@@ -5,6 +5,7 @@ import { createApp } from '../src/app.js'
 import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
 import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_PASSWORD, seed } from '../src/db/seed.js'
+import { strangerShop } from './helpers.js'
 
 const app = createApp()
 let seller = ''
@@ -37,10 +38,11 @@ const at = (id: number, when: string) =>
   pool.query(`UPDATE tickets SET created_at = $2::timestamp AT TIME ZONE 'America/Port-au-Prince' WHERE id = $1`, [id, when])
 /** A ticket of another shop: nothing of it may ever show. */
 const foreignTicket = async () => {
+  const shop = await strangerShop()
   const { rows } = await pool.query<{ id: number }>(
-    `WITH s AS (INSERT INTO stores (name, address) VALUES ('Autre', '') RETURNING id),
-          e AS (INSERT INTO employees (store_id, full_name, email, password_hash) SELECT id, 'Autre', 'x@autre.test', 'x' FROM s RETURNING id, store_id)
+    `WITH e AS (INSERT INTO employees (business_id, store_id, full_name, email, password_hash) VALUES ($1, $2, 'Autre', 'x@autre.test', 'x') RETURNING id, store_id)
      INSERT INTO tickets (code, store_id, employee_id, total_cents) SELECT 'AUTRE1', store_id, id, 100 FROM e RETURNING id`,
+    [shop.businessId, shop.storeId],
   )
   return rows[0]!.id
 }
@@ -233,8 +235,8 @@ describe('employees list', () => {
   it('gives names and roles, never secrets', async () => {
     const { body } = await request(app).get('/employees').set(as(owner))
     expect(body.employees).toEqual([
-      { id: expect.any(Number), fullName: 'Patronne Démo', role: 'owner', status: 'active', hasPin: true, commissionRate: 0 },
-      { id: expect.any(Number), fullName: 'Vendeur Démo', role: 'seller', status: 'active', hasPin: true, commissionRate: 5 },
+      { storeIds: [1], id: expect.any(Number), fullName: 'Patronne Démo', role: 'owner', status: 'active', hasPin: true, commissionRate: 0 },
+      { storeIds: [1], id: expect.any(Number), fullName: 'Vendeur Démo', role: 'seller', status: 'active', hasPin: true, commissionRate: 5 },
     ])
   })
 })

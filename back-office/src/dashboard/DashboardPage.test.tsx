@@ -31,7 +31,14 @@ const SUMMARY: Summary = {
   topProducts: [{ productId: 1, name: 'Riz 5 lb', quantity: 6, netCents: 450_000, photoId: 'abc' }],
   stockAlerts: [{ productId: 6, name: 'Lait en poudre 400 g', stock: 15, lowStockAt: 20, photoId: null }],
 }
-const ME = { id: 2, fullName: 'Patronne Démo', role: 'owner', email: null, store: { id: 1, name: 'Boutique Démo', address: null, logoId: null } }
+const ME = {
+  id: 2,
+  fullName: 'Patronne Démo',
+  role: 'owner',
+  email: null,
+  store: { id: 1, name: 'Boutique Démo', address: null, logoId: null },
+  stores: [],
+}
 const TICKET = {
   id: 9,
   code: 'A-0009',

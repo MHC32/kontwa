@@ -2,7 +2,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Role } from '../auth/session'
 import { api } from '../lib/api'
 
-export type EmployeeRow = { id: number; fullName: string; role: Role; status: 'active' | 'inactive'; hasPin: boolean; commissionRate: number | null } // null: not yours to see
+export type EmployeeRow = {
+  id: number
+  fullName: string
+  role: Role
+  status: 'active' | 'inactive'
+  hasPin: boolean
+  commissionRate: number | null
+  storeIds: number[]
+} // commission null: not yours to see
 export type Employee = EmployeeRow & {
   email: string | null
   phone: string | null
@@ -16,6 +24,7 @@ export type EmployeeFields = {
   phone: string | null
   commissionRate: number
   password: string | null
+  storeIds?: number[] // left out when there is only one shop to choose
 }
 
 export const useEmployees = () => useQuery({ queryKey: ['employees'], queryFn: () => api<{ employees: EmployeeRow[] }>('/employees') })
@@ -33,7 +42,7 @@ function useTeamChange<T>(call: (input: T) => Promise<unknown>) {
   return useMutation({
     mutationFn: call,
     // Also after an error: if only the answer was lost, the screen shows what was really saved. 'me': the owner may edit herself.
-    onSettled: () => Promise.all(['employees', 'employee', 'me'].map((key) => queryClient.invalidateQueries({ queryKey: [key] }))),
+    onSettled: () => Promise.all(['employees', 'employee', 'me', 'stores'].map((key) => queryClient.invalidateQueries({ queryKey: [key] }))),
   })
 }
 

@@ -1,6 +1,6 @@
 import { Plus } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { ROLE_LABEL, useMe } from '../auth/session'
+import { type Me, ROLE_LABEL, useMe } from '../auth/session'
 import { formatWhole, initials, plural } from '../lib/format'
 import { periodRange } from '../lib/period'
 import { buttonClass } from '../ui/Button'
@@ -71,7 +71,7 @@ export function EmployeesPage() {
                   >
                     <IdCard
                       employee={e}
-                      store={me?.store.name ?? ''}
+                      store={workplace(e, me)}
                       own={e.id === me?.id}
                       sales={sales.data && (sales.data.employees.find((s) => s.employeeId === e.id) ?? { saleCount: 0, netCents: 0 })}
                     />
@@ -88,6 +88,15 @@ export function EmployeesPage() {
       {id && <EmployeeSheet key={id} id={id} onClose={() => navigate({ pathname: '/employes', search }, { replace: true })} />}
     </section>
   )
+}
+
+/** What the badge says at the top: the shop, or how many of them. */
+function workplace(employee: EmployeeRow, me: Me | null | undefined) {
+  if (!me) return ''
+  if (me.stores.length < 2) return me.store.name
+  if (employee.role === 'owner') return 'Tous les magasins'
+  const names = me.stores.filter((s) => employee.storeIds.includes(s.id)).map((s) => s.name)
+  return names.length > 1 ? `${names.length} magasins` : (names[0] ?? '')
 }
 
 function TeamSentence({ active }: { active: EmployeeRow[] }) {

@@ -7,7 +7,14 @@ import type { Me } from '../auth/session'
 import { CounterBar } from './CounterBar'
 import { NAV } from './nav'
 
-const ME = { fullName: 'Patronne Essai', role: 'owner', store: { name: 'Boutik Essai', logoId: null } } as Me
+const ME: Me = {
+  id: 2,
+  email: null,
+  fullName: 'Patronne Essai',
+  role: 'owner',
+  store: { id: 1, name: 'Boutik Essai', address: null, logoId: null },
+  stores: [],
+}
 
 it('reaches every screen from the phone bar or its drawer, and closes the drawer on the way', async () => {
   vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ design: 'madras', pinFromCents: 0, pinlessMaxCents: 0 })))

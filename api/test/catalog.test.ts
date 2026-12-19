@@ -5,6 +5,7 @@ import { createApp } from '../src/app.js'
 import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
 import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_PASSWORD, seed } from '../src/db/seed.js'
+import { putItem, strangerShop } from './helpers.js'
 
 const RICE = 1
 const BULK_RICE = 13
@@ -55,15 +56,11 @@ const sellRice = async (quantity = 1) => {
     .send({ clientId: randomUUID(), items: [{ productId: RICE, quantity }], payments: [{ methodId: rows[0]!.id, tenderedCents: 10_000_000 }] })
 }
 /** An item and a category of another shop: never readable, never writable. */
-const foreign = async () =>
-  (
-    await pool.query<{ product: number; category: number }>(
-      `WITH s AS (INSERT INTO stores (name) VALUES ('Autre') RETURNING id),
-            c AS (INSERT INTO categories (store_id, name) SELECT id, 'Autre' FROM s RETURNING id),
-            p AS (INSERT INTO products (store_id, name, price_cents, stock) SELECT id, 'Autre', 100, 1 FROM s RETURNING id)
-       SELECT p.id AS product, c.id AS category FROM p, c`,
-    )
-  ).rows[0]!
+const foreign = async () => {
+  const shop = await strangerShop()
+  const { rows } = await pool.query<{ id: number }>(`INSERT INTO categories (business_id, name) VALUES ($1, 'Autre') RETURNING id`, [shop.businessId])
+  return { product: await putItem(shop, 'Autre', 100, 1), category: rows[0]!.id }
+}
 
 beforeEach(async () => {
   await migrate()
@@ -118,6 +115,9 @@ describe('items', () => {
       low: false,
       photoId: null,
       sold: false,
+      available: true,
+      basePriceCents: ITEM.priceCents,
+      stores: [{ storeId: 1, name: 'Boutik Solèy', stock: 24, lowStockAt: 6, priceCents: null, available: true }],
     })
     const till = (await request(app).get('/products?search=BIERE').set(as(seller))).body.products
     expect(till).toMatchObject([{ id: res.body.id, priceCents: 15_000 }])

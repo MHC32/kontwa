@@ -9,6 +9,7 @@ import { lineTotalCents, type RoundingRule, roundCash } from '../money.js'
 import { cardTokenSchema, chargeCard, moveBalance, readTap } from '../payments/store-card.js'
 import { TIMEZONE } from '../period.js'
 import { computeReport } from '../report.js'
+import { type LockedProduct, lockProducts, moveStock } from '../stock.js'
 
 // Cash: the till sends what the customer handed over, the server works out what is due and the change.
 // Other methods: the till sends the amount charged on them.
@@ -229,32 +230,21 @@ function assertSameRefund(ticket: Ticket, saleId: number, body: RefundBody): Tic
 
 const isDuplicateSale = (error: unknown) => (error as { constraint?: string }).constraint === 'tickets_store_client_key'
 
-type SaleProduct = {
-  id: number
-  name: string
-  price_cents: number | null
-  cost_cents: number | null
-  stock: number
-  track_stock: boolean
-  sold_by: 'unit' | 'weight'
-  archived: boolean
-}
-
 /** An item with a price sells at that price; an item without one sells at the price typed at the till. */
-function priceOf(product: SaleProduct, typedCents: number | undefined): number {
-  if (product.price_cents === null) {
+function priceOf(product: LockedProduct, typedCents: number | undefined): number {
+  if (product.priceCents === null) {
     if (typedCents === undefined) throw new HttpError(422, 'price_required', `${product.name} : saisir le prix`)
     return typedCents
   }
   // A seller cannot lower a price set by the shop.
   if (typedCents !== undefined) throw new HttpError(422, 'price_not_editable', `${product.name} a un prix fixe`)
-  return product.price_cents
+  return product.priceCents
 }
 
 export const ticketsRouter = Router()
 
 ticketsRouter.post('/tickets', async (req, res) => {
-  const { employeeId, storeId } = authOf(res.locals)
+  const { employeeId, businessId, storeId } = authOf(res.locals)
   const body = createBody.parse(req.body)
   const { clientId, items } = body
 
@@ -266,16 +256,15 @@ ticketsRouter.post('/tickets', async (req, res) => {
   }
 
   const cardPayment = body.payments.find((p) => 'cardToken' in p)
-  const tap = cardPayment ? await readTap(storeId, cardPayment.cardToken, cardPayment.pin) : null
+  const tap = cardPayment ? await readTap(businessId, cardPayment.cardToken, cardPayment.pin) : null
 
   const [status, ticket] = await withTransaction(async (db) => {
-    // FOR UPDATE locks the rows: two sales at once read the right stock, so each warning is accurate.
-    const { rows: products } = await db.query<SaleProduct>(
-      `SELECT id, name, price_cents, cost_cents, stock::float AS stock, track_stock, sold_by, archived_at IS NOT NULL AS archived FROM products
-       WHERE store_id = $1 AND id = ANY($2::int[]) ORDER BY id FOR UPDATE`,
-      [storeId, items.map((i) => i.productId)],
+    // Locked: two sales at once read the right stock, so each warning is accurate.
+    const byId = await lockProducts(
+      db,
+      { businessId, storeId },
+      items.map((i) => i.productId),
     )
-    const byId = new Map(products.map((p) => [p.id, p]))
 
     let totalCents = 0
     const warnings: Array<{ productId: number; name: string; available: number }> = []
@@ -283,8 +272,8 @@ ticketsRouter.post('/tickets', async (req, res) => {
     for (const item of items) {
       const product = byId.get(item.productId)
       if (!product) throw new HttpError(404, 'product_not_found', `Produit ${item.productId} introuvable`)
-      if (product.archived) throw new HttpError(422, 'product_archived', `${product.name} n’est plus en vente`)
-      if (product.sold_by === 'unit' && !Number.isInteger(item.quantity)) {
+      if (product.archived || !product.available) throw new HttpError(422, 'product_archived', `${product.name} n’est plus en vente`)
+      if (product.soldBy === 'unit' && !Number.isInteger(item.quantity)) {
         throw new HttpError(422, 'quantity_not_whole', `${product.name} se vend à l’unité`)
       }
       const unitPriceCents = priceOf(product, item.unitPriceCents)
@@ -292,7 +281,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
       lines.set(product.id, line)
       totalCents += line.lineTotalCents // the sum of lines already rounded, so the receipt always adds up
       // Never block: the customer already holds the goods. The till shows the warning, the stock goes negative.
-      if (product.track_stock && product.stock < item.quantity) {
+      if (product.trackStock && product.stock < item.quantity) {
         warnings.push({ productId: product.id, name: product.name, available: product.stock })
       }
     }
@@ -332,16 +321,16 @@ ticketsRouter.post('/tickets', async (req, res) => {
         [created.id, p.method.id, p.method.name, p.method.kind, p.amountCents, p.tenderedCents, p.changeCents, p.intentId, p.cardId],
       )
       // Same transaction as the ticket: the card is never charged without a sale, nor the reverse.
-      if (tap && p.cardId) await chargeCard(db, tap, { amountCents: p.amountCents, employeeId, ticketId: created.id })
+      if (tap && p.cardId) await chargeCard(db, tap, { amountCents: p.amountCents, employeeId, storeId, ticketId: created.id })
     }
     for (const item of items) {
       const product = byId.get(item.productId)!
-      await db.query('UPDATE products SET stock = stock - $1 WHERE id = $2 AND track_stock', [item.quantity, product.id])
+      await moveStock(db, { storeId, productId: product.id, quantity: -item.quantity })
       const line = lines.get(product.id)!
       await db.query(
         `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity, cost_cents, line_total_cents)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [created.id, product.id, product.name, line.unitPriceCents, item.quantity, product.cost_cents, line.lineTotalCents],
+        [created.id, product.id, product.name, line.unitPriceCents, item.quantity, product.costCents, line.lineTotalCents],
       )
     }
     const ticket = (await findByClientId(db, storeId, clientId))!
@@ -375,7 +364,7 @@ const cancelBody = z.object({ reason: z.string().trim().min(1).max(200) })
 
 // Only a manager or the owner cancels a sale. The ticket stays, marked with who, when and why.
 ticketsRouter.post('/tickets/:id/cancel', requireRole('manager'), async (req, res) => {
-  const { employeeId, storeId } = authOf(res.locals)
+  const { employeeId, businessId, storeId } = authOf(res.locals)
   const id = z.coerce.number().int().positive().parse(req.params.id)
   const { reason } = cancelBody.parse(req.body)
   const cancelled = await withTransaction(async (db) => {
@@ -398,12 +387,19 @@ ticketsRouter.post('/tickets/:id/cancel', requireRole('manager'), async (req, re
       'SELECT card_id, amount_cents FROM payments WHERE ticket_id = $1 AND card_id IS NOT NULL',
       [id],
     )
-    for (const p of charged) await moveBalance(db, { kind: 'cancel', cardId: p.card_id, amountCents: p.amount_cents, employeeId, ticketId: id })
+    for (const p of charged)
+      await moveBalance(db, { kind: 'cancel', cardId: p.card_id, amountCents: p.amount_cents, employeeId, storeId, ticketId: id })
     // ponytail: other methods return no money by themselves; it is given back by hand or by a refund.
-    await db.query(
-      `UPDATE products p SET stock = p.stock + ti.quantity FROM ticket_items ti WHERE ti.ticket_id = $1 AND ti.product_id = p.id AND p.track_stock`,
+    const { rows: sold } = await db.query<{ product_id: number; quantity: number }>(
+      'SELECT product_id, quantity::float AS quantity FROM ticket_items WHERE ticket_id = $1',
       [id],
     )
+    await lockProducts(
+      db,
+      { businessId, storeId },
+      sold.map((line) => line.product_id),
+    )
+    for (const line of sold) await moveStock(db, { storeId, productId: line.product_id, quantity: line.quantity })
     const updated = await db.query(
       `UPDATE tickets SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancel_reason = $3
        WHERE id = $1
@@ -424,7 +420,7 @@ type RefundBody = z.infer<typeof refundBody>
 
 // A refund is a new ticket linked to the sale, at the sale's prices; the sale itself never changes.
 ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, res) => {
-  const { employeeId, storeId } = authOf(res.locals)
+  const { employeeId, businessId, storeId } = authOf(res.locals)
   const saleId = z.coerce.number().int().positive().parse(req.params.id)
   const body = refundBody.parse(req.body)
 
@@ -530,8 +526,13 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
         p.amountCents,
         p.cardId,
       ])
-      if (p.cardId) await moveBalance(db, { kind: 'refund', cardId: p.cardId, amountCents: p.amountCents, employeeId, ticketId: refundId })
+      if (p.cardId) await moveBalance(db, { kind: 'refund', cardId: p.cardId, amountCents: p.amountCents, employeeId, storeId, ticketId: refundId })
     }
+    await lockProducts(
+      db,
+      { businessId, storeId },
+      body.items.map((i) => i.productId),
+    )
     for (const item of body.items) {
       const line = byProduct.get(item.productId)!
       await db.query(
@@ -547,7 +548,7 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
           lineTotalCents(line.unit_price_cents, item.quantity),
         ],
       )
-      await db.query('UPDATE products SET stock = stock + $1 WHERE id = $2 AND track_stock', [item.quantity, item.productId])
+      await moveStock(db, { storeId, productId: item.productId, quantity: item.quantity })
     }
     return [201, (await findByClientId(db, storeId, body.clientId))!] as const
   }).catch(async (error) => {

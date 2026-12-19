@@ -5,6 +5,7 @@ import { createApp } from '../src/app.js'
 import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
 import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_PASSWORD, DEMO_PHONE, seed } from '../src/db/seed.js'
+import { putItem, strangerShop } from './helpers.js'
 
 const app = createApp()
 let token = ''
@@ -21,7 +22,8 @@ let cashId = 0
 let cardId = 0
 const cash = (tenderedCents: number) => [{ methodId: cashId, tenderedCents }]
 const ticketCount = async () => Number((await pool.query('SELECT count(*) FROM tickets')).rows[0].count)
-const stockOf = async (id: number) => (await pool.query('SELECT stock::float AS stock FROM products WHERE id = $1', [id])).rows[0].stock as number
+const stockOf = async (id: number) =>
+  (await pool.query('SELECT stock::float AS stock FROM store_products WHERE product_id = $1', [id])).rows[0].stock as number
 
 beforeEach(async () => {
   await migrate()
@@ -85,7 +87,8 @@ describe('tickets', () => {
   })
 
   it('an item without stock tracking never moves its stock, nor warns', async () => {
-    await pool.query('UPDATE products SET track_stock = false, stock = 0 WHERE id = 7')
+    await pool.query('UPDATE products SET track_stock = false WHERE id = 7')
+    await pool.query('UPDATE store_products SET stock = 0 WHERE product_id = 7')
     const res = await sell({ items: [{ productId: 7, quantity: 3 }], payments: cash(30_000) })
     expect(res.status).toBe(201)
     expect(res.body.warnings).toBeUndefined()
@@ -163,8 +166,8 @@ describe('cancelling a sale', () => {
 
   it('cannot reach another store ticket', async () => {
     const id = await sale()
-    await pool.query(`INSERT INTO stores (name) VALUES ('Autre')`)
-    await pool.query(`UPDATE tickets SET store_id = (SELECT max(id) FROM stores) WHERE id = $1`, [id])
+    const { storeId } = await strangerShop()
+    await pool.query('UPDATE tickets SET store_id = $2 WHERE id = $1', [id, storeId])
     expect((await cancel(id, ownerToken)).status).toBe(404)
   })
 
@@ -177,12 +180,7 @@ describe('cancelling a sale', () => {
 
 describe('payments', () => {
   // 1 237,50 HTG: a total that needs cash rounding (5 HTG step in the demo store).
-  const oddProduct = async () =>
-    (
-      await pool.query<{ id: number }>(
-        `INSERT INTO products (store_id, name, price_cents, stock) SELECT id, 'Article test', 123750, 10 FROM stores RETURNING id`,
-      )
-    ).rows[0]!.id
+  const oddProduct = () => putItem({ businessId: 1, storeId: 1 }, 'Article test', 123_750, 10)
 
   it('lists the payment methods for the till', async () => {
     const res = await request(app).get('/payment-methods').set(auth())

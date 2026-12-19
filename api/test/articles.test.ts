@@ -22,7 +22,8 @@ const login = async (identifier: string) =>
   (await request(app).post('/auth/login').send({ identifier, password: DEMO_PASSWORD })).body.token as string
 const sell = (items: object[], payments: object[] = [{ methodId: cashId, tenderedCents: 10_000_000 }], clientId = randomUUID()) =>
   request(app).post('/tickets').set(as(seller)).send({ clientId, items, payments })
-const stockOf = async (id: number) => (await pool.query('SELECT stock::float AS stock FROM products WHERE id = $1', [id])).rows[0].stock as number
+const stockOf = async (id: number) =>
+  (await pool.query('SELECT stock::float AS stock FROM store_products WHERE product_id = $1', [id])).rows[0].stock as number
 const search = async (q: string) =>
   (
     (

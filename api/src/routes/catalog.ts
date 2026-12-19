@@ -4,6 +4,8 @@ import { authOf, requireRole } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 import { TIMEZONE } from '../period.js'
+import { lockProducts, moveStock } from '../stock.js'
+import { MY_STORES } from './stores.js'
 
 // The back-office view of items: cost, alert level, archived ones. The till's own list stays in store.ts.
 export const catalogRouter = Router()
@@ -38,12 +40,15 @@ const createBody = itemFields.extend({ stock: positiveQuantity }).refine(wholeUn
 // ponytail: two managers editing the same item at once, the last one wins; add a version check if it ever hurts.
 const updateBody = itemFields.refine(wholeUnits, 'Whole units only')
 
+/** An item and its row in the open shop ($1). */
+const SHELF = 'products p JOIN store_products sp ON sp.product_id = p.id AND sp.store_id = $1 LEFT JOIN categories c ON c.id = p.category_id'
+
 /** Tracked items at or below their alert level; nothing left counts as an alert when no level is set. */
-export const LOW_STOCK = 'track_stock AND archived_at IS NULL AND stock <= coalesce(low_stock_at, 0)'
+export const LOW_STOCK = 'sp.available AND p.track_stock AND p.archived_at IS NULL AND sp.stock <= coalesce(sp.low_stock_at, 0)'
 
 const ITEM = `p.id, p.name, p.category_id AS "categoryId", c.name AS "categoryName", c.color AS "categoryColor",
-  p.price_cents AS "priceCents", p.cost_cents AS "costCents", p.sold_by AS "soldBy", p.sku, p.barcode,
-  p.stock::float AS stock, p.track_stock AS "trackStock", p.low_stock_at::float AS "lowStockAt",
+  coalesce(sp.price_cents, p.price_cents) AS "priceCents", p.cost_cents AS "costCents", p.sold_by AS "soldBy", p.sku, p.barcode,
+  sp.stock::float AS stock, sp.available, p.track_stock AS "trackStock", sp.low_stock_at::float AS "lowStockAt",
   p.photo_id AS "photoId", p.archived_at IS NOT NULL AS archived, (${LOW_STOCK}) AS low`
 
 const conflict = wordConflict({
@@ -54,9 +59,9 @@ const conflict = wordConflict({
 
 const itemNotFound = () => new HttpError(404, 'product_not_found', 'Article introuvable')
 
-async function assertCategory(storeId: number, categoryId: number | null) {
+async function assertCategory(businessId: number, categoryId: number | null) {
   if (categoryId === null) return
-  const { rowCount } = await pool.query('SELECT 1 FROM categories WHERE id = $1 AND store_id = $2', [categoryId, storeId])
+  const { rowCount } = await pool.query('SELECT 1 FROM categories WHERE id = $1 AND business_id = $2', [categoryId, businessId])
   if (!rowCount) throw new HttpError(422, 'category_not_found', 'Cette catégorie n’existe plus')
 }
 
@@ -72,7 +77,7 @@ const STATUS = { selling: 'p.archived_at IS NULL', low: LOW_STOCK, archived: 'p.
 catalogRouter.get('/store/products', requireRole('manager'), async (req, res) => {
   const { storeId } = authOf(res.locals)
   const { search, categoryId, status, page, limit } = listQuery.parse(req.query)
-  const where = `p.store_id = $1 AND ${STATUS[status]}
+  const where = `${STATUS[status]}
        AND ($2::text IS NULL OR p.name ILIKE $2 OR c.name ILIKE $2 OR lower(p.sku) = lower($3) OR p.barcode = $3)
        AND ($4::int IS NULL OR p.category_id = $4)`
   const params = [storeId, search ? `%${search.replace(/[\\%_]/g, '\\$&')}%` : null, search ?? null, categoryId ?? null]
@@ -87,16 +92,16 @@ catalogRouter.get('/store/products', requireRole('manager'), async (req, res) =>
          GROUP BY i.product_id
        )
        SELECT ${ITEM}, coalesce(week.sold, 0) AS "soldThisWeek", (count(*) OVER (PARTITION BY p.category_id))::int AS "categoryCount"
-       FROM products p LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN week ON week.product_id = p.id
+       FROM ${SHELF} LEFT JOIN week ON week.product_id = p.id
        WHERE ${where} ORDER BY p.category_id NULLS LAST, lower(p.name), p.id LIMIT $5 OFFSET $6`,
       [...params, limit, (page - 1) * limit, TIMEZONE],
     ),
-    pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE ${where}`, params),
+    pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${SHELF} WHERE ${where}`, params),
     // The whole catalog, whatever the search: what the tabs of the screen announce.
     pool.query(
       `SELECT (count(*) FILTER (WHERE archived_at IS NULL))::int AS selling, (count(*) FILTER (WHERE ${LOW_STOCK}))::int AS low,
               (count(*) FILTER (WHERE archived_at IS NOT NULL))::int AS archived
-       FROM products WHERE store_id = $1`,
+       FROM ${SHELF}`,
       [storeId],
     ),
   ])
@@ -104,53 +109,73 @@ catalogRouter.get('/store/products', requireRole('manager'), async (req, res) =>
 })
 
 catalogRouter.get('/store/products/:id', requireRole('manager'), async (req, res) => {
-  const { storeId } = authOf(res.locals)
+  const { businessId, employeeId, storeId, role } = authOf(res.locals)
+  // basePriceCents is the price common to every shop; priceCents is what this one charges.
   const { rows } = await pool.query(
-    `SELECT ${ITEM}, EXISTS (SELECT 1 FROM ticket_items i WHERE i.product_id = p.id) AS sold
-     FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE p.id = $1 AND p.store_id = $2`,
-    [id.parse(req.params.id), storeId],
+    `SELECT ${ITEM}, p.price_cents AS "basePriceCents", EXISTS (SELECT 1 FROM ticket_items i WHERE i.product_id = p.id) AS sold
+     FROM ${SHELF} WHERE p.id = $2`,
+    [storeId, id.parse(req.params.id)],
   )
   if (!rows[0]) throw itemNotFound()
-  res.json(rows[0])
+  const { rows: stores } = await pool.query(
+    `SELECT s.id AS "storeId", s.name, o.stock::float AS stock, o.low_stock_at::float AS "lowStockAt", o.price_cents AS "priceCents", o.available
+     FROM stores s JOIN store_products o ON o.store_id = s.id AND o.product_id = $4 WHERE ${MY_STORES} ORDER BY s.id`,
+    [businessId, employeeId, role, rows[0].id],
+  )
+  res.json({ ...rows[0], stores })
+})
+
+const shelfBody = z.object({ priceCents: cents.positive().nullable(), lowStockAt: positiveQuantity.nullable(), available: z.boolean() })
+
+// What differs in one shop: its own price, its alert level, or not sold there at all.
+catalogRouter.put('/store/products/:id/stores/:storeId', requireRole('manager'), async (req, res) => {
+  const { businessId, employeeId, role } = authOf(res.locals)
+  const body = shelfBody.parse(req.body)
+  const { rowCount } = await pool.query(
+    `UPDATE store_products sp SET price_cents = $6, low_stock_at = $7, available = $8 FROM stores s
+     WHERE s.id = sp.store_id AND ${MY_STORES} AND sp.store_id = $4 AND sp.product_id = $5`,
+    [businessId, employeeId, role, id.parse(req.params.storeId), id.parse(req.params.id), body.priceCents, body.lowStockAt, body.available],
+  )
+  if (!rowCount) throw itemNotFound()
+  res.status(204).end()
 })
 
 catalogRouter.post('/store/products', requireRole('manager'), async (req, res) => {
-  const { storeId } = authOf(res.locals)
+  const { businessId, storeId } = authOf(res.locals)
   const item = createBody.parse(req.body)
-  await assertCategory(storeId, item.categoryId)
-  const { rows } = await pool
-    .query<{ id: number }>(
-      `INSERT INTO products (store_id, name, category_id, price_cents, cost_cents, sold_by, sku, barcode, track_stock, low_stock_at, stock)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
-      [
-        storeId,
-        item.name,
-        item.categoryId,
-        item.priceCents,
-        item.costCents,
-        item.soldBy,
-        item.sku,
-        item.barcode,
-        item.trackStock,
-        item.lowStockAt,
-        item.trackStock ? item.stock : 0,
-      ],
+  await assertCategory(businessId, item.categoryId)
+  const created = await withTransaction(async (db) => {
+    // A shop opened at the same moment waits here (see POST /stores): it will find this item.
+    await db.query('SELECT 1 FROM businesses WHERE id = $1 FOR SHARE', [businessId])
+    const { rows } = await db.query<{ id: number }>(
+      `INSERT INTO products (business_id, name, category_id, price_cents, cost_cents, sold_by, sku, barcode, track_stock)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+      [businessId, item.name, item.categoryId, item.priceCents, item.costCents, item.soldBy, item.sku, item.barcode, item.trackStock],
     )
-    .catch(conflict)
-  res.status(201).json(rows[0])
+    const productId = rows[0]!.id
+    // Every shop gets the item; the stock typed in the form is the one of the open shop.
+    await db.query('INSERT INTO store_products (store_id, product_id, low_stock_at) SELECT id, $2, $3 FROM stores WHERE business_id = $1', [
+      businessId,
+      productId,
+      item.lowStockAt,
+    ])
+    if (item.stock > 0) await moveStock(db, { storeId, productId, quantity: item.stock })
+    return productId
+  }).catch(conflict)
+  res.status(201).json({ id: created })
 })
 
 // The stock is not part of the edit: saving a form opened an hour ago would erase the sales made since.
 catalogRouter.put('/store/products/:id', requireRole('manager'), async (req, res) => {
-  const { storeId } = authOf(res.locals)
+  const { businessId, storeId } = authOf(res.locals)
   const productId = id.parse(req.params.id)
   const item = updateBody.parse(req.body)
-  await assertCategory(storeId, item.categoryId)
+  await assertCategory(businessId, item.categoryId)
   await withTransaction(async (db) => {
     // FOR UPDATE: a sale of this item waits, so it cannot slip in between the check and the change of unit.
-    const { rows: locked } = await db.query<{ sold_by: string }>('SELECT sold_by FROM products WHERE id = $1 AND store_id = $2 FOR UPDATE', [
+    const { rows: locked } = await db.query<{ sold_by: string }>('SELECT sold_by FROM products WHERE id = $1 AND business_id = $2 FOR UPDATE', [
       productId,
-      storeId,
+      businessId,
     ])
     if (!locked[0]) throw itemNotFound()
     if (locked[0].sold_by !== item.soldBy) {
@@ -160,9 +185,10 @@ catalogRouter.put('/store/products/:id', requireRole('manager'), async (req, res
     }
     await db.query(
       `UPDATE products SET name = $2, category_id = $3, price_cents = $4, cost_cents = $5, sold_by = $6, sku = $7, barcode = $8,
-              track_stock = $9, low_stock_at = $10 WHERE id = $1`,
-      [productId, item.name, item.categoryId, item.priceCents, item.costCents, item.soldBy, item.sku, item.barcode, item.trackStock, item.lowStockAt],
+              track_stock = $9 WHERE id = $1`,
+      [productId, item.name, item.categoryId, item.priceCents, item.costCents, item.soldBy, item.sku, item.barcode, item.trackStock],
     )
+    await db.query('UPDATE store_products SET low_stock_at = $3 WHERE store_id = $1 AND product_id = $2', [storeId, productId, item.lowStockAt])
   }).catch(conflict)
   res.json({ id: productId })
 })
@@ -172,35 +198,27 @@ const stockBody = z.union([z.object({ add: quantity }).strict(), z.object({ coun
 
 // ponytail: no history of the adjustments; add a stock_movements table when someone asks "who changed it?".
 catalogRouter.post('/store/products/:id/stock', requireRole('manager'), async (req, res) => {
-  const { storeId } = authOf(res.locals)
+  const { businessId, storeId } = authOf(res.locals)
   const productId = id.parse(req.params.id)
   const body = stockBody.parse(req.body)
   const value = 'add' in body ? body.add : body.count
   const stock = await withTransaction(async (db) => {
-    const { rows } = await db.query<{ sold_by: string; track_stock: boolean }>(
-      'SELECT sold_by, track_stock FROM products WHERE id = $1 AND store_id = $2 FOR UPDATE',
-      [productId, storeId],
-    )
-    const item = rows[0]
+    const item = (await lockProducts(db, { businessId, storeId }, [productId])).get(productId)
     if (!item) throw itemNotFound()
-    if (!item.track_stock) throw new HttpError(422, 'stock_not_tracked', 'Le stock de cet article n’est pas suivi')
-    if (item.sold_by === 'unit' && !Number.isInteger(value)) throw new HttpError(422, 'quantity_not_whole', 'Cet article se compte à l’unité')
-    const updated = await db.query<{ stock: number }>(
-      `UPDATE products SET stock = $2::numeric + CASE WHEN $3::boolean THEN stock ELSE 0 END WHERE id = $1 RETURNING stock::float AS stock`,
-      [productId, value, 'add' in body],
-    )
-    return updated.rows[0]!.stock
+    if (!item.trackStock) throw new HttpError(422, 'stock_not_tracked', 'Le stock de cet article n’est pas suivi')
+    if (item.soldBy === 'unit' && !Number.isInteger(value)) throw new HttpError(422, 'quantity_not_whole', 'Cet article se compte à l’unité')
+    return moveStock(db, { storeId, productId, quantity: 'add' in body ? value : value - item.stock })
   })
   res.json({ stock })
 })
 
 // Never deleted: old tickets point to the item. Archived, it leaves the till and the alerts.
 catalogRouter.put('/store/products/:id/archived', requireRole('manager'), async (req, res) => {
-  const { storeId } = authOf(res.locals)
+  const { businessId } = authOf(res.locals)
   const { archived } = z.object({ archived: z.boolean() }).parse(req.body)
   const { rowCount } = await pool.query(
-    'UPDATE products SET archived_at = CASE WHEN $3::boolean THEN coalesce(archived_at, now()) END WHERE id = $1 AND store_id = $2',
-    [id.parse(req.params.id), storeId, archived],
+    'UPDATE products SET archived_at = CASE WHEN $3::boolean THEN coalesce(archived_at, now()) END WHERE id = $1 AND business_id = $2',
+    [id.parse(req.params.id), businessId, archived],
   )
   if (!rowCount) throw itemNotFound()
   res.status(204).end()
@@ -216,21 +234,21 @@ const categoryBody = z.object({
 const categoryNotFound = () => new HttpError(404, 'category_not_found', 'Catégorie introuvable')
 
 catalogRouter.post('/categories', requireRole('manager'), async (req, res) => {
-  const { storeId } = authOf(res.locals)
+  const { businessId } = authOf(res.locals)
   const { name, color } = categoryBody.parse(req.body)
   const { rows } = await pool
-    .query('INSERT INTO categories (store_id, name, color) VALUES ($1, $2, $3) RETURNING id, name, color', [storeId, name, color])
+    .query('INSERT INTO categories (business_id, name, color) VALUES ($1, $2, $3) RETURNING id, name, color', [businessId, name, color])
     .catch(conflict)
   res.status(201).json(rows[0])
 })
 
 catalogRouter.put('/categories/:id', requireRole('manager'), async (req, res) => {
-  const { storeId } = authOf(res.locals)
+  const { businessId } = authOf(res.locals)
   const { name, color } = categoryBody.parse(req.body)
   const { rows } = await pool
-    .query('UPDATE categories SET name = $3, color = $4 WHERE id = $1 AND store_id = $2 RETURNING id, name, color', [
+    .query('UPDATE categories SET name = $3, color = $4 WHERE id = $1 AND business_id = $2 RETURNING id, name, color', [
       id.parse(req.params.id),
-      storeId,
+      businessId,
       name,
       color,
     ])
@@ -240,10 +258,10 @@ catalogRouter.put('/categories/:id', requireRole('manager'), async (req, res) =>
 })
 
 catalogRouter.delete('/categories/:id', requireRole('manager'), async (req, res) => {
-  const { storeId } = authOf(res.locals)
+  const { businessId } = authOf(res.locals)
   const categoryId = id.parse(req.params.id)
   await withTransaction(async (db) => {
-    const { rowCount } = await db.query('SELECT 1 FROM categories WHERE id = $1 AND store_id = $2 FOR UPDATE', [categoryId, storeId])
+    const { rowCount } = await db.query('SELECT 1 FROM categories WHERE id = $1 AND business_id = $2 FOR UPDATE', [categoryId, businessId])
     if (!rowCount) throw categoryNotFound()
     await db.query('UPDATE products SET category_id = NULL WHERE category_id = $1', [categoryId]) // the items stay in sale
     await db.query('DELETE FROM categories WHERE id = $1', [categoryId])

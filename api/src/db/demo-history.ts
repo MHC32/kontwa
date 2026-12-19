@@ -32,11 +32,22 @@ export async function addDemoHistory(days = 30): Promise<number> {
     ).rows
     // Rice, oil and water sell more often than toothpaste: repeat them in the draw.
     const weighted = products.flatMap((p) => (p.id <= 2 || p.name.startsWith('Eau') ? [p, p, p] : [p]))
-    const sellers = (await db.query<{ id: number }>(`SELECT id FROM employees WHERE status = 'active' ORDER BY id`)).rows
+    const stores = (await db.query<{ id: number }>('SELECT id FROM stores ORDER BY id')).rows
+    const sellersOf = new Map<number, Array<{ id: number }>>()
+    for (const store of stores) {
+      const { rows } = await db.query<{ id: number }>(
+        `SELECT e.id FROM employees e JOIN employee_stores es ON es.employee_id = e.id WHERE es.store_id = $1 AND e.status = 'active' ORDER BY e.id`,
+        [store.id],
+      )
+      sellersOf.set(store.id, rows)
+    }
     const owner = (await db.query<{ id: number }>(`SELECT id FROM employees WHERE role = 'owner'`)).rows[0]!
-    const methods = (await db.query<{ id: number; name: string; kind: string }>('SELECT id, name, kind FROM payment_methods ORDER BY id')).rows
-    const cash = methods.find((m) => m.kind === 'cash')!
-    const others = methods.filter((m) => m.kind !== 'cash')
+    const methods = (
+      await db.query<{ id: number; store_id: number; name: string; kind: string }>(
+        // Not the store card: a payment without a card behind it would be a lie.
+        `SELECT id, store_id, name, kind FROM payment_methods WHERE kind <> 'store_card' ORDER BY id`,
+      )
+    ).rows
 
     // Today only gets the hours already past: no sale in the future.
     const nowHour = (await db.query<{ h: number }>('SELECT extract(hour FROM now() AT TIME ZONE $1)::int AS h', [TIMEZONE])).rows[0]!.h
@@ -59,13 +70,16 @@ export async function addDemoHistory(days = 30): Promise<number> {
         }
         const total = [...lines.values()].reduce((sum, l) => sum + lineTotalCents(l.product.price_cents, l.quantity), 0)
         const cancelled = random() < 0.03
-        const method = random() < 0.7 ? cash : pick(others)
-        const seller = pick(sellers)
+        // The first shop is the busy one: about two sales out of three.
+        const storeId = stores.length > 1 && random() > 0.65 ? stores[1]!.id : stores[0]!.id
+        const here = methods.filter((m) => m.store_id === storeId)
+        const method = random() < 0.7 ? here.find((m) => m.kind === 'cash')! : pick(here.filter((m) => m.kind !== 'cash'))
+        const seller = pick(sellersOf.get(storeId)!)
         const { rows } = await db.query<{ id: number }>(
           `INSERT INTO tickets (code, store_id, employee_id, total_cents, status, created_at, cancelled_at, cancelled_by, cancel_reason)
-           SELECT $1, s.id, $2, $3, $4, c.at, CASE WHEN $4 = 'cancelled' THEN c.at + interval '5 minutes' END,
+           SELECT $1, $10, $2, $3, $4, c.at, CASE WHEN $4 = 'cancelled' THEN c.at + interval '5 minutes' END,
                   CASE WHEN $4 = 'cancelled' THEN $5::int END, CASE WHEN $4 = 'cancelled' THEN 'Erreur de saisie' END
-           FROM stores s, (SELECT ((now() AT TIME ZONE $9)::date - $6::int + make_time($7, $8, 0)) AT TIME ZONE $9 AS at) c
+           FROM (SELECT ((now() AT TIME ZONE $9)::date - $6::int + make_time($7, $8, 0)) AT TIME ZONE $9 AS at) c
            RETURNING id`,
           [
             `DEMO${String(++count).padStart(5, '0')}`,
@@ -77,6 +91,7 @@ export async function addDemoHistory(days = 30): Promise<number> {
             hour,
             minute,
             TIMEZONE,
+            storeId,
           ],
         )
         const ticketId = rows[0]!.id

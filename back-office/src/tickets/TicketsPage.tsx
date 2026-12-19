@@ -1,11 +1,13 @@
+import { useMutation } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
 import { useRef } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useEmployees } from '../employees/employees'
+import { download } from '../lib/api'
 import { formatAmount, formatDay, formatTime, formatWhole, plural } from '../lib/format'
 import { PERIODS, periodRange } from '../lib/period'
 import { useStoreMethods } from '../settings/settings'
-import { Button, buttonClass } from '../ui/Button'
+import { Button } from '../ui/Button'
 import { Filter, SearchBox } from '../ui/fields'
 import { Alert, Empty, Loading } from '../ui/messages'
 import { PageHeader } from '../ui/PageHeader'
@@ -42,6 +44,7 @@ export function TicketsPage() {
     if (value) query.set(name, value)
   }
   const exported = query.toString()
+  const csv = useMutation({ mutationFn: () => download(`/store/tickets.csv?${exported}`) })
   query.set('page', String(page))
   query.set('limit', String(PAGE_SIZE))
   const tickets = useTickets(query.toString())
@@ -64,10 +67,10 @@ export function TicketsPage() {
           action={
             // The API exports one period at a time.
             !everything && (
-              <a href={`/api/store/tickets.csv?${exported}`} download className={buttonClass('line')}>
+              <Button pending={csv.isPending} onClick={() => csv.mutate()}>
                 <Download className="size-5" aria-hidden="true" />
                 Exporter en CSV
-              </a>
+              </Button>
             )
           }
         >
@@ -126,6 +129,7 @@ export function TicketsPage() {
 
       <div ref={list} className="scroll-mt-4">
         {tickets.isPending && <Loading className="mt-8">Chargement des tickets…</Loading>}
+        {csv.isError && <Alert className="mt-8">{csv.error.message}</Alert>}
         {tickets.isError && <Alert className="mt-8">{tickets.error.message}</Alert>}
         {data?.total === 0 && (
           <Empty

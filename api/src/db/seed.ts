@@ -64,15 +64,16 @@ const PRODUCTS: SeedProduct[] = [
 
 export async function seed(): Promise<void> {
   await pool.query(
-    'TRUNCATE store_card_events, store_card_movements, store_cards, images, sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employees, stores RESTART IDENTITY CASCADE',
+    'TRUNCATE store_card_events, store_card_movements, store_cards, images, sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employee_stores, store_products, employees, stores, businesses RESTART IDENTITY CASCADE',
   )
-  const store = await pool.query<{ id: number }>(`INSERT INTO stores (name, address, receipt_footer) VALUES ($1, $2, $3) RETURNING id`, [
-    'Boutik Solèy',
-    'Delmas 33, Port-au-Prince',
-    'Mèsi anpil, n a wè ankò !',
-  ])
+  const business = await pool.query<{ id: number }>(`INSERT INTO businesses (name) VALUES ('Boutik Solèy') RETURNING id`)
+  const businessId = business.rows[0]!.id
+  const store = await pool.query<{ id: number }>(
+    `INSERT INTO stores (business_id, name, address, receipt_footer) VALUES ($1, $2, $3, $4) RETURNING id`,
+    [businessId, 'Boutik Solèy', 'Delmas 33, Port-au-Prince', 'Mèsi anpil, n a wè ankò !'],
+  )
   const storeId = store.rows[0]!.id
-  await setImage('logo', storeId, storeId, await picture('logo'))
+  await setImage('logo', storeId, businessId, await picture('logo'))
   const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10)
   const employees: Array<[string, string, string, string, number, string]> = [
     ['Vendeur Démo', DEMO_EMAIL, DEMO_PHONE, 'seller', 5, DEMO_SELLER_PIN],
@@ -80,9 +81,11 @@ export async function seed(): Promise<void> {
   ]
   for (const [fullName, email, phone, role, commission, pin] of employees) {
     await pool.query(
-      `INSERT INTO employees (store_id, full_name, email, phone, password_hash, address, commission_rate, role, pin_hmac)
-       VALUES ($1, $2, $3, $4, $5, 'Pétion-Ville, Haïti', $6, $7, $8)`,
-      [storeId, fullName, email, phone, passwordHash, commission, role, pinHmac(storeId, pin)],
+      `WITH e AS (
+         INSERT INTO employees (business_id, store_id, full_name, email, phone, password_hash, address, commission_rate, role, pin_hmac)
+         VALUES ($1, $2, $3, $4, $5, $6, 'Pétion-Ville, Haïti', $7, $8, $9) RETURNING id, store_id
+       ) INSERT INTO employee_stores (employee_id, store_id) SELECT id, store_id FROM e`,
+      [businessId, storeId, fullName, email, phone, passwordHash, commission, role, pinHmac(businessId, pin)],
     )
   }
   // Every demo price is a multiple of 5 HTG; cash is rounded to 5 HTG for odd totals (weighed goods, later).
@@ -92,8 +95,8 @@ export async function seed(): Promise<void> {
   )
   const categoryIds = new Map<string, number>()
   for (const [name, color] of CATEGORIES) {
-    const { rows } = await pool.query<{ id: number }>('INSERT INTO categories (store_id, name, color) VALUES ($1, $2, $3) RETURNING id', [
-      storeId,
+    const { rows } = await pool.query<{ id: number }>('INSERT INTO categories (business_id, name, color) VALUES ($1, $2, $3) RETURNING id', [
+      businessId,
       name,
       color,
     ])
@@ -101,28 +104,61 @@ export async function seed(): Promise<void> {
   }
   for (const p of PRODUCTS) {
     const { rows } = await pool.query<{ id: number }>(
-      `INSERT INTO products (store_id, name, price_cents, stock, category_id, sold_by, sku, barcode, track_stock, cost_cents, low_stock_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      `WITH p AS (
+         INSERT INTO products (business_id, name, price_cents, category_id, sold_by, sku, barcode, track_stock, cost_cents)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id
+       ) INSERT INTO store_products (store_id, product_id, stock, low_stock_at) SELECT $10, id, $11, $12 FROM p RETURNING product_id AS id`,
       [
-        storeId,
+        businessId,
         p.name,
         p.price,
-        p.stock,
         categoryIds.get(p.category),
         p.soldBy ?? 'unit',
         p.sku ?? null,
         p.barcode ?? null,
         p.tracked ?? true,
         p.cost ?? null,
+        storeId,
+        p.stock,
         p.lowStockAt ?? null,
       ],
     )
-    if (p.photo) await setImage('photo', rows[0]!.id, storeId, await picture(p.photo))
+    if (p.photo) await setImage('photo', rows[0]!.id, businessId, await picture(p.photo))
   }
+}
+
+/** A second shop for the demo, with its own shelves, one of its own prices and its own manager. Never in the tests. */
+export async function addSecondStore(): Promise<void> {
+  const { rows } = await pool.query<{ id: number }>(
+    `INSERT INTO stores (business_id, name, address, receipt_footer, logo_id)
+     SELECT business_id, 'Solèy Pétion-Ville', 'Rue Grégoire, Pétion-Ville', receipt_footer, NULL FROM stores WHERE id = 1 RETURNING id`,
+  )
+  const storeId = rows[0]!.id
+  await setImage('logo', storeId, 1, await picture('logo'))
+  await pool.query(
+    `INSERT INTO payment_methods (store_id, name, kind, rounding_step_cents) SELECT $1, name, kind, rounding_step_cents FROM payment_methods WHERE store_id = 1 ORDER BY id`,
+    [storeId],
+  )
+  // Rice costs more up the hill, and the herring is not sold there.
+  await pool.query(
+    `INSERT INTO store_products (store_id, product_id, stock, low_stock_at, price_cents, available)
+     SELECT $1, o.product_id, CASE WHEN o.stock > 0 THEN (o.stock * 0.6)::int + 6 ELSE 0 END, o.low_stock_at,
+            CASE WHEN p.sku = 'RIZ-5LB' THEN 80000 END, p.name <> 'Hareng saur'
+     FROM store_products o JOIN products p ON p.id = o.product_id WHERE o.store_id = 1`,
+    [storeId],
+  )
+  await pool.query(
+    `WITH e AS (
+       INSERT INTO employees (business_id, store_id, full_name, email, password_hash, role, pin_hmac)
+       VALUES (1, $1, 'Gérante Démo', 'gerante@kontwa.app', $2, 'manager', $3) RETURNING id, store_id
+     ) INSERT INTO employee_stores (employee_id, store_id) SELECT id, store_id FROM e`,
+    [storeId, await bcrypt.hash(DEMO_PASSWORD, 10), pinHmac(1, '3333')],
+  )
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   await seed()
+  await addSecondStore()
   const tickets = await addDemoHistory()
   console.log(`Seeded with ${tickets} fictional tickets over 30 days. Owner: ${DEMO_OWNER_EMAIL}, seller: ${DEMO_EMAIL}, password ${DEMO_PASSWORD}`)
   await pool.end()

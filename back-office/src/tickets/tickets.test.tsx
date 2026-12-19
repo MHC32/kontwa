@@ -95,7 +95,10 @@ describe('tickets list', () => {
     const { from, to } = periodRange('7d')
     await vi.waitFor(() => expect(lastList()).toBe(`/api/store/tickets?from=${from}&to=${to}&type=refund&page=1&limit=20`))
     expect(router.state.location.search).toBe('?type=refund')
-    expect(screen.getByRole('link', { name: 'Exporter en CSV' })).toHaveAttribute('href', `/api/store/tickets.csv?from=${from}&to=${to}&type=refund`)
+    URL.createObjectURL = () => 'blob:csv'
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    await user.click(screen.getByRole('button', { name: 'Exporter en CSV' }))
+    expect(fetch).toHaveBeenLastCalledWith(`/api/store/tickets.csv?from=${from}&to=${to}&type=refund`, expect.anything())
   })
 
   it('offers the whole history when a search finds nothing in the period', async () => {

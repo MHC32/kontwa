@@ -13,7 +13,8 @@ let cashId = 0
 const as = (token: string) => ({ Authorization: `Bearer ${token}` })
 const login = async (identifier: string) =>
   (await request(app).post('/auth/login').send({ identifier, password: DEMO_PASSWORD })).body.token as string
-const stockOf = async (id: number) => (await pool.query('SELECT stock::float AS stock FROM products WHERE id = $1', [id])).rows[0].stock as number
+const stockOf = async (id: number) =>
+  (await pool.query('SELECT stock::float AS stock FROM store_products WHERE product_id = $1', [id])).rows[0].stock as number
 
 // Riz (750 HTG) x2 + Huile (450 HTG) x1 = 1 950 HTG, sold by the seller.
 const sale = async () =>

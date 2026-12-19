@@ -9,8 +9,9 @@ import { HttpError } from './http.js'
 import { pinHmac } from './pin.js'
 
 export type Role = 'owner' | 'manager' | 'seller'
-export type Auth = { employeeId: number; storeId: number; role: Role }
-type TokenPayload = { employeeId: number }
+/** `storeId` is the shop open on the screen or the till; `businessId` is what its shops share. */
+export type Auth = { employeeId: number; businessId: number; storeId: number; role: Role }
+type TokenPayload = { employeeId: number; storeId?: number }
 
 const RANK: Record<Role, number> = { seller: 1, manager: 2, owner: 3 }
 const MAX_PIN_FAILURES = 5
@@ -50,7 +51,11 @@ export const sessionOf = (req: Parameters<RequestHandler>[0]): string | null => 
   return token ? hashToken(token) : null
 }
 
-const sign = (employeeId: number, expiresIn: '7d' | '12h') => jwt.sign({ employeeId } satisfies TokenPayload, config.jwtSecret, { expiresIn })
+const sign = (payload: TokenPayload, expiresIn: '7d' | '12h') => jwt.sign(payload, config.jwtSecret, { expiresIn })
+
+/** Whether employee `e` works in shop $1. The owner works in every shop of the business. */
+const OPENS_STORE = `EXISTS (SELECT 1 FROM stores s WHERE s.id = $1 AND s.business_id = e.business_id
+  AND (e.role = 'owner' OR EXISTS (SELECT 1 FROM employee_stores es WHERE es.employee_id = e.id AND es.store_id = s.id)))`
 
 export const authRouter = Router()
 
@@ -76,7 +81,7 @@ async function checkPassword(body: unknown): Promise<Account> {
 // API clients and tests: a Bearer token in the body.
 authRouter.post('/login', async (req, res) => {
   const employee = await checkPassword(req.body)
-  res.json({ token: sign(employee.id, '7d'), employee })
+  res.json({ token: sign({ employeeId: employee.id }, '7d'), employee })
 })
 
 // Back-office: the session lives in an httpOnly cookie that page scripts cannot read, and in the database,
@@ -126,9 +131,12 @@ authRouter.post('/pin', async (req, res) => {
 
   await assertPinNotLocked(storeId, clientKey)
 
+  // An unknown shop has no business: the hash matches nobody, and the try is counted like any other.
+  const { rows: stores } = await pool.query<{ business_id: number }>('SELECT business_id FROM stores WHERE id = $1', [storeId])
+  const businessId = stores[0]?.business_id ?? 0
   const { rows } = await pool.query<{ id: number; full_name: string; role: Role }>(
-    'SELECT id, full_name, role FROM employees WHERE store_id = $1 AND pin_hmac = $2',
-    [storeId, pinHmac(storeId, pin)],
+    `SELECT id, full_name, role FROM employees e WHERE business_id = $2 AND pin_hmac = $3 AND ${OPENS_STORE}`,
+    [storeId, businessId, pinHmac(businessId, pin)],
   )
   const employee = rows[0]
   if (!employee) {
@@ -137,15 +145,18 @@ authRouter.post('/pin', async (req, res) => {
   }
   // No status check: the database refuses a PIN on a deactivated account (0014).
   await pool.query('DELETE FROM pin_attempts WHERE store_id = $1 AND client_key = $2', [storeId, clientKey])
-  res.json({ token: sign(employee.id, '12h'), employee: { id: employee.id, fullName: employee.full_name, role: employee.role } })
+  res.json({
+    token: sign({ employeeId: employee.id, storeId }, '12h'),
+    employee: { id: employee.id, fullName: employee.full_name, role: employee.role },
+  })
 })
 
 /** Who is calling: the till's Bearer token, or the back-office session cookie. */
-async function callerOf(req: Parameters<RequestHandler>[0]): Promise<number> {
+async function callerOf(req: Parameters<RequestHandler>[0]): Promise<TokenPayload> {
   const bearer = req.headers.authorization?.replace(/^Bearer /, '')
   if (bearer) {
     try {
-      return (jwt.verify(bearer, config.jwtSecret) as TokenPayload).employeeId
+      return jwt.verify(bearer, config.jwtSecret) as TokenPayload
     } catch {
       throw new HttpError(401, 'unauthenticated', 'Session expirée, reconnectez-vous')
     }
@@ -161,18 +172,32 @@ async function callerOf(req: Parameters<RequestHandler>[0]): Promise<number> {
   if (!SAFE_METHODS.has(req.method) && !config.allowedOrigins.includes(req.headers.origin ?? '')) {
     throw new HttpError(403, 'origin_forbidden', 'Requête refusée : origine non autorisée')
   }
-  return rows[0].employee_id
+  return { employeeId: rows[0].employee_id }
 }
 
-/** Identifies the caller, then reads role and status from the database: a change takes effect at the next request. */
+const storeHeader = z.coerce.number().int().positive().max(2_147_483_647)
+
+/**
+ * Identifies the caller, then reads role, status and shops from the database: a change takes effect at the next request.
+ * A till stays in the shop where the PIN was typed; the back-office names the open shop in X-Store-Id.
+ */
 export const requireAuth: RequestHandler = async (req, res, next) => {
-  const employeeId = await callerOf(req)
-  const { rows } = await pool.query<{ store_id: number; role: Role; status: string }>('SELECT store_id, role, status FROM employees WHERE id = $1', [
-    employeeId,
-  ])
+  const caller = await callerOf(req)
+  const named = req.headers['x-store-id']
+  const asked = caller.storeId ?? (named === undefined ? null : storeHeader.parse(named))
+  const { rows } = await pool.query<{ business_id: number; store_id: number; role: Role; status: string; opens: boolean }>(
+    `SELECT e.business_id, e.store_id, e.role, e.status, ($1::int IS NULL OR ${OPENS_STORE}) AS opens FROM employees e WHERE e.id = $2`,
+    [asked, caller.employeeId],
+  )
   const employee = rows[0]
   if (employee?.status !== 'active') throw new HttpError(403, 'inactive', 'Ce compte est désactivé')
-  res.locals.auth = { employeeId, storeId: employee.store_id, role: employee.role } satisfies Auth
+  if (!employee.opens) throw new HttpError(403, 'store_forbidden', 'Vous n’avez pas accès à ce magasin')
+  res.locals.auth = {
+    employeeId: caller.employeeId,
+    businessId: employee.business_id,
+    storeId: asked ?? employee.store_id,
+    role: employee.role,
+  } satisfies Auth
   next()
 }
 
