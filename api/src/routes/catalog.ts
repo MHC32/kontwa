@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { authOf, requireRole } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
+import { TIMEZONE } from '../period.js'
 
 // The back-office view of items: cost, alert level, archived ones. The till's own list stays in store.ts.
 export const catalogRouter = Router()
@@ -43,7 +44,7 @@ export const LOW_STOCK = 'track_stock AND archived_at IS NULL AND stock <= coale
 const ITEM = `p.id, p.name, p.category_id AS "categoryId", c.name AS "categoryName", c.color AS "categoryColor",
   p.price_cents AS "priceCents", p.cost_cents AS "costCents", p.sold_by AS "soldBy", p.sku, p.barcode,
   p.stock::float AS stock, p.track_stock AS "trackStock", p.low_stock_at::float AS "lowStockAt",
-  p.archived_at IS NOT NULL AS archived, (${LOW_STOCK}) AS low`
+  p.photo_id AS "photoId", p.archived_at IS NOT NULL AS archived, (${LOW_STOCK}) AS low`
 
 const conflict = wordConflict({
   products_store_sku_key: ['sku_taken', 'Cette référence est déjà utilisée par un autre article, peut-être archivé'],
@@ -63,25 +64,43 @@ const listQuery = z.object({
   search: z.string().trim().max(80).optional(),
   categoryId: id.optional(),
   status: z.enum(['selling', 'low', 'archived']).default('selling'),
-  after: id.optional(),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 })
 const STATUS = { selling: 'p.archived_at IS NULL', low: LOW_STOCK, archived: 'p.archived_at IS NOT NULL' }
 
 catalogRouter.get('/store/products', requireRole('manager'), async (req, res) => {
   const { storeId } = authOf(res.locals)
-  const { search, categoryId, status, after, limit } = listQuery.parse(req.query)
-  const { rows } = await pool.query(
-    `SELECT ${ITEM} FROM products p LEFT JOIN categories c ON c.id = p.category_id
-     WHERE p.store_id = $1 AND ${STATUS[status]}
-       AND ($2::text IS NULL OR p.name ILIKE $2 OR lower(p.sku) = lower($3) OR p.barcode = $3)
-       AND ($4::int IS NULL OR p.category_id = $4)
-       AND ($5::int IS NULL OR (lower(p.name), p.id) > (SELECT lower(a.name), a.id FROM products a WHERE a.id = $5 AND a.store_id = $1))
-     ORDER BY lower(p.name), p.id LIMIT $6`,
-    [storeId, search ? `%${search.replace(/[\\%_]/g, '\\$&')}%` : null, search ?? null, categoryId ?? null, after ?? null, limit + 1],
-  )
-  const products = rows.slice(0, limit)
-  res.json({ products, nextAfter: rows.length > limit ? products.at(-1).id : null })
+  const { search, categoryId, status, page, limit } = listQuery.parse(req.query)
+  const where = `p.store_id = $1 AND ${STATUS[status]}
+       AND ($2::text IS NULL OR p.name ILIKE $2 OR c.name ILIKE $2 OR lower(p.sku) = lower($3) OR p.barcode = $3)
+       AND ($4::int IS NULL OR p.category_id = $4)`
+  const params = [storeId, search ? `%${search.replace(/[\\%_]/g, '\\$&')}%` : null, search ?? null, categoryId ?? null]
+  const [products, total, counts] = await Promise.all([
+    // Shelf by shelf, in the order the categories were created. categoryCount is the whole shelf, even when a page cuts it.
+    pool.query(
+      `WITH week AS (
+         SELECT i.product_id, sum(CASE WHEN t.kind = 'sale' THEN i.quantity ELSE -i.quantity END)::float AS sold
+         FROM tickets t JOIN ticket_items i ON i.ticket_id = t.id
+         WHERE t.store_id = $1 AND t.status = 'completed'
+           AND t.created_at >= ((now() AT TIME ZONE $7)::date - 6)::timestamp AT TIME ZONE $7
+         GROUP BY i.product_id
+       )
+       SELECT ${ITEM}, coalesce(week.sold, 0) AS "soldThisWeek", (count(*) OVER (PARTITION BY p.category_id))::int AS "categoryCount"
+       FROM products p LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN week ON week.product_id = p.id
+       WHERE ${where} ORDER BY p.category_id NULLS LAST, lower(p.name), p.id LIMIT $5 OFFSET $6`,
+      [...params, limit, (page - 1) * limit, TIMEZONE],
+    ),
+    pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE ${where}`, params),
+    // The whole catalog, whatever the search: what the tabs of the screen announce.
+    pool.query(
+      `SELECT (count(*) FILTER (WHERE archived_at IS NULL))::int AS selling, (count(*) FILTER (WHERE ${LOW_STOCK}))::int AS low,
+              (count(*) FILTER (WHERE archived_at IS NOT NULL))::int AS archived
+       FROM products WHERE store_id = $1`,
+      [storeId],
+    ),
+  ])
+  res.json({ products: products.rows, total: total.rows[0]!.n, counts: counts.rows[0] })
 })
 
 catalogRouter.get('/store/products/:id', requireRole('manager'), async (req, res) => {

@@ -28,6 +28,13 @@ export const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
     res.status(400).json({ error: { code: 'invalid_input', message: 'Invalid request', issues: error.issues } })
     return
   }
+  // What express refuses before our code runs: a body too large, JSON that cannot be read.
+  if (error.expose && error.status >= 400 && error.status < 500) {
+    const tooLarge = error.status === 413
+    const message = tooLarge ? 'Ce fichier est trop lourd' : 'Requête illisible'
+    res.status(error.status).json({ error: { code: tooLarge ? 'too_large' : 'unreadable', message } })
+    return
+  }
   console.error(error)
   res.status(500).json({ error: { code: 'internal', message: 'Something went wrong' } })
 }

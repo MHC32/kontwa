@@ -40,8 +40,9 @@ const update = (id: number, over: object = {}) =>
 const get = (id: number) => request(app).get(`/store/products/${id}`).set(as(owner))
 const list = async (query: object = {}) =>
   (await request(app).get('/store/products').query(query).set(as(owner))).body as {
-    products: Array<{ id: number; name: string }>
-    nextAfter: number | null
+    products: Array<{ id: number; name: string; categoryName: string | null; categoryCount: number; soldThisWeek: number }>
+    total: number
+    counts: { selling: number; low: number; archived: number }
   }
 const names = async (query: object = {}) => (await list(query)).products.map((p) => p.name)
 const adjust = (id: number, body: object) => request(app).post(`/store/products/${id}/stock`).set(as(owner)).send(body)
@@ -115,6 +116,7 @@ describe('items', () => {
       stock: 24,
       archived: false,
       low: false,
+      photoId: null,
       sold: false,
     })
     const till = (await request(app).get('/products?search=BIERE').set(as(seller))).body.products
@@ -194,17 +196,32 @@ describe('items list', () => {
     expect((await sellRice()).status).toBe(201)
   })
 
-  it('pages by name without repeating or skipping', async () => {
-    const all = await names({ limit: 100 })
+  it('pages shelf by shelf without repeating or skipping, and counts the whole shelf', async () => {
+    const all = await list({ limit: 100 })
+    const shelves = all.products.map((p) => p.categoryName)
+    expect(shelves).toEqual([...shelves].sort((a, b) => shelves.indexOf(a) - shelves.indexOf(b))) // each category in one block
+    const first = await list({ limit: 4 })
+    expect(first).toMatchObject({ total: all.products.length, products: [{ categoryName: 'Épicerie', categoryCount: 9 }, {}, {}, {}] })
     const seen: string[] = []
-    let after: number | null = null
-    do {
-      const page = await list({ limit: 4, ...(after ? { after } : {}) })
-      seen.push(...page.products.map((p) => p.name))
-      after = page.nextAfter
-    } while (after)
-    expect(all.length).toBeGreaterThan(4)
-    expect(seen).toEqual(all)
+    for (let page = 1; seen.length < first.total; page++) seen.push(...(await names({ limit: 4, page })))
+    expect(seen).toEqual(all.products.map((p) => p.name))
+    expect(await list({ page: 99 })).toMatchObject({ products: [], total: all.products.length })
+  })
+
+  it('finds a category by name, and counts every status whatever the search', async () => {
+    await archive(RICE, true)
+    const found = await list({ search: 'boiss' })
+    expect(found.products.map((p) => p.name)).toEqual(['Eau 1,5 L', 'Jus de fruit 1 L'])
+    expect(found.counts).toEqual({ selling: 13, low: 2, archived: 1 })
+  })
+
+  it('says how many were sold this week, what came back taken off', async () => {
+    const { body } = await sellRice(5)
+    await request(app)
+      .post(`/tickets/${body.id}/refund`)
+      .set(as(owner))
+      .send({ clientId: randomUUID(), items: [{ productId: RICE, quantity: 2 }] })
+    expect((await list({ search: 'RIZ-5LB' })).products[0]!.soldThisWeek).toBe(3)
   })
 })
 

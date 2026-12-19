@@ -21,6 +21,16 @@ settingsRouter.put('/settings/receipt', requireRole('manager'), async (req, res)
   res.json({ footer })
 })
 
+const storeBody = z.object({ name: z.string().trim().min(1).max(40), address: z.string().trim().max(80) })
+
+// Read through /me, which every screen already has.
+settingsRouter.put('/settings/store', requireRole('manager'), async (req, res) => {
+  const { storeId } = authOf(res.locals)
+  const { name, address } = storeBody.parse(req.body)
+  await pool.query('UPDATE stores SET name = $1, address = $2 WHERE id = $3', [name, address, storeId])
+  res.json({ name, address })
+})
+
 const COLUMNS = 'id, name, kind, active, rounding_step_cents AS "roundingStepCents", rounding_rule AS "roundingRule"'
 
 // What the till shows as payment buttons.

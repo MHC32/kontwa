@@ -145,8 +145,13 @@ describe('catalogue at the till', () => {
   })
 
   it('filters by category and lists the categories', async () => {
-    const categories = (await request(app).get('/categories').set(as(seller))).body.categories as Array<{ id: number; name: string }>
+    const categories = (await request(app).get('/categories').set(as(seller))).body.categories as Array<{
+      id: number
+      name: string
+      itemCount: number
+    }>
     const drinks = categories.find((c) => c.name === 'Boissons')!
+    expect(drinks.itemCount).toBe(2)
     const res = await request(app).get(`/products?categoryId=${drinks.id}`).set(as(seller))
     expect(res.body.products.map((p: { name: string }) => p.name)).toEqual(['Eau 1,5 L', 'Jus de fruit 1 L'])
   })

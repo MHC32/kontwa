@@ -114,7 +114,8 @@ describe('who may do what', () => {
     })
     expect((await get(OWNER, manager)).body.commissionRate).toBeNull()
     const team = (await request(app).get('/employees').set(as(manager))).body.employees
-    expect(team[0]).toEqual({ id: managerId, fullName: 'Max Essai', role: 'manager', status: 'active', hasPin: false })
+    expect(team[0]).toEqual({ id: managerId, fullName: 'Max Essai', role: 'manager', status: 'active', hasPin: false, commissionRate: 2.5 })
+    expect(team.find((e: { id: number }) => e.id === OWNER).commissionRate).toBeNull()
   })
 })
 

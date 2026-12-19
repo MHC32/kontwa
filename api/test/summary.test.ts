@@ -139,8 +139,8 @@ describe('store summary', () => {
     await sale()
     const { topProducts } = (await summary()).body
     expect(topProducts).toEqual([
-      { productId: 1, name: 'Riz 5 lb', quantity: 2, netCents: 150_000 },
-      { productId: 2, name: 'Huile 1 L', quantity: 1, netCents: 45_000 },
+      { productId: 1, name: 'Riz 5 lb', quantity: 2, netCents: 150_000, photoId: expect.any(String) },
+      { productId: 2, name: 'Huile 1 L', quantity: 1, netCents: 45_000, photoId: expect.any(String) },
     ])
   })
 
@@ -148,7 +148,7 @@ describe('store summary', () => {
     await pool.query('UPDATE products SET stock = 3, low_stock_at = 5 WHERE id = 2')
     await pool.query(`UPDATE products SET stock = -1 WHERE name = 'Recharge téléphone'`)
     const alerts = (await summary()).body.stockAlerts as Array<{ name: string }>
-    expect(alerts).toContainEqual({ productId: 2, name: 'Huile 1 L', stock: 3, lowStockAt: 5 })
+    expect(alerts).toContainEqual({ productId: 2, name: 'Huile 1 L', stock: 3, lowStockAt: 5, photoId: expect.any(String) })
     expect(alerts.map((a) => a.name)).not.toContain('Recharge téléphone')
   })
 

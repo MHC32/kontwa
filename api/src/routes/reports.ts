@@ -99,15 +99,15 @@ reportsRouter.get('/reports/summary', requireRole('manager'), async (req, res) =
           params,
         ),
     pool.query(
-      `SELECT i.product_id AS "productId", p.name, sum(${SIGN} * i.quantity)::float AS quantity,
+      `SELECT i.product_id AS "productId", p.name, p.photo_id AS "photoId", sum(${SIGN} * i.quantity)::float AS quantity,
               sum(${SIGN} * i.line_total_cents)::int AS "netCents"
        FROM ticket_items i JOIN tickets t ON t.id = i.ticket_id JOIN products p ON p.id = i.product_id
        WHERE t.store_id = $1 AND t.status = 'completed' AND ${IN_PERIOD}
-       GROUP BY i.product_id, p.name ORDER BY "netCents" DESC, p.name LIMIT 5`,
+       GROUP BY i.product_id, p.name, p.photo_id ORDER BY "netCents" DESC, p.name LIMIT 5`,
       params,
     ),
     pool.query(
-      `SELECT id AS "productId", name, stock::float AS stock, low_stock_at::float AS "lowStockAt"
+      `SELECT id AS "productId", name, stock::float AS stock, low_stock_at::float AS "lowStockAt", photo_id AS "photoId"
        FROM products
        WHERE store_id = $1 AND ${LOW_STOCK}
        ORDER BY stock - coalesce(low_stock_at, 0), name LIMIT 10`,
@@ -123,4 +123,20 @@ reportsRouter.get('/reports/summary', requireRole('manager'), async (req, res) =
     topProducts: topProducts.rows,
     stockAlerts: stockAlerts.rows,
   })
+})
+
+// Who sold what. Same rule as the seller's own report: a refund counts against the person who made the sale.
+reportsRouter.get('/reports/employees', requireRole('manager'), async (req, res) => {
+  const { storeId } = authOf(res.locals)
+  const { from, to } = summaryQuery.parse(req.query)
+  periodDays(from, to)
+  const { rows } = await pool.query(
+    `SELECT coalesce(s.employee_id, t.employee_id) AS "employeeId", (count(*) FILTER (WHERE t.kind = 'sale'))::int AS "saleCount",
+            sum(${SIGN} * t.total_cents)::float AS "netCents"
+     FROM tickets t LEFT JOIN tickets s ON s.id = t.refund_of
+     WHERE t.store_id = $1 AND t.status = 'completed' AND ${IN_PERIOD}
+     GROUP BY 1 ORDER BY "netCents" DESC, 1`,
+    [storeId, from, to, TIMEZONE],
+  )
+  res.json({ employees: rows })
 })

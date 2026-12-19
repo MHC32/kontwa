@@ -1,5 +1,7 @@
+import { readFile } from 'node:fs/promises'
 import bcrypt from 'bcryptjs'
 import { pinHmac } from '../pin.js'
+import { setImage } from '../routes/images.js'
 import { addDemoHistory } from './demo-history.js'
 import { pool } from './pool.js'
 
@@ -23,7 +25,10 @@ type SeedProduct = {
   tracked?: boolean
   cost?: number // purchase price, for the profit on the dashboard
   lowStockAt?: number
+  photo?: string
 }
+// Drawn for this project, without any brand. Like the migrations, read from src even by the compiled code.
+const picture = (name: string) => readFile(new URL(`../../src/db/demo-images/${name}.webp`, import.meta.url))
 const CATEGORIES: Array<[string, string]> = [
   ['Épicerie', '#d97706'],
   ['Boissons', '#2563eb'],
@@ -31,31 +36,43 @@ const CATEGORIES: Array<[string, string]> = [
   ['Services', '#7c3aed'],
 ]
 const PRODUCTS: SeedProduct[] = [
-  { name: 'Riz 5 lb', price: 75_000, stock: 40, category: 'Épicerie', sku: 'RIZ-5LB', barcode: '2000000000015', cost: 60_000, lowStockAt: 10 },
-  { name: 'Huile 1 L', price: 45_000, stock: 25, category: 'Épicerie', cost: 35_000, lowStockAt: 8 },
-  { name: 'Spaghetti 500 g', price: 12_500, stock: 60, category: 'Épicerie', cost: 9_000, lowStockAt: 15 },
-  { name: 'Sucre 2 lb', price: 20_000, stock: 35, category: 'Épicerie', cost: 15_000, lowStockAt: 10 },
-  { name: 'Café moulu 250 g', price: 30_000, stock: 20, category: 'Épicerie', cost: 22_000, lowStockAt: 8 },
-  { name: 'Lait en poudre 400 g', price: 65_000, stock: 15, category: 'Épicerie', cost: 50_000, lowStockAt: 20 },
-  { name: 'Eau 1,5 L', price: 7_500, stock: 100, category: 'Boissons', cost: 5_000, lowStockAt: 24 },
-  { name: 'Savon de lessive', price: 10_000, stock: 50, category: 'Hygiène', cost: 7_000, lowStockAt: 12 },
-  { name: 'Pâte dentifrice', price: 15_000, stock: 30, category: 'Hygiène', cost: 10_500, lowStockAt: 10 },
+  {
+    name: 'Riz 5 lb',
+    price: 75_000,
+    stock: 40,
+    category: 'Épicerie',
+    sku: 'RIZ-5LB',
+    barcode: '2000000000015',
+    cost: 60_000,
+    lowStockAt: 10,
+    photo: 'riz',
+  },
+  { name: 'Huile 1 L', price: 45_000, stock: 25, category: 'Épicerie', cost: 35_000, lowStockAt: 8, photo: 'huile' },
+  { name: 'Spaghetti 500 g', price: 12_500, stock: 60, category: 'Épicerie', cost: 9_000, lowStockAt: 15, photo: 'spaghetti' },
+  { name: 'Sucre 2 lb', price: 20_000, stock: 35, category: 'Épicerie', cost: 15_000, lowStockAt: 10, photo: 'sucre' },
+  { name: 'Café moulu 250 g', price: 30_000, stock: 20, category: 'Épicerie', cost: 22_000, lowStockAt: 8, photo: 'cafe' },
+  { name: 'Lait en poudre 400 g', price: 65_000, stock: 15, category: 'Épicerie', cost: 50_000, lowStockAt: 20, photo: 'lait' },
+  { name: 'Eau 1,5 L', price: 7_500, stock: 100, category: 'Boissons', cost: 5_000, lowStockAt: 24, photo: 'eau' },
+  { name: 'Savon de lessive', price: 10_000, stock: 50, category: 'Hygiène', cost: 7_000, lowStockAt: 12, photo: 'savon' },
+  { name: 'Pâte dentifrice', price: 15_000, stock: 30, category: 'Hygiène', cost: 10_500, lowStockAt: 10, photo: 'dentifrice' },
   { name: 'Hareng saur', price: 25_000, stock: 18, category: 'Épicerie', cost: 18_000, lowStockAt: 20 },
-  { name: 'Farine 2 lb', price: 17_500, stock: 22, category: 'Épicerie', cost: 13_000, lowStockAt: 10 },
-  { name: 'Jus de fruit 1 L', price: 22_500, stock: 24, category: 'Boissons', cost: 16_000, lowStockAt: 12 },
-  { name: 'Riz en vrac (kg)', price: 12_000, stock: 50, category: 'Épicerie', soldBy: 'weight', cost: 9_500, lowStockAt: 15 },
+  { name: 'Farine 2 lb', price: 17_500, stock: 22, category: 'Épicerie', cost: 13_000, lowStockAt: 10, photo: 'farine' },
+  { name: 'Jus de fruit 1 L', price: 22_500, stock: 24, category: 'Boissons', cost: 16_000, lowStockAt: 12, photo: 'jus' },
+  { name: 'Riz en vrac', price: 12_000, stock: 50, category: 'Épicerie', soldBy: 'weight', cost: 9_500, lowStockAt: 15 },
   { name: 'Recharge téléphone', price: null, stock: 0, category: 'Services', tracked: false },
 ]
 
 export async function seed(): Promise<void> {
   await pool.query(
-    'TRUNCATE sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employees, stores RESTART IDENTITY CASCADE',
+    'TRUNCATE images, sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employees, stores RESTART IDENTITY CASCADE',
   )
-  const store = await pool.query<{ id: number }>(`INSERT INTO stores (name, address) VALUES ($1, $2) RETURNING id`, [
-    'Boutik Kontwa (démo)',
-    'Delmas 33, Port-au-Prince, Haïti',
+  const store = await pool.query<{ id: number }>(`INSERT INTO stores (name, address, receipt_footer) VALUES ($1, $2, $3) RETURNING id`, [
+    'Boutik Solèy',
+    'Delmas 33, Port-au-Prince',
+    'Mèsi anpil, n a wè ankò !',
   ])
   const storeId = store.rows[0]!.id
+  await setImage('logo', storeId, storeId, await picture('logo'))
   const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10)
   const employees: Array<[string, string, string, string, number, string]> = [
     ['Vendeur Démo', DEMO_EMAIL, DEMO_PHONE, 'seller', 5, DEMO_SELLER_PIN],
@@ -83,9 +100,9 @@ export async function seed(): Promise<void> {
     categoryIds.set(name, rows[0]!.id)
   }
   for (const p of PRODUCTS) {
-    await pool.query(
+    const { rows } = await pool.query<{ id: number }>(
       `INSERT INTO products (store_id, name, price_cents, stock, category_id, sold_by, sku, barcode, track_stock, cost_cents, low_stock_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
       [
         storeId,
         p.name,
@@ -100,6 +117,7 @@ export async function seed(): Promise<void> {
         p.lowStockAt ?? null,
       ],
     )
+    if (p.photo) await setImage('photo', rows[0]!.id, storeId, await picture(p.photo))
   }
 }
 

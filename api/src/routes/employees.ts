@@ -83,6 +83,10 @@ type Target = { id: number; role: Role; status: 'active' | 'inactive'; password_
 const canManage = (me: Auth, target: Pick<Target, 'id' | 'role'>) =>
   target.id === me.employeeId ? me.role === 'owner' : outranks(me.role, target.role)
 
+/** A manager may look up a colleague, not what she earns. */
+const visibleRate = (me: Auth, e: Pick<Target, 'id' | 'role'> & { commissionRate: number }) =>
+  canManage(me, e) || e.id === me.employeeId ? e.commissionRate : null
+
 /** FOR UPDATE: the role we check is still the role when we write. */
 async function lockEmployee(db: PoolClient, me: Auth, employeeId: number): Promise<Target> {
   const { rows } = await db.query<Target>('SELECT id, role, status, password_hash FROM employees WHERE id = $1 AND store_id = $2 FOR UPDATE', [
@@ -102,13 +106,13 @@ function assertBackOfficeAccess(person: { role: Role; email: string | null; phon
 
 // The team, also used by the filters of other screens; contact details stay on the employee's own page.
 employeesRouter.get('/employees', requireRole('manager'), async (_req, res) => {
-  const { storeId } = authOf(res.locals)
+  const me = authOf(res.locals)
   const { rows } = await pool.query(
-    `SELECT id, full_name AS "fullName", role, status, pin_hmac IS NOT NULL AS "hasPin"
+    `SELECT id, full_name AS "fullName", role, status, pin_hmac IS NOT NULL AS "hasPin", commission_rate::float AS "commissionRate"
      FROM employees WHERE store_id = $1 ORDER BY lower(full_name), id`,
-    [storeId],
+    [me.storeId],
   )
-  res.json({ employees: rows })
+  res.json({ employees: rows.map((e) => ({ ...e, commissionRate: visibleRate(me, e) })) })
 })
 
 employeesRouter.get('/employees/:id', requireRole('manager'), async (req, res) => {
@@ -122,9 +126,7 @@ employeesRouter.get('/employees/:id', requireRole('manager'), async (req, res) =
   const employee = rows[0]
   if (!employee) throw new HttpError(404, 'not_found', 'Employé introuvable')
   const editable = canManage(me, employee)
-  // A manager may look up a colleague, not what she earns.
-  const commissionRate = editable || employee.id === me.employeeId ? employee.commissionRate : null
-  res.json({ ...employee, commissionRate, editable })
+  res.json({ ...employee, commissionRate: visibleRate(me, employee), editable })
 })
 
 employeesRouter.post('/employees', requireRole('manager'), async (req, res) => {

@@ -57,7 +57,7 @@ describe('auth', () => {
 describe('products', () => {
   it('searches by name, case-insensitive', async () => {
     const res = await request(app).get('/products?search=riz').set(auth())
-    expect(res.body.products.map((p: { name: string }) => p.name)).toEqual(['Riz 5 lb', 'Riz en vrac (kg)'])
+    expect(res.body.products.map((p: { name: string }) => p.name)).toEqual(['Riz 5 lb', 'Riz en vrac'])
   })
 })
 
