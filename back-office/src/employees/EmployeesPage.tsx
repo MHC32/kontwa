@@ -67,7 +67,6 @@ export function EmployeesPage() {
                   <Link
                     to={{ pathname: `/employes/${e.id}`, search }}
                     preventScrollReset
-                    aria-label={e.fullName}
                     className="block h-full rounded-[18px] transition-transform hover:-translate-y-[5px]"
                   >
                     <IdCard

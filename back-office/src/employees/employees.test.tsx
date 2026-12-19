@@ -53,13 +53,13 @@ function setup(path: string, { me = { id: 2, role: 'owner' }, employee = ROSE, c
 
 it('shows the badges of the active team with the week’s work, the others behind the tab', async () => {
   const { user } = setup('/employes')
-  const badge = await screen.findByRole('link', { name: 'Rose Essai' })
+  const badge = await screen.findByRole('link', { name: /Rose Essai/ })
   expect(badge).toHaveAttribute('href', '/employes/1')
   await vi.waitFor(() => expect(badge).toHaveTextContent(/Ventes12Encaissé9.000Commission225PIN défini/))
   expect(screen.getByText(/9.000 HTG, 90 %/)).toBeInTheDocument()
-  expect(screen.queryByRole('link', { name: 'Ancien Essai' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: /Ancien Essai/ })).not.toBeInTheDocument()
   await user.click(screen.getByRole('radio', { name: /Désactivés 1/ }))
-  expect(screen.getByRole('link', { name: 'Ancien Essai' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: /Ancien Essai/ })).toBeInTheDocument()
 })
 
 it('creates a manager only with a password', async () => {

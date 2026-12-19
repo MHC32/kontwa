@@ -21,7 +21,7 @@ export function Segmented<T extends string>({ legend, options, value, onChange }
           }`}
         >
           <input type="radio" name={name} value={option.id} checked={value === option.id} onChange={() => onChange(option.id)} className="sr-only" />
-          {option.label} {option.count !== undefined && <span className="ml-0.5 font-medium opacity-75">{option.count}</span>}
+          {option.label} {option.count !== undefined && <span className="ml-0.5 font-medium">{option.count}</span>}
         </label>
       ))}
     </fieldset>

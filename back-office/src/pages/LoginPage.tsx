@@ -6,6 +6,7 @@ import { Logo } from '../layout/Logo'
 import { ApiError } from '../lib/api'
 import { imageUrl } from '../lib/image'
 import { knownStore } from '../lib/known-store'
+import { useTitle } from '../lib/title'
 import { Receipt, ReceiptLine, ReceiptPrinter, ReceiptRule } from '../receipt/Receipt'
 import { Button, linkClass } from '../ui/Button'
 import { fieldClass } from '../ui/fields'
@@ -16,6 +17,7 @@ import { StoreLogo } from '../ui/pictures'
 const DEMO = { identifier: 'patron@kontwa.app', password: 'kontwa-demo' }
 
 export function LoginPage() {
+  useTitle('Connexion')
   const me = useMe()
   const login = useLogin()
   const [identifier, setIdentifier] = useState('')

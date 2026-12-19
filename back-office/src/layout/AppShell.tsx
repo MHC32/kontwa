@@ -26,6 +26,13 @@ export function AppShell({ me }: { me: Me }) {
 
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[14.5rem_minmax(0,1fr)]">
+      {/* Shown on the first Tab: straight to the page, without going through the menu each time. */}
+      <a
+        href="#contenu"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-20 focus:rounded-[10px] focus:bg-strong focus:px-4 focus:py-3 focus:font-semibold focus:text-on-strong"
+      >
+        Aller au contenu
+      </a>
       <aside className="sticky top-0 hidden h-dvh flex-col overflow-y-auto bg-wall py-7 pl-5 text-on-wall md:flex">
         <div className="flex items-center gap-3 pr-3">
           <StoreLogo name={store.name} src={logo} />
@@ -73,7 +80,7 @@ export function AppShell({ me }: { me: Me }) {
             <span className="truncate font-bold font-display text-lg">{store.name}</span>
           </span>
         </header>
-        <main className="px-5 pt-7 pb-12 md:px-[clamp(1.5rem,3vw,2.8rem)] md:pt-9">
+        <main id="contenu" tabIndex={-1} className="outline-none px-5 pt-7 pb-12 md:px-[clamp(1.5rem,3vw,2.8rem)] md:pt-9">
           <Outlet />
         </main>
       </div>

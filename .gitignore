@@ -3,6 +3,8 @@ dist/
 .env
 *.log
 coverage/
+test-results/
+playwright-report/
 
 # Private research notes and third-party copies, kept local only
 docs/

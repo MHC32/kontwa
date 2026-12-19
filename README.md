@@ -35,6 +35,7 @@ back-office (React) ──session cookie────┘        │
 - **Roles re-read on every request**: the token only says *who* you are; role and status come from the database, so a demotion or a deactivation applies at the next request.
 - **PIN codes** are stored as an HMAC (not bcrypt) so the database can enforce one PIN per person per shop; repeated failures lock the client out for 5 minutes.
 - **Store card payments** debit the card in the same transaction as the ticket, with one conditional `UPDATE`: two taps at once cannot spend the same money. The database keeps only a hash of the chip's code, and five wrong PINs block the card, even sent together.
+- **Every screen is checked for accessibility**: on each push, a real browser opens the main screens on a computer and on a phone, in light and dark, and fails on any WCAG AA error axe can detect or any sideways scroll. The same run creates a store card, tops it up and pays with it through the real API.
 - **Migrations are tested with data**: the migrations that rewrite existing rows (`0004`, `0006`, `0009`) each have a test that loads data in the old shape and checks the result.
 - **Refunds and costs keep history**: a ticket line copies the price and the cost of the day of the sale, so margins and refunds stay right when prices change.
 
@@ -72,6 +73,7 @@ npm run lint       # Biome
 
 cd ../back-office
 npm test           # Vitest + Testing Library
+npm run test:e2e   # Playwright in Chrome: needs ../api installed, and empties kontwa_test
 npm run typecheck && npm run lint && npm run build
 ```
 

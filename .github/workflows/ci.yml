@@ -57,3 +57,37 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  # A real browser, the built back-office, the real API and its database.
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: kontwa
+          POSTGRES_PASSWORD: kontwa
+          POSTGRES_DB: kontwa_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kontwa"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://kontwa:kontwa@localhost:5432/kontwa_test
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+      - run: npm ci
+        working-directory: api
+      - run: npm ci
+        working-directory: back-office
+      # Chrome is already on the runner.
+      - run: npm run test:e2e
+        working-directory: back-office

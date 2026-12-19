@@ -7,7 +7,7 @@ export default defineConfig({
   server: {
     // Same origin as the page: the session cookie stays first-party (SameSite=Strict), no CORS round trip.
     proxy: {
-      '/api': { target: 'http://localhost:3000', rewrite: (path) => path.replace(/^\/api/, '') },
+      '/api': { target: process.env.API_URL ?? 'http://localhost:3000', rewrite: (path) => path.replace(/^\/api/, '') },
     },
   },
   test: {

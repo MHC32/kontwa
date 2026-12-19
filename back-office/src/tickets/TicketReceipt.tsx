@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { useMe } from '../auth/session'
 import { formatAmount, formatDate, formatDateTime, formatQuantity, formatTime, formatWhole } from '../lib/format'
@@ -69,10 +69,10 @@ function Paper({ ticket: t }: { ticket: Ticket }) {
           <ReceiptLine label="Arrondi" value={`${t.roundingCents > 0 ? '+' : '−'}${formatAmount(Math.abs(t.roundingCents))}`} />
         )}
         {t.payments.map((p) => (
-          <div key={p.id}>
+          <Fragment key={p.id}>
             <ReceiptLine label={p.name} value={formatAmount(p.tenderedCents ?? p.amountCents)} />
             {p.changeCents > 0 && <ReceiptLine label="Monnaie rendue" value={formatAmount(p.changeCents)} />}
-          </div>
+          </Fragment>
         ))}
       </dl>
       {footer && (
