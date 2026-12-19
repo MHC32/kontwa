@@ -4,15 +4,17 @@ import { ApiError, api } from '../lib/api'
 export type Role = 'owner' | 'manager' | 'seller'
 export const ROLE_LABEL: Record<Role, string> = { owner: 'Propriétaire', manager: 'Gestionnaire', seller: 'Vendeur' }
 
+export type Store = { id: number; name: string; address: string | null; logoId: string | null }
+
 export type Me = {
   id: number
   fullName: string
   role: Role
   email: string | null
-  store: { id: number; name: string; address: string | null }
+  store: Store
 }
 
-const ME = ['me'] as const
+export const ME = ['me'] as const
 
 /** The signed-in person, or null. A 401 is not an error here: it just means "nobody is signed in". */
 export function useMe() {

@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
 import type { Role } from '../auth/session'
-import { EmployeePage } from './EmployeePage'
 import { EmployeesPage } from './EmployeesPage'
 import type { Employee } from './employees'
 
@@ -29,17 +28,17 @@ function setup(path: string, { me = { id: 2, role: 'owner' }, employee = ROSE, c
     if (init?.method && init.method !== 'GET') return change()
     if (url === '/api/me') return reply({ ...me, fullName: 'Moi', email: null, store: { id: 1, name: 'Boutik' } })
     if (url === '/api/employees') return reply({ employees: [ROSE, { ...ROSE, id: 3, fullName: 'Ancien Essai', status: 'inactive', hasPin: false }] })
+    if (url.startsWith('/api/reports/employees'))
+      return reply({
+        employees: [
+          { employeeId: 1, saleCount: 12, netCents: 900_000 },
+          { employeeId: 3, saleCount: 1, netCents: 100_000 },
+        ],
+      })
     return reply(employee)
   })
   vi.stubGlobal('fetch', fetchMock)
-  const router = createMemoryRouter(
-    [
-      { path: '/employes', element: <EmployeesPage /> },
-      { path: '/employes/nouveau', element: <EmployeePage /> },
-      { path: '/employes/:id', element: <EmployeePage /> },
-    ],
-    { initialEntries: [path] },
-  )
+  const router = createMemoryRouter([{ path: '/employes/:id?', element: <EmployeesPage /> }], { initialEntries: [path] })
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <RouterProvider router={router} />
@@ -52,12 +51,15 @@ function setup(path: string, { me = { id: 2, role: 'owner' }, employee = ROSE, c
   return { changes, router, user: userEvent.setup() }
 }
 
-it('lists the active team, the others behind the filter', async () => {
+it('shows the badges of the active team with the week’s work, the others behind the tab', async () => {
   const { user } = setup('/employes')
-  expect(await screen.findByRole('link', { name: 'Rose Essai' })).toHaveAttribute('href', '/employes/1')
-  expect(screen.queryByText('Ancien Essai')).not.toBeInTheDocument()
-  await user.selectOptions(screen.getByLabelText('Statut'), 'inactive')
-  expect(screen.getByText('Ancien Essai')).toBeInTheDocument()
+  const badge = await screen.findByRole('link', { name: 'Rose Essai' })
+  expect(badge).toHaveAttribute('href', '/employes/1')
+  await vi.waitFor(() => expect(badge).toHaveTextContent(/Ventes12Encaissé9.000Commission225PIN défini/))
+  expect(screen.getByText(/9.000 HTG, 90 %/)).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Ancien Essai' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('radio', { name: /Désactivés 1/ }))
+  expect(screen.getByRole('link', { name: 'Ancien Essai' })).toBeInTheDocument()
 })
 
 it('creates a manager only with a password', async () => {
@@ -109,7 +111,7 @@ it('checks phone numbers the way the API reads them', async () => {
 it('keeps the PIN window open when the PIN is taken', async () => {
   const { user, changes } = setup('/employes/1', { change: () => reply({ error: { code: 'pin_taken', message: 'Ce PIN est déjà utilisé' } }, 409) })
   await user.click(await screen.findByRole('button', { name: 'Changer le PIN' }))
-  const dialog = within(screen.getByRole('dialog'))
+  const dialog = within(screen.getByRole('dialog', { name: 'Changer le PIN' }))
   const save = dialog.getByRole('button', { name: 'Enregistrer' })
   await user.type(dialog.getByLabelText(/Nouveau PIN/), '12')
   expect(save).toBeDisabled()
@@ -123,7 +125,7 @@ it('asks before deactivating', async () => {
   const { user, changes } = setup('/employes/1')
   await user.click(await screen.findByRole('button', { name: 'Désactiver' }))
   expect(changes()).toEqual([])
-  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Désactiver' }))
+  await user.click(within(screen.getByRole('dialog', { name: /^Désactiver/ })).getByRole('button', { name: 'Désactiver' }))
   expect(changes()).toEqual([{ call: 'PUT /api/employees/1/active', body: { active: false } }])
 })
 
@@ -134,7 +136,7 @@ it('a manager reads their own page, and changes only their PIN and password', as
   expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Désactiver' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Changer le mot de passe' }))
-  const dialog = within(screen.getByRole('dialog'))
+  const dialog = within(screen.getByRole('dialog', { name: 'Changer le mot de passe' }))
   await user.type(dialog.getByLabelText('Mot de passe actuel'), 'ancien-mot')
   await user.type(dialog.getByLabelText('Nouveau mot de passe'), 'nouveau-mot')
   await user.click(dialog.getByRole('button', { name: 'Enregistrer' }))

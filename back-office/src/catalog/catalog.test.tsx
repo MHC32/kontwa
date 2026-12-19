@@ -3,9 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
-import { CategoriesPage } from './CategoriesPage'
 import type { Item } from './catalog'
-import { ItemPage } from './ItemPage'
 import { ItemsPage } from './ItemsPage'
 
 const RICE: Item = {
@@ -24,27 +22,21 @@ const RICE: Item = {
   stock: 40,
   archived: false,
   low: false,
+  photoId: null,
   sold: true,
 }
+const LIST = { products: [{ ...RICE, soldThisWeek: 72, categoryCount: 9 }], total: 1, counts: { selling: 13, low: 0, archived: 2 } }
 const reply = (body: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), { status })
 
-function setup(path: string, change: () => Response = () => reply({ id: 9 })) {
+function setup(path: string, change: (url: string) => Response = () => reply({ id: 9 })) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    if (init?.method && init.method !== 'GET') return change()
-    if (url === '/api/categories') return reply({ categories: [{ id: 4, name: 'Épicerie', color: '#d97706' }] })
-    if (url.startsWith('/api/store/products?')) return reply({ products: [RICE], nextAfter: null })
+    if (init?.method && init.method !== 'GET') return change(url)
+    if (url === '/api/categories') return reply({ categories: [{ id: 4, name: 'Épicerie', color: '#d97706', itemCount: 1 }] })
+    if (url.startsWith('/api/store/products?')) return reply(LIST)
     return reply(RICE)
   })
   vi.stubGlobal('fetch', fetchMock)
-  const router = createMemoryRouter(
-    [
-      { path: '/articles', element: <ItemsPage /> },
-      { path: '/articles/categories', element: <CategoriesPage /> },
-      { path: '/articles/nouveau', element: <ItemPage /> },
-      { path: '/articles/:id', element: <ItemPage /> },
-    ],
-    { initialEntries: [path] },
-  )
+  const router = createMemoryRouter([{ path: '/articles/:id?', element: <ItemsPage /> }], { initialEntries: [path] })
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <RouterProvider router={router} />
@@ -53,7 +45,10 @@ function setup(path: string, change: () => Response = () => reply({ id: 9 })) {
   const changes = () =>
     fetchMock.mock.calls
       .filter(([, init]) => init?.method && init.method !== 'GET')
-      .map(([url, init]) => ({ call: `${init?.method} ${url}`, body: init?.body ? JSON.parse(String(init.body)) : undefined }))
+      .map(([url, init]) => ({
+        call: `${init?.method} ${url}`,
+        body: init?.body instanceof Blob ? 'image' : init?.body ? JSON.parse(String(init.body)) : undefined,
+      }))
   const lastList = () =>
     fetchMock.mock.calls
       .map(([url]) => url)
@@ -62,12 +57,23 @@ function setup(path: string, change: () => Response = () => reply({ id: 9 })) {
   return { changes, lastList, router, user: userEvent.setup() }
 }
 
-it('lists items and filters through the address', async () => {
+it('puts the items on their shelf, and filters through the address', async () => {
   const { user, lastList, router } = setup('/articles')
-  expect(await screen.findByRole('link', { name: 'Riz 5 lb' })).toHaveAttribute('href', '/articles/1')
-  await user.selectOptions(screen.getByLabelText('Statut'), 'low')
-  expect(lastList()).toBe('/api/store/products?status=low')
-  expect(router.state.location.search).toBe('?status=low')
+  const tag = await screen.findByRole('link', { name: /Riz 5 lb/ })
+  expect(tag).toHaveTextContent(/750 HTG.*40 en stock/)
+  expect(screen.getByRole('heading', { name: /Épicerie 9 articles/ })).toBeInTheDocument() // the shelf, not the page
+  await user.click(tag)
+  expect(await screen.findByRole('dialog', { name: 'Modifier l’article' })).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Fermer' }))
+  await user.click(screen.getByRole('radio', { name: /À commander/ }))
+  await vi.waitFor(() => expect(lastList()).toBe('/api/store/products?page=1&limit=24&status=low'))
+  expect(router.state.location).toMatchObject({ pathname: '/articles', search: '?status=low' })
+})
+
+it('shows the same items in figures', async () => {
+  setup('/articles?view=list')
+  const row = within(await screen.findByRole('row', { name: /Riz 5 lb/ }))
+  expect(row.getAllByRole('cell').map((c) => c.textContent)).toEqual(['Riz 5 lb', 'Épicerie', '750,00', '600,00', '20 %', '72', '40 en stock'])
 })
 
 it('creates an item in cents, after the browser refused an incomplete form', async () => {
@@ -78,7 +84,7 @@ it('creates an item in cents, after the browser refused an incomplete form', asy
   expect(changes()).toEqual([]) // no price yet
   await user.type(screen.getByLabelText(/Prix de vente/), '1 150,5')
   await user.type(screen.getByLabelText(/Coût d’achat/), '900')
-  expect(screen.getByText(/Marge : 250,50/)).toBeInTheDocument()
+  expect(screen.getByText(/Vous gagnez 250,50 HTG par article/)).toBeInTheDocument()
   await user.clear(screen.getByLabelText('Stock de départ'))
   await user.type(screen.getByLabelText('Stock de départ'), '24')
   await user.click(create)
@@ -115,31 +121,69 @@ it('edits without sending the stock, and keeps the form when the API refuses', a
   expect(changes()[0]?.body).not.toHaveProperty('stock')
 })
 
-it('sends a stock movement, not the resulting stock', async () => {
+it('sends a stock movement at once, not the resulting stock', async () => {
   const { user, changes } = setup('/articles/1', () => reply({ stock: 37 }))
-  await user.click(await screen.findByRole('button', { name: 'Ajuster le stock' }))
-  const dialog = within(screen.getByRole('dialog'))
-  await user.selectOptions(dialog.getByLabelText('Raison'), 'out')
-  await user.type(dialog.getByLabelText('Quantité'), '1,5')
-  expect(dialog.getByRole('button', { name: 'Enregistrer' })).toBeDisabled() // sold by unit
-  await user.clear(dialog.getByLabelText('Quantité'))
-  await user.type(dialog.getByLabelText('Quantité'), '3')
-  expect(dialog.getByText('37')).toBeInTheDocument()
-  await user.click(dialog.getByRole('button', { name: 'Enregistrer' }))
-  expect(changes()).toEqual([{ call: 'POST /api/store/products/1/stock', body: { add: -3 } }])
-  await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  await user.selectOptions(await screen.findByLabelText('Raison'), 'out')
+  await user.type(screen.getByLabelText('Quantité'), '1,5')
+  expect(screen.getByRole('button', { name: 'Appliquer' })).toBeDisabled() // sold by unit
+  await user.clear(screen.getByLabelText('Quantité'))
+  await user.type(screen.getByLabelText('Quantité'), '3{Enter}')
+  await vi.waitFor(() => expect(screen.getByLabelText('Quantité')).toHaveValue(''))
+  expect(changes()).toEqual([{ call: 'POST /api/store/products/1/stock', body: { add: -3 } }]) // Enter did not save the form
+})
+
+describe('photo', () => {
+  // jsdom draws nothing: what matters here is what is sent, and when.
+  beforeEach(() => {
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 1600, height: 900, close: () => {} }))
+    URL.createObjectURL = () => 'blob:photo'
+    URL.revokeObjectURL = () => {}
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(new Blob(['x'], { type: 'image/webp' })))
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it('never creates the item twice when only its photo failed', async () => {
+    let photos = 0
+    const { user, changes } = setup('/articles/nouveau', (url) =>
+      url.endsWith('/photo') && photos++ === 0 ? reply({ error: { code: 'x', message: 'Réseau coupé' } }, 500) : reply({ id: 9 }),
+    )
+    await user.upload(await screen.findByLabelText('Ajouter une photo'), new File(['x'], 'riz.jpg', { type: 'image/jpeg' }))
+    expect(await screen.findByText(/Image prête/)).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Nom'), 'Maïs')
+    await user.type(screen.getByLabelText(/Prix de vente/), '50')
+    await user.click(screen.getByRole('button', { name: 'Créer l’article' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Réseau coupé')
+    await user.click(screen.getByRole('button', { name: 'Créer l’article' }))
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(changes().map((c) => c.call)).toEqual([
+      'POST /api/store/products',
+      'PUT /api/store/products/9/photo',
+      'PUT /api/store/products/9',
+      'PUT /api/store/products/9/photo',
+    ])
+  })
+
+  it('refuses a file that is not a picture', async () => {
+    setup('/articles/1')
+    const user = userEvent.setup({ applyAccept: false })
+    await user.upload(await screen.findByLabelText('Ajouter une photo'), new File(['x'], 'note.pdf', { type: 'application/pdf' }))
+    expect(await screen.findByText('Choisissez une image PNG, JPG ou WebP.')).toBeInTheDocument()
+  })
 })
 
 it('creates a category, and warns before deleting one', async () => {
-  const { user, changes } = setup('/articles/categories', () => reply(null, 204))
-  await user.click(await screen.findByRole('button', { name: 'Nouvelle catégorie' }))
+  const { user, changes } = setup('/articles', () => reply(null, 204))
+  await user.click(await screen.findByRole('button', { name: 'Ajouter une catégorie' }))
   await user.type(screen.getByLabelText('Nom'), 'Hygiène')
   await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
-  await user.click(await screen.findByRole('button', { name: 'Supprimer Épicerie' }))
+  await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  await user.click(await screen.findByRole('button', { name: 'Renommer Épicerie' }))
+  await user.click(screen.getByRole('button', { name: 'Supprimer cette catégorie' }))
   expect(screen.getByText(/restent en vente/)).toBeInTheDocument()
-  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Supprimer' }))
+  await user.click(screen.getByRole('button', { name: 'Supprimer' }))
   expect(changes()).toEqual([
-    { call: 'POST /api/categories', body: { name: 'Hygiène', color: '#2563eb' } },
+    { call: 'POST /api/categories', body: { name: 'Hygiène', color: '#b4c0f0' } },
     { call: 'DELETE /api/categories/4', body: undefined },
   ])
 })

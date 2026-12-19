@@ -300,6 +300,22 @@
   --color-paper-muted: var(--paper-muted);
   --animate-print: print 0.9s steps(12) both;
   --animate-print-slow: print 2.6s steps(15) 0.25s both;
+  --animate-side: side 0.22s ease-out;
+}
+
+/* A shelf under each row of price tags: the rows are all `--row` high, and the board is painted at the bottom of each. */
+@utility shelf {
+  --row: 276px;
+  grid-auto-rows: var(--row);
+  background: repeating-linear-gradient(
+    to bottom,
+    #0000 0 calc(var(--row) - 12px),
+    var(--bar) calc(var(--row) - 12px) calc(var(--row) - 4px),
+    var(--strong) calc(var(--row) - 4px) var(--row)
+  );
+  @media (min-width: 48rem) {
+    --row: 292px;
+  }
 }
 
 /* Without the keyframes, nothing moves: the receipt is simply there. */
@@ -307,6 +323,12 @@
   @keyframes print {
     from {
       transform: translateY(-100%);
+    }
+  }
+  @keyframes side {
+    from {
+      transform: translateX(60px);
+      opacity: 0;
     }
   }
 }

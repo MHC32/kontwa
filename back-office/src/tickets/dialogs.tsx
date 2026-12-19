@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { formatHtg, formatQuantity, lineTotalCents } from '../lib/format'
+import { toast } from '../lib/toast'
 import { linkClass } from '../ui/Button'
-import { fieldClass } from '../ui/fields'
+import { Field, fieldClass } from '../ui/fields'
 import { Modal } from '../ui/Modal'
+import { Stepper } from '../ui/Stepper'
 import { type Ticket, useCancelTicket, usePaymentMethods, useRefundTicket } from './tickets'
 
 type DialogProps = { ticket: Ticket; onClose: () => void }
@@ -12,28 +14,43 @@ export function CancelDialog({ ticket, onClose }: DialogProps) {
   const cancel = useCancelTicket(ticket.id)
   return (
     <Modal
-      title="Annuler la vente"
-      confirm="Confirmer l’annulation"
+      title="Annuler cette vente ?"
+      confirm="Annuler la vente"
       danger
       ready={reason.trim() !== ''}
       pending={cancel.isPending}
       error={cancel.error}
-      onSubmit={() => cancel.mutate({ reason: reason.trim() }, { onSuccess: onClose })}
+      onSubmit={() =>
+        cancel.mutate(
+          { reason: reason.trim() },
+          {
+            onSuccess: () => {
+              toast('Vente annulée')
+              onClose()
+            },
+          },
+        )
+      }
       onClose={onClose}
     >
-      <p className="mt-2 text-muted text-sm">
-        Les articles reviennent en stock et la vente sort des chiffres. Si le client a déjà payé {formatHtg(ticket.totalCents)}, rendez-lui l’argent
-        vous-même : l’annulation ne le fait pas.
+      <p className="mt-2 mb-5 text-muted">
+        Les articles reviennent en stock et la vente sort des totaux. Le ticket reste visible. Si le client a déjà payé {formatHtg(ticket.totalCents)}
+        , rendez-lui l’argent vous-même.
       </p>
-      <label className="mt-5 block font-medium text-sm">
-        Motif
-        <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} className={`${fieldClass} mt-2 font-normal`} />
-      </label>
+      <Field label="Motif">
+        <input
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          maxLength={200}
+          placeholder="Exemple : erreur de saisie"
+          className={fieldClass}
+        />
+      </Field>
     </Modal>
   )
 }
 
-export function RefundDialog({ ticket, onClose }: DialogProps) {
+export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { onRefunded: (refundId: number) => void }) {
   const lines = ticket.items.filter((item) => item.refundable > 0)
   const [quantities, setQuantities] = useState<Record<number, string>>({})
   const [methodId, setMethodId] = useState<number | null>(null)
@@ -63,13 +80,19 @@ export function RefundDialog({ ticket, onClose }: DialogProps) {
         method &&
         refund.mutate(
           { clientId, methodId: method.id, items: items.map(({ line, quantity }) => ({ productId: line.productId, quantity })) },
-          { onSuccess: onClose },
+          {
+            onSuccess: (done) => {
+              toast('Remboursement enregistré')
+              onClose()
+              onRefunded(done.id)
+            },
+          },
         )
       }
       onClose={onClose}
     >
-      <div className="mt-2 flex items-center justify-between gap-3 text-sm">
-        <p className="text-muted">Quantités rendues par le client. Elles reviennent en stock.</p>
+      <div className="mt-2 flex items-center justify-between gap-3">
+        <p className="text-muted">Ce que le client rapporte.</p>
         <button
           type="button"
           onClick={() => setQuantities(Object.fromEntries(lines.map((l) => [l.productId, String(l.refundable)])))}
@@ -78,42 +101,36 @@ export function RefundDialog({ ticket, onClose }: DialogProps) {
           Tout rembourser
         </button>
       </div>
-      <ul className="mt-5 flex flex-col gap-3">
+      <ul className="mt-3 mb-5">
         {lines.map((line) => (
-          <li key={line.productId}>
-            <label className="flex items-center justify-between gap-4 text-sm">
-              <span>
-                <span className="block font-medium">{line.name}</span>
-                <span className="text-muted text-xs">
-                  {formatHtg(line.unitPriceCents)} · au plus {formatQuantity(line.refundable)}
-                  {line.soldBy === 'weight' && ' kg'}
-                </span>
+          <li key={line.productId} className="flex items-center justify-between gap-4 border-border border-b py-2.5">
+            <span className="min-w-0">
+              {line.name}
+              <span className="block text-muted">
+                {formatHtg(line.unitPriceCents)}, au plus {formatQuantity(line.refundable)}
+                {line.soldBy === 'weight' && ' kg'}
               </span>
-              <input
-                type="number"
-                min={0}
-                max={line.refundable}
-                step={line.soldBy === 'weight' ? 0.001 : 1}
-                placeholder="0"
-                value={quantities[line.productId] ?? ''}
-                onChange={(e) => setQuantities({ ...quantities, [line.productId]: e.target.value })}
-                className={`${fieldClass} max-w-24 text-right`}
-              />
-            </label>
+            </span>
+            <Stepper
+              name={line.name}
+              value={quantities[line.productId] ?? ''}
+              max={line.refundable}
+              step={line.soldBy === 'weight' ? 0.001 : 1}
+              onChange={(quantity) => setQuantities({ ...quantities, [line.productId]: quantity })}
+            />
           </li>
         ))}
       </ul>
-      <label className="mt-5 block font-medium text-sm">
-        Rendre l’argent en
-        <select value={method?.id ?? ''} onChange={(e) => setMethodId(Number(e.target.value))} className={`${fieldClass} mt-2 font-normal`}>
+      <Field label="Rendre l’argent en">
+        <select value={method?.id ?? ''} onChange={(e) => setMethodId(Number(e.target.value))} className={fieldClass}>
           {methods.map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}
             </option>
           ))}
         </select>
-      </label>
-      {method?.kind === 'cash' && <p className="mt-2 text-muted text-xs">En espèces, le montant est arrondi aux pièces en circulation.</p>}
+      </Field>
+      {method?.kind === 'cash' && <p className="mt-2 text-muted text-sm">En espèces, le montant est arrondi aux pièces en circulation.</p>}
     </Modal>
   )
 }

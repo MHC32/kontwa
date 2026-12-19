@@ -9,7 +9,7 @@ export function AppearancePicker() {
   return (
     <div className="flex flex-col gap-6">
       <fieldset className="grid grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] gap-3">
-        <legend className="mb-3 font-semibold text-sm">Couleur</legend>
+        <legend className="mb-3 font-bold">Couleur</legend>
         {entries<Palette>(PALETTES).map(({ id, label }) => (
           <label
             key={id}
@@ -25,7 +25,7 @@ export function AppearancePicker() {
         ))}
       </fieldset>
       <div>
-        <p aria-hidden="true" className="mb-3 font-semibold text-sm">
+        <p aria-hidden="true" className="mb-3 font-bold">
           Mode
         </p>
         <Segmented<Mode> legend="Mode" options={entries<Mode>(MODES)} value={mode} onChange={(next) => setLook({ mode: next })} />

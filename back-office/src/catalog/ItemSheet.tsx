@@ -1,0 +1,284 @@
+import { useState } from 'react'
+import { centsToText, formatAmount, formatQuantity, parseDecimal } from '../lib/format'
+import { useImageDraft } from '../lib/image'
+import { toast } from '../lib/toast'
+import { Button } from '../ui/Button'
+import { Check, Field, fieldClass } from '../ui/fields'
+import { ImagePicker } from '../ui/ImagePicker'
+import { Alert, Loading } from '../ui/messages'
+import { ProductPhoto } from '../ui/pictures'
+import { Sheet, SheetForm } from '../ui/Sheet'
+import { type Category, type Item, useAdjustStock, useArchiveItem, useCategories, useItem, useSaveItem } from './catalog'
+import { PriceTag } from './PriceTag'
+
+/** `id` is "nouveau" to create one. */
+export function ItemSheet({ id, onClose }: { id: string; onClose: () => void }) {
+  const creating = id === 'nouveau'
+  const item = useItem(creating ? undefined : id)
+  const categories = useCategories()
+  if (categories.data && (creating || item.data)) return <ItemForm item={item.data} categories={categories.data.categories} onClose={onClose} />
+  const error = item.error ?? categories.error
+  return (
+    <Sheet title="Article" onClose={onClose}>
+      <div className="p-7">{error ? <Alert>{error.message}</Alert> : <Loading>Chargement de l’article…</Loading>}</div>
+    </Sheet>
+  )
+}
+
+// The browser checks these before sending, and says what is wrong next to the field.
+const AMOUNT = { inputMode: 'decimal', pattern: '\\s*(\\d\\s*){1,6}([.,]\\d{1,2})?\\s*', title: 'Un montant, par exemple 750 ou 750,50' } as const
+const UNITS = { inputMode: 'numeric', pattern: '\\s*(\\d\\s*){1,6}', title: 'Un nombre entier' } as const
+const KILOS = { inputMode: 'decimal', pattern: '\\s*(\\d\\s*){1,6}([.,]\\d{1,3})?\\s*', title: 'Un poids en kg, par exemple 2,5' } as const
+
+const toQuantity = (text: string) => {
+  const thousandths = parseDecimal(text, 3)
+  return thousandths === null ? null : thousandths / 1000
+}
+
+function ItemForm({ item, categories, onClose }: { item: Item | undefined; categories: Category[]; onClose: () => void }) {
+  const [form, setForm] = useState({
+    name: item?.name ?? '',
+    categoryId: String(item?.categoryId ?? ''),
+    priceAtTill: item !== undefined && item.priceCents === null,
+    price: centsToText(item?.priceCents ?? null),
+    cost: centsToText(item?.costCents ?? null),
+    soldBy: item?.soldBy ?? 'unit',
+    sku: item?.sku ?? '',
+    barcode: item?.barcode ?? '',
+    trackStock: item?.trackStock ?? true,
+    lowStockAt: item?.lowStockAt == null ? '' : String(item.lowStockAt).replace('.', ','),
+    stock: '0',
+  })
+  const set = (change: Partial<typeof form>) => setForm({ ...form, ...change })
+  const photo = useImageDraft(item?.photoId ?? null)
+  const save = useSaveItem(item?.id)
+  const archive = useArchiveItem(item?.id ?? 0)
+
+  const priceCents = form.priceAtTill ? null : parseDecimal(form.price, 2)
+  const costCents = parseDecimal(form.cost, 2)
+  const lowStockAt = form.trackStock ? toQuantity(form.lowStockAt) : null
+  const stock = item ? item.stock : (toQuantity(form.stock) ?? 0)
+  const weight = form.soldBy === 'weight'
+  const quantityInput = weight ? KILOS : UNITS
+  const gain = priceCents && costCents !== null ? priceCents - costCents : null
+
+  const done = (message: string) => {
+    toast(message)
+    onClose()
+  }
+  const submit = () =>
+    !save.isPending &&
+    save.mutate(
+      {
+        fields: {
+          name: form.name.trim(),
+          categoryId: form.categoryId ? Number(form.categoryId) : null,
+          priceCents,
+          costCents,
+          soldBy: form.soldBy,
+          sku: form.sku.trim() || null,
+          barcode: form.barcode.trim() || null,
+          trackStock: form.trackStock,
+          lowStockAt,
+        },
+        stock: form.trackStock ? stock : 0,
+        photo: photo.change,
+      },
+      { onSuccess: () => done(item ? 'Article enregistré' : 'Article créé') },
+    )
+
+  // The label as it will stand on the shelf, while typing.
+  const tag = {
+    name: form.name,
+    photo: photo.src,
+    priceCents: form.priceAtTill ? null : (priceCents ?? 0),
+    soldBy: form.soldBy,
+    trackStock: form.trackStock,
+    stock,
+    lowStockAt,
+    low: form.trackStock && !item?.archived && stock <= (lowStockAt ?? 0),
+  }
+
+  return (
+    <Sheet
+      title={item ? 'Modifier l’article' : 'Nouvel article'}
+      onClose={onClose}
+      top={
+        <div aria-hidden="true" className="mt-4 w-[230px]">
+          <PriceTag tag={tag} className="h-[250px] rounded-lg" />
+        </div>
+      }
+    >
+      <SheetForm
+        onSubmit={submit}
+        footer={
+          <>
+            <Button type="submit" variant="main" pending={save.isPending} className="flex-1">
+              {item ? 'Enregistrer' : 'Créer l’article'}
+            </Button>
+            {item && (
+              // No confirmation: one more click puts the item back.
+              <Button
+                disabled={archive.isPending}
+                onClick={() =>
+                  archive.mutate(!item.archived, { onSuccess: () => done(item.archived ? 'Article remis en vente' : 'Article archivé') })
+                }
+              >
+                {item.archived ? 'Remettre en vente' : 'Archiver'}
+              </Button>
+            )}
+          </>
+        }
+      >
+        {(save.error ?? archive.error) && <Alert>{(save.error ?? archive.error)?.message}</Alert>}
+        <ImagePicker
+          picture={<ProductPhoto src={photo.src} size="big" />}
+          chosen={photo.src !== null}
+          label={photo.src ? 'Changer la photo' : 'Ajouter une photo'}
+          remove="Retirer"
+          without="Sans photo, un carton la remplace."
+          onChange={photo.setChange}
+        />
+        <Field label="Nom">
+          <input required maxLength={80} value={form.name} onChange={(e) => set({ name: e.target.value })} className={fieldClass} />
+        </Field>
+        <div className="grid grid-cols-2 gap-5">
+          <Field label="Catégorie">
+            <select value={form.categoryId} onChange={(e) => set({ categoryId: e.target.value })} className={fieldClass}>
+              <option value="">Sans catégorie</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Vendu" hint={item?.sold ? 'Déjà vendu : ce choix ne change plus.' : undefined}>
+            <select
+              value={form.soldBy}
+              onChange={(e) => set({ soldBy: e.target.value === 'weight' ? 'weight' : 'unit' })}
+              disabled={item?.sold}
+              className={fieldClass}
+            >
+              <option value="unit">À l’unité</option>
+              <option value="weight">Au poids (kg)</option>
+            </select>
+          </Field>
+          {!form.priceAtTill && (
+            <Field label="Prix de vente (HTG)">
+              <input
+                {...AMOUNT}
+                pattern={`(?=.*[1-9])${AMOUNT.pattern}`}
+                required
+                value={form.price}
+                onChange={(e) => set({ price: e.target.value })}
+                className={fieldClass}
+              />
+            </Field>
+          )}
+          <Field label="Coût d’achat (HTG)">
+            <input {...AMOUNT} value={form.cost} onChange={(e) => set({ cost: e.target.value })} className={fieldClass} />
+          </Field>
+        </div>
+        {gain !== null && priceCents && (
+          <p className={gain < 0 ? 'font-semibold text-danger' : 'text-muted'}>
+            {gain < 0 ? 'Vendu à perte' : 'Vous gagnez'} {formatAmount(Math.abs(gain))} HTG par {weight ? 'kg' : 'article'} (
+            {Math.round((gain / priceCents) * 100)} %)
+          </p>
+        )}
+        <Check label="Prix saisi à la caisse (recharge, service)" checked={form.priceAtTill} onChange={(priceAtTill) => set({ priceAtTill })} />
+
+        <hr className="border-border" />
+        <Check label="Suivre le stock" checked={form.trackStock} onChange={(trackStock) => set({ trackStock })} />
+        {form.trackStock && (
+          <>
+            {item?.trackStock && <StockMove item={item} />}
+            {!item && (
+              <Field label={`Stock de départ${weight ? ' (kg)' : ''}`}>
+                <input {...quantityInput} required value={form.stock} onChange={(e) => set({ stock: e.target.value })} className={fieldClass} />
+              </Field>
+            )}
+            <Field label={`M’alerter à partir de${weight ? ' (kg)' : ''}`}>
+              <input {...quantityInput} value={form.lowStockAt} onChange={(e) => set({ lowStockAt: e.target.value })} className={fieldClass} />
+            </Field>
+          </>
+        )}
+
+        <hr className="border-border" />
+        <div className="grid grid-cols-2 gap-5">
+          <Field label="Référence">
+            <input maxLength={40} value={form.sku} onChange={(e) => set({ sku: e.target.value })} className={fieldClass} />
+          </Field>
+          <Field label="Code-barres">
+            <input maxLength={40} value={form.barcode} onChange={(e) => set({ barcode: e.target.value })} className={fieldClass} />
+          </Field>
+        </div>
+      </SheetForm>
+    </Sheet>
+  )
+}
+
+const REASONS = { in: 'Livraison', out: 'Perte ou casse', count: 'Inventaire' }
+
+/** Saved at once, apart from the form. Sends the movement, not the result: the till may sell while this sheet is open. */
+function StockMove({ item }: { item: Item }) {
+  const [reason, setReason] = useState<keyof typeof REASONS>('in')
+  const [text, setText] = useState('')
+  const adjust = useAdjustStock(item.id)
+
+  const weight = item.soldBy === 'weight'
+  const thousandths = parseDecimal(text, weight ? 3 : 0)
+  const quantity = thousandths === null ? null : weight ? thousandths / 1000 : thousandths
+  const ready = quantity !== null && quantity <= 999_999 && (reason === 'count' || quantity > 0)
+  const apply = () => {
+    if (!ready || adjust.isPending) return
+    adjust.mutate(reason === 'count' ? { count: quantity } : { add: reason === 'in' ? quantity : -quantity }, {
+      onSuccess: () => {
+        setText('')
+        toast('Stock mis à jour')
+      },
+    })
+  }
+  return (
+    <div>
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-end gap-2.5 sm:grid-cols-[auto_minmax(0,1fr)_6.5rem_auto]">
+        <p className="min-w-17 font-semibold">
+          En stock
+          <output className="block font-display font-extrabold text-[1.6rem] leading-tight tabular-nums">
+            {formatQuantity(item.stock)}
+            {weight && ' kg'}
+          </output>
+        </p>
+        <select
+          aria-label="Raison"
+          value={reason}
+          onChange={(e) => setReason(e.target.value as keyof typeof REASONS)}
+          className={`${fieldClass} px-2.5!`}
+        >
+          {Object.entries(REASONS).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <input
+          aria-label={`Quantité${weight ? ' (kg)' : ''}`}
+          placeholder="Quantité"
+          inputMode={weight ? 'decimal' : 'numeric'}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return
+            e.preventDefault() // Enter applies the movement, it does not save the whole form
+            apply()
+          }}
+          className={`${fieldClass} px-2.5!`}
+        />
+        <Button onClick={apply} disabled={!ready} pending={adjust.isPending}>
+          Appliquer
+        </Button>
+      </div>
+      {adjust.isError && <Alert className="mt-3">{adjust.error.message}</Alert>}
+    </div>
+  )
+}

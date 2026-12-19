@@ -28,10 +28,10 @@ const SUMMARY: Summary = {
   previous: totals({ netCents: 1_000_000, profitCents: 250_000, saleCount: 9, averageSaleCents: 111_111 }),
   payments: [{ methodId: 1, name: 'Espèces', kind: 'cash', amountCents: 900_000, count: 8 }],
   series: { granularity: 'day', points: [{ label: '2026-12-18', netCents: 1_100_000 }] },
-  topProducts: [{ productId: 1, name: 'Riz 5 lb', quantity: 6, netCents: 450_000 }],
-  stockAlerts: [{ productId: 6, name: 'Lait en poudre 400 g', stock: 15, lowStockAt: 20 }],
+  topProducts: [{ productId: 1, name: 'Riz 5 lb', quantity: 6, netCents: 450_000, photoId: 'abc' }],
+  stockAlerts: [{ productId: 6, name: 'Lait en poudre 400 g', stock: 15, lowStockAt: 20, photoId: null }],
 }
-const ME = { id: 2, fullName: 'Patronne Démo', role: 'owner', email: null, store: { id: 1, name: 'Boutique Démo', address: null } }
+const ME = { id: 2, fullName: 'Patronne Démo', role: 'owner', email: null, store: { id: 1, name: 'Boutique Démo', address: null, logoId: null } }
 const TICKET = {
   id: 9,
   code: 'A-0009',
@@ -41,13 +41,20 @@ const TICKET = {
   refundedCents: 0,
   createdAt: '2026-12-18T20:36:00Z',
   employeeName: 'Vendeur Démo',
+  day: '2026-12-18',
   methods: ['MonCash'],
+  items: [{ name: 'Farine 2 lb', quantity: 2 }],
 }
 const spaces = (element: HTMLElement) => element.textContent!.replace(/\s/g, ' ')
 
 function renderDashboard(summary = SUMMARY) {
   const fetchMock = vi.fn(async (url: string) => {
-    const body = url === '/api/me' ? ME : url.startsWith('/api/store/tickets') ? { tickets: [TICKET], nextBefore: null } : summary
+    const body =
+      url === '/api/me'
+        ? ME
+        : url.startsWith('/api/store/tickets')
+          ? { tickets: [TICKET], total: 14, counts: { sale: 14, refund: 0, cancelled: 0 }, netCents: 1_795_000, days: [] }
+          : summary
     return new Response(JSON.stringify(body), { status: 200 })
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -79,8 +86,9 @@ describe('dashboard', () => {
     expect((await block('Meilleures ventes')).getByRole('link', { name: 'Riz 5 lb' })).toHaveAttribute('href', '/articles/1')
     expect((await block('À commander')).getByText('reste 15')).toBeInTheDocument()
     expect(screen.getByText('1 article est à commander.')).toBeInTheDocument()
+    expect(screen.getByText(/Hier, la boutique a fait 14 ventes, pour 17.950 HTG/)).toBeInTheDocument()
     const tickets = await block('Derniers tickets')
-    expect(await tickets.findByRole('link', { name: 'A-0009' })).toHaveAttribute('href', '/tickets/9')
+    expect(await tickets.findByRole('link', { name: /2 Farine 2 lb/ })).toHaveAttribute('href', '/tickets/9')
     expect(tickets.getByText('15:36')).toBeInTheDocument() // Haiti time, not UTC
   })
 

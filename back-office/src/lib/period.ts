@@ -4,9 +4,9 @@ const HAITI = 'America/Port-au-Prince'
 export const haitiDay = (date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: HAITI }).format(date)
 
 export const PERIODS = [
-  { id: 'today', label: "Aujourd'hui", days: 1 },
-  { id: '7d', label: '7 jours', days: 7 },
-  { id: '30d', label: '30 jours', days: 30 },
+  { id: 'today', label: 'Aujourd’hui', long: 'Aujourd’hui', days: 1 },
+  { id: '7d', label: '7 jours', long: '7 derniers jours', days: 7 },
+  { id: '30d', label: '30 jours', long: '30 derniers jours', days: 30 },
 ] as const
 
 export type PeriodId = (typeof PERIODS)[number]['id']
@@ -17,6 +17,13 @@ export function periodRange(id: PeriodId, today = haitiDay()) {
   const start = new Date(`${today}T00:00:00Z`)
   start.setUTCDate(start.getUTCDate() - (days - 1))
   return { from: start.toISOString().slice(0, 10), to: today }
+}
+
+/** The day before: "2026-03-01" → "2026-02-28". */
+export function dayBefore(day = haitiDay()) {
+  const date = new Date(`${day}T00:00:00Z`)
+  date.setUTCDate(date.getUTCDate() - 1)
+  return date.toISOString().slice(0, 10)
 }
 
 /** Change from the previous period in %, or null when there is nothing to compare with. */

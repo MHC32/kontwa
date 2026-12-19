@@ -1,8 +1,12 @@
 import { LogOut, Moon, Sun } from 'lucide-react'
+import { useEffect } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
 import { type Me, ROLE_LABEL, useLogout } from '../auth/session'
+import { imageUrl } from '../lib/image'
+import { rememberStore } from '../lib/known-store'
 import { toggleTheme, useLook } from '../lib/look'
 import { StoreLogo } from '../ui/pictures'
+import { Toaster } from '../ui/Toaster'
 import { NAV } from './nav'
 
 const footButton = 'flex items-center gap-3 rounded-l-[10px] px-3.5 py-2.5 text-left hover:bg-wall-deep'
@@ -16,14 +20,18 @@ export function AppShell({ me }: { me: Me }) {
   const navigate = useNavigate()
   const signOut = () => logout.mutate(undefined, { onSettled: () => navigate('/connexion', { replace: true }) })
 
+  const { store } = me
+  const logo = imageUrl(store.logoId)
+  useEffect(() => rememberStore(store), [store])
+
   return (
     <div className="min-h-dvh md:grid md:grid-cols-[14.5rem_minmax(0,1fr)]">
       <aside className="sticky top-0 hidden h-dvh flex-col overflow-y-auto bg-wall py-7 pl-5 text-on-wall md:flex">
         <div className="flex items-center gap-3 pr-3">
-          <StoreLogo name={me.store.name} />
+          <StoreLogo name={store.name} src={logo} />
           <div className="min-w-0">
-            <p className="font-bold font-display text-lg leading-tight">{me.store.name}</p>
-            {me.store.address && <p className="truncate text-on-soft text-sm">{me.store.address}</p>}
+            <p className="font-bold font-display text-[1.2rem] leading-tight">{store.name}</p>
+            {store.address && <p className="truncate text-on-soft text-sm">{store.address.split(',')[0]}</p>}
           </div>
         </div>
         <nav aria-label="Navigation principale" className="mt-9 flex flex-col gap-1">
@@ -61,8 +69,8 @@ export function AppShell({ me }: { me: Me }) {
       <div className="min-w-0 pb-20 md:pb-0">
         <header className="flex items-center justify-between gap-3 bg-wall px-5 py-2.5 text-on-wall md:hidden">
           <span className="flex min-w-0 items-center gap-3">
-            <StoreLogo name={me.store.name} />
-            <span className="truncate font-bold font-display text-lg">{me.store.name}</span>
+            <StoreLogo name={store.name} src={logo} size="small" />
+            <span className="truncate font-bold font-display text-lg">{store.name}</span>
           </span>
           <span className="flex">
             <button type="button" onClick={toggleTheme} className={topButton} aria-label={dark ? 'Mode clair' : 'Mode sombre'}>
@@ -93,6 +101,7 @@ export function AppShell({ me }: { me: Me }) {
           </NavLink>
         ))}
       </nav>
+      <Toaster />
     </div>
   )
 }

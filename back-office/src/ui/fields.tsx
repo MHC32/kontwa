@@ -1,47 +1,48 @@
 import { Search } from 'lucide-react'
-import type { ReactNode } from 'react'
-import { Button } from './Button'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 export const fieldClass =
-  'block w-full rounded-[10px] border-2 border-border bg-surface px-3.5 py-2.5 focus:border-strong focus:outline-none disabled:opacity-60'
+  'block w-full rounded-[10px] border-2 border-border bg-surface px-[.9rem] py-[.7rem] focus:border-strong focus:outline-none disabled:opacity-60'
 
 type SearchBoxProps = { value: string; onSearch: (text: string) => void; label: string; placeholder: string }
+const PAUSE_MS = 300
 
-/** Searches on Enter, not at each key: one request per search, and the Back button stays useful. */
+/** Searches while typing, after a short pause: one request per word, not one per letter. */
 export function SearchBox({ value, onSearch, label, placeholder }: SearchBoxProps) {
+  const [text, setText] = useState(value)
+  const sent = useRef(value)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const send = (next: string) => {
+    clearTimeout(timer.current)
+    sent.current = next.trim()
+    onSearch(sent.current)
+  }
+  // Changed from outside, by "Retirer les filtres" or the Back button.
+  useEffect(() => {
+    if (value === sent.current) return
+    sent.current = value
+    setText(value)
+  }, [value])
+  useEffect(() => () => clearTimeout(timer.current), [])
   return (
-    <search className="w-full sm:w-80">
-      <form
-        onSubmit={(event) => {
-          event.preventDefault()
-          onSearch(String(new FormData(event.currentTarget).get('search')).trim())
+    <search className="relative block w-full">
+      <Search className="pointer-events-none absolute top-1/2 left-3.5 size-5 -translate-y-1/2 text-muted" aria-hidden="true" />
+      <input
+        type="search"
+        value={text}
+        maxLength={40}
+        aria-label={label}
+        placeholder={placeholder}
+        onChange={(event) => {
+          const next = event.target.value
+          setText(next)
+          clearTimeout(timer.current)
+          timer.current = setTimeout(() => send(next), PAUSE_MS)
         }}
-        className="relative"
-      >
-        <Search className="absolute top-1/2 left-4 size-5 -translate-y-1/2 text-muted" aria-hidden="true" />
-        <input
-          key={value}
-          type="search"
-          name="search"
-          defaultValue={value}
-          maxLength={40}
-          aria-label={label}
-          placeholder={placeholder}
-          className="w-full rounded-[10px] border-2 border-border bg-surface py-2.5 pr-4 pl-12 focus:border-strong focus:outline-none"
-        />
-      </form>
+        onKeyDown={(event) => event.key === 'Enter' && send(text)}
+        className={`${fieldClass} pl-11`}
+      />
     </search>
-  )
-}
-
-type Pages = { hasNextPage: boolean; isFetchingNextPage: boolean; fetchNextPage: () => unknown }
-
-export function LoadMore({ query }: { query: Pages }) {
-  if (!query.hasNextPage) return null
-  return (
-    <Button onClick={() => query.fetchNextPage()} disabled={query.isFetchingNextPage} variant="line" className="mx-auto mt-6 flex">
-      {query.isFetchingNextPage ? 'Chargement…' : 'Afficher plus'}
-    </Button>
   )
 }
 
@@ -53,52 +54,64 @@ const TONES = {
 }
 
 export function Badge({ tone, children }: { tone: keyof typeof TONES; children: ReactNode }) {
-  return <span className={`inline-block whitespace-nowrap rounded-md px-2.5 py-1 font-medium text-xs ${TONES[tone]}`}>{children}</span>
+  return <span className={`inline-block whitespace-nowrap rounded-md px-2.5 py-0.5 font-bold text-sm ${TONES[tone]}`}>{children}</span>
 }
 
-type FilterProps = { label: string; value: string; onChange: (value: string) => void; disabled?: boolean; children: ReactNode }
+type FilterProps = { label: string; value: string; onChange: (value: string) => void; className?: string; children: ReactNode }
 
-export function Filter({ label, value, onChange, disabled, children }: FilterProps) {
+/** Its first option says what it filters ("Tous les vendeurs"), so the label is only for screen readers. */
+export function Filter({ label, value, onChange, className = '', children }: FilterProps) {
   return (
-    <label className="block text-muted text-sm">
-      {label}
-      <select value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled} className={`${fieldClass} mt-2 text-text`}>
-        {children}
-      </select>
-    </label>
-  )
-}
-
-export function Card({ title, disabled, children }: { title: string; disabled?: boolean; children: ReactNode }) {
-  return (
-    <fieldset disabled={disabled} className="flex min-w-0 flex-col gap-5 rounded-[14px] border border-border bg-surface p-6">
-      <legend className="sr-only">{title}</legend>
-      <p className="font-semibold text-lg" aria-hidden="true">
-        {title}
-      </p>
+    <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} className={`${fieldClass} ${className}`}>
       {children}
-    </fieldset>
+    </select>
   )
 }
 
 export function Field({ label, hint, children }: { label: string; hint?: string | undefined; children: ReactNode }) {
   return (
-    <div className="text-sm">
+    <div className="min-w-0">
       {/* biome-ignore lint/a11y/noLabelWithoutControl: the input is in the children */}
-      <label className="block font-medium">
+      <label className="block font-semibold">
         {label}
-        <span className="mt-2 block font-normal">{children}</span>
+        <span className="mt-[.45rem] block font-normal">{children}</span>
       </label>
-      {hint && <p className="mt-1.5 text-muted text-xs">{hint}</p>}
+      {hint && <p className="mt-1.5 text-muted text-sm">{hint}</p>}
     </div>
   )
 }
 
 export function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
   return (
-    <label className="flex items-center gap-3 text-sm">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-strong" />
+    <label className="flex items-center gap-3">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-5 accent-strong" />
       {label}
     </label>
+  )
+}
+
+/** On or off, at once: for a setting that needs no "Enregistrer". */
+export function Switch({
+  label,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: string
+  checked: boolean
+  disabled?: boolean
+  onChange: (on: boolean) => void
+}) {
+  return (
+    <input
+      type="checkbox"
+      role="switch"
+      aria-label={label}
+      checked={checked}
+      aria-checked={checked}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.checked)}
+      className="relative block h-[29px] w-[50px] cursor-pointer appearance-none justify-self-end rounded-full bg-muted transition-colors after:absolute after:top-1 after:left-1 after:size-[21px] after:rounded-full after:bg-white after:transition-transform checked:bg-strong checked:after:translate-x-[21px] disabled:opacity-60"
+    />
   )
 }

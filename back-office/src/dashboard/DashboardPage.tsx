@@ -1,15 +1,18 @@
 import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 import { useMe } from '../auth/session'
-import { formatQuantity, formatTime, formatWhole, plural } from '../lib/format'
-import { PERIODS, type PeriodId, periodRange } from '../lib/period'
-import { StatusBadge } from '../tickets/StatusBadge'
-import { useTickets } from '../tickets/tickets'
+import { formatAmount, formatQuantity, formatTime, formatWhole, plural } from '../lib/format'
+import { imageUrl } from '../lib/image'
+import { dayBefore, PERIODS, type PeriodId, periodRange } from '../lib/period'
+import { PaidOrStatus } from '../tickets/StatusBadge'
+import { itemsSummary, useTickets } from '../tickets/tickets'
 import { linkClass } from '../ui/Button'
 import { Alert, Loading } from '../ui/messages'
+import { PageHeader } from '../ui/PageHeader'
 import { ProductPhoto } from '../ui/pictures'
 import { Segmented } from '../ui/Segmented'
 import { StockGauge } from '../ui/StockGauge'
+import { WithReceipt } from '../ui/WithReceipt'
 import { SalesChart } from './SalesChart'
 import { SummaryReceipt } from './SummaryReceipt'
 import { type Summary, useSummary } from './summary'
@@ -22,30 +25,16 @@ export function DashboardPage() {
   const { data } = summary
 
   return (
-    // In the HTML: greeting, receipt, then the rest, which is the order a phone shows. Wide screens put the receipt on the right.
-    <div className="min-[1100px]:grid min-[1100px]:grid-cols-[minmax(0,1fr)_21rem] min-[1100px]:grid-rows-[auto_1fr] min-[1100px]:gap-x-12">
-      <header>
-        <h1 className="text-[clamp(2rem,3.3vw,2.9rem)] leading-[1.1]">Bonjour {firstName}</h1>
-        {data && (
-          <p className="mt-2.5 text-[17px] text-muted">
-            <StockSentence alerts={data.stockAlerts} />
-          </p>
-        )}
-      </header>
-
-      {data && (
-        <aside
-          aria-label="Résumé de la période"
-          className="mx-auto mt-6 w-full max-w-md min-[1100px]:sticky min-[1100px]:top-0 min-[1100px]:row-span-2 min-[1100px]:-mt-9 min-[1100px]:self-start"
-        >
-          <SummaryReceipt data={data} />
-        </aside>
-      )}
-
-      <div className="mt-8 flex min-w-0 flex-col gap-11">
+    <WithReceipt
+      label="Résumé de la période"
+      narrow="after-header"
+      receipt={data && <SummaryReceipt data={data} />}
+      header={<PageHeader title={`Bonjour ${firstName ?? ''}`}>{data && <Situation alerts={data.stockAlerts} />}</PageHeader>}
+    >
+      <div className="mt-9 flex flex-col gap-11">
         <section>
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <h2 className="text-[22px]">Ventes {data?.series.granularity === 'hour' ? 'par heure' : 'par jour'}</h2>
+            <h2 className="text-[1.35rem]">{TITLES[period]}</h2>
             <Segmented<PeriodId> legend="Période" options={PERIODS} value={period} onChange={setPeriod} />
           </div>
           {summary.isError && <Alert className="mt-5">{summary.error.message}</Alert>}
@@ -61,42 +50,52 @@ export function DashboardPage() {
         )}
         <LatestTickets from={from} to={to} />
       </div>
-    </div>
+    </WithReceipt>
   )
 }
 
-function StockSentence({ alerts }: { alerts: Summary['stockAlerts'] }) {
-  if (alerts.length === 0) return 'Rien à commander : tous les articles suivis sont au-dessus de leur seuil.'
+const TITLES: Record<PeriodId, string> = {
+  today: 'Ventes d’aujourd’hui',
+  '7d': 'Ventes des 7 derniers jours',
+  '30d': 'Ventes des 30 derniers jours',
+}
+
+/** What to do first, then how yesterday went: the two questions of someone opening the shop. */
+function Situation({ alerts }: { alerts: Summary['stockAlerts'] }) {
+  const day = dayBefore()
+  const yesterday = useTickets(`from=${day}&to=${day}&limit=1`).data
   return (
     <>
-      <strong className="text-text">
-        {plural(alerts.length, 'article')} {alerts.length > 1 ? 'sont' : 'est'} à commander.
+      <strong>
+        {alerts.length === 0 ? 'Rien à commander.' : `${plural(alerts.length, 'article')} ${alerts.length > 1 ? 'sont' : 'est'} à commander.`}
       </strong>{' '}
-      Voici comment se porte la boutique.
+      {yesterday &&
+        (yesterday.counts.sale === 0
+          ? 'Hier, la boutique n’a rien vendu.'
+          : `Hier, la boutique a fait ${plural(yesterday.counts.sale, 'vente')}, pour ${formatWhole(yesterday.netCents)} HTG.`)}
     </>
   )
 }
 
+const SHOWN = 4
+
 function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="min-w-0">
-      <h2 className="mb-2 text-[22px]">{title}</h2>
+      <h2 className="mb-2 text-[1.35rem]">{title}</h2>
       {children}
     </section>
   )
 }
-
-// The API has no photos yet: the box keeps their place.
-const NO_PHOTO = null
 
 function BestSellers({ products }: { products: Summary['topProducts'] }) {
   return (
     <Block title="Meilleures ventes">
       {products.length === 0 && <p className="text-muted">Aucune vente sur la période.</p>}
       <ol className="tabular-nums">
-        {products.map((p) => (
+        {products.slice(0, SHOWN).map((p) => (
           <li key={p.productId} className="flex items-center gap-3 border-border border-b py-2.5">
-            <ProductPhoto src={NO_PHOTO} size="thumb" />
+            <ProductPhoto src={imageUrl(p.photoId)} size="thumb" />
             <span className="min-w-0 flex-1">
               <Link to={`/articles/${p.productId}`} className="block truncate hover:underline">
                 {p.name}
@@ -118,9 +117,9 @@ function ToOrder({ alerts }: { alerts: Summary['stockAlerts'] }) {
     <Block title="À commander">
       {alerts.length === 0 && <p className="text-muted">Rien pour le moment.</p>}
       <ul className="tabular-nums">
-        {alerts.map((a) => (
+        {alerts.slice(0, SHOWN).map((a) => (
           <li key={a.productId} className="flex items-center gap-3 py-2.5">
-            <ProductPhoto src={NO_PHOTO} size="thumb" />
+            <ProductPhoto src={imageUrl(a.photoId)} size="thumb" />
             <div className="min-w-0 flex-1">
               <p className="mb-2 flex justify-between gap-3">
                 <Link to={`/articles/${a.productId}`} className="truncate font-bold hover:underline">
@@ -134,17 +133,22 @@ function ToOrder({ alerts }: { alerts: Summary['stockAlerts'] }) {
           </li>
         ))}
       </ul>
+      {alerts.length > SHOWN && (
+        <Link to="/articles?status=low" className={`${linkClass} mt-2 inline-block`}>
+          Voir les {alerts.length} articles
+        </Link>
+      )}
     </Block>
   )
 }
 
 function LatestTickets({ from, to }: { from: string; to: string }) {
   const tickets = useTickets(`from=${from}&to=${to}&limit=4`)
-  const rows = tickets.data?.pages[0]?.tickets ?? []
+  const rows = tickets.data?.tickets ?? []
   return (
     <section>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-[22px]">Derniers tickets</h2>
+        <h2 className="text-[1.35rem]">Derniers tickets</h2>
         <Link to="/tickets" className={linkClass}>
           Voir tous les tickets
         </Link>
@@ -153,22 +157,25 @@ function LatestTickets({ from, to }: { from: string; to: string }) {
       {tickets.isSuccess && rows.length === 0 && <p className="mt-3 text-muted">Aucun ticket sur la période.</p>}
       <ul className="mt-2 tabular-nums">
         {rows.map((t) => (
-          <li key={t.id} className="flex items-center gap-4 border-border border-b py-3">
-            <time dateTime={t.createdAt} className="w-12 text-muted">
-              {formatTime(t.createdAt)}
-            </time>
-            <span className="min-w-0 flex-1">
-              <Link to={`/tickets/${t.id}`} className="font-semibold hover:underline">
-                {t.code}
-              </Link>
-              <span className="block truncate text-muted text-sm">
-                {t.employeeName}, {t.methods.join(' + ')}
+          <li key={t.id}>
+            <Link
+              to={`/tickets/${t.id}`}
+              className="grid grid-cols-[3.4rem_minmax(0,1fr)_auto] items-baseline gap-x-3 border-border border-b py-3.5 hover:bg-surface md:grid-cols-[4.4rem_minmax(0,1fr)_auto_7.5rem] md:gap-x-4"
+            >
+              <time dateTime={t.createdAt} className="text-muted">
+                {formatTime(t.createdAt)}
+              </time>
+              <span>{itemsSummary(t.items)}</span>
+              <span className="text-muted max-md:col-start-2 max-md:row-start-2 max-md:text-sm">
+                <PaidOrStatus ticket={t} />
               </span>
-            </span>
-            {(t.status === 'cancelled' || t.kind === 'refund' || t.refundedCents > 0) && <StatusBadge ticket={t} />}
-            <span className={`w-24 text-right font-bold ${t.status === 'cancelled' ? 'text-muted line-through' : ''}`}>
-              {formatWhole(t.totalCents)}
-            </span>
+              <span
+                className={`text-right max-md:col-start-3 max-md:row-start-1 ${t.status === 'cancelled' ? 'font-medium text-muted line-through' : 'font-bold'}`}
+              >
+                {t.kind === 'refund' && '−'}
+                {formatAmount(t.totalCents)}
+              </span>
+            </Link>
           </li>
         ))}
       </ul>

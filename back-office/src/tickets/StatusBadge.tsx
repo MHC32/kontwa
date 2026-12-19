@@ -1,9 +1,10 @@
 import { Badge } from '../ui/fields'
-import type { TicketRow } from './tickets'
+import { type TicketRow, typeOf } from './tickets'
 
-export function StatusBadge({ ticket: t }: { ticket: Pick<TicketRow, 'kind' | 'status' | 'totalCents' | 'refundedCents'> }) {
-  if (t.status === 'cancelled') return <Badge tone="danger">Annulée</Badge>
-  if (t.kind === 'refund') return <Badge tone="warning">Remboursement</Badge>
-  if (t.refundedCents === 0) return <Badge tone="success">Vente</Badge>
-  return <Badge tone="warning">{t.refundedCents >= t.totalCents ? 'Remboursée' : 'Remboursée en partie'}</Badge>
+/** How a ticket was paid, unless something more important happened to it. */
+export function PaidOrStatus({ ticket }: { ticket: TicketRow }) {
+  const type = typeOf(ticket)
+  if (type === 'cancelled') return <Badge tone="danger">Annulé</Badge>
+  if (type === 'refund') return <Badge tone="warning">Remboursé</Badge>
+  return ticket.methods.join(' + ')
 }

@@ -1,5 +1,7 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRef } from 'react'
 import { api } from '../lib/api'
+import { type ImageChange, saveImage } from '../lib/image'
 
 export type ItemFields = {
   name: string
@@ -20,18 +22,19 @@ export type ItemRow = ItemFields & {
   stock: number
   archived: boolean
   low: boolean
+  photoId: string | null
 }
 
+export type ListedItem = ItemRow & { soldThisWeek: number; categoryCount: number } // the whole shelf, even when a page cuts it
 export type Item = ItemRow & { sold: boolean }
-export type Category = { id: number; name: string; color: string | null }
+export type ItemList = { products: ListedItem[]; total: number; counts: { selling: number; low: number; archived: number } }
+export type Category = { id: number; name: string; color: string | null; itemCount: number } // itemCount: archived ones left out
 
 export const useItems = (filters: string) =>
-  useInfiniteQuery({
+  useQuery({
     queryKey: ['items', filters],
-    queryFn: ({ pageParam }) =>
-      api<{ products: ItemRow[]; nextAfter: number | null }>(`/store/products?${filters}${pageParam ? `&after=${pageParam}` : ''}`),
-    initialPageParam: null as number | null,
-    getNextPageParam: (page) => page.nextAfter,
+    queryFn: () => api<ItemList>(`/store/products?${filters}`),
+    placeholderData: (previous) => previous, // the shelves stay on screen while the next ones load
   })
 
 export const useItem = (id: string | undefined) =>
@@ -49,10 +52,19 @@ function useCatalogChange<T>(call: (input: T) => Promise<unknown>) {
   })
 }
 
-export const useSaveItem = (id: number | undefined) =>
-  useCatalogChange((item: ItemFields & { stock?: number }) =>
-    id === undefined ? api('/store/products', { method: 'POST', body: item }) : api(`/store/products/${id}`, { method: 'PUT', body: item }),
-  )
+type ItemToSave = { fields: ItemFields; stock: number; photo: ImageChange }
+
+/** The item first, then its photo. If only the photo fails, saving again updates the new item instead of creating a second one. */
+export function useSaveItem(id: number | undefined) {
+  const savedId = useRef(id)
+  return useCatalogChange(async ({ fields, stock, photo }: ItemToSave) => {
+    if (savedId.current === undefined) {
+      const created = await api<{ id: number }>('/store/products', { method: 'POST', body: { ...fields, stock } })
+      savedId.current = created.id
+    } else await api(`/store/products/${savedId.current}`, { method: 'PUT', body: fields })
+    if (photo !== undefined) await saveImage(`/store/products/${savedId.current}/photo`, photo)
+  })
+}
 
 export const useArchiveItem = (id: number) =>
   useCatalogChange((archived: boolean) => api(`/store/products/${id}/archived`, { method: 'PUT', body: { archived } }))

@@ -2,7 +2,7 @@ import { useId } from 'react'
 
 type SegmentedProps<T extends string> = {
   legend: string
-  options: ReadonlyArray<{ id: T; label: string }>
+  options: ReadonlyArray<{ id: T; label: string; count?: number | undefined }>
   value: T
   onChange: (value: T) => void
 }
@@ -11,17 +11,17 @@ type SegmentedProps<T extends string> = {
 export function Segmented<T extends string>({ legend, options, value, onChange }: SegmentedProps<T>) {
   const name = useId()
   return (
-    <fieldset className="flex w-fit rounded-[10px] border border-border bg-surface p-1">
+    <fieldset className="flex w-fit min-w-0 max-w-full overflow-x-auto rounded-[10px] border border-border bg-surface p-1">
       <legend className="sr-only">{legend}</legend>
       {options.map((option) => (
         <label
           key={option.id}
-          className={`cursor-pointer rounded-[7px] px-3.5 py-1.5 font-semibold text-[15px] transition-colors has-focus-visible:outline-3 has-focus-visible:outline-strong has-focus-visible:outline-offset-2 ${
+          className={`relative cursor-pointer whitespace-nowrap rounded-[7px] px-2.5 py-[.45rem] font-semibold transition-colors has-focus-visible:outline-3 has-focus-visible:outline-strong has-focus-visible:-outline-offset-3 max-md:text-[15px] md:px-[.95rem] ${
             value === option.id ? 'bg-strong text-on-strong' : 'text-muted hover:text-text'
           }`}
         >
           <input type="radio" name={name} value={option.id} checked={value === option.id} onChange={() => onChange(option.id)} className="sr-only" />
-          {option.label}
+          {option.label} {option.count !== undefined && <span className="ml-0.5 font-medium opacity-75">{option.count}</span>}
         </label>
       ))}
     </fieldset>

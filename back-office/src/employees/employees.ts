@@ -2,11 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Role } from '../auth/session'
 import { api } from '../lib/api'
 
-export type EmployeeRow = { id: number; fullName: string; role: Role; status: 'active' | 'inactive'; hasPin: boolean }
+export type EmployeeRow = { id: number; fullName: string; role: Role; status: 'active' | 'inactive'; hasPin: boolean; commissionRate: number | null } // null: not yours to see
 export type Employee = EmployeeRow & {
   email: string | null
   phone: string | null
-  commissionRate: number | null // null: not yours to see
   hasPassword: boolean
   editable: boolean
 }
@@ -20,6 +19,11 @@ export type EmployeeFields = {
 }
 
 export const useEmployees = () => useQuery({ queryKey: ['employees'], queryFn: () => api<{ employees: EmployeeRow[] }>('/employees') })
+
+export type SellerSales = { employeeId: number; saleCount: number; netCents: number }
+
+export const useTeamSales = (from: string, to: string) =>
+  useQuery({ queryKey: ['team-sales', from, to], queryFn: () => api<{ employees: SellerSales[] }>(`/reports/employees?from=${from}&to=${to}`) })
 
 export const useEmployee = (id: string | undefined) =>
   useQuery({ queryKey: ['employee', id], queryFn: () => api<Employee>(`/employees/${id}`), enabled: id !== undefined })

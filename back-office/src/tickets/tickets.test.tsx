@@ -4,9 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
 import { periodRange } from '../lib/period'
-import { TicketPage } from './TicketPage'
 import { TicketsPage } from './TicketsPage'
-import type { Ticket, TicketRow } from './tickets'
+import { itemsSummary, type Ticket, type TicketRow } from './tickets'
 
 const ROW: TicketRow = {
   id: 7,
@@ -16,8 +15,13 @@ const ROW: TicketRow = {
   totalCents: 195_000,
   refundedCents: 0,
   createdAt: '2026-12-18T14:05:00Z',
+  day: '2026-12-18',
   employeeName: 'Vendeur Démo',
   methods: ['Espèces'],
+  items: [
+    { name: 'Riz 5 lb', quantity: 2 },
+    { name: 'Huile 1 L', quantity: 1 },
+  ],
 }
 const TICKET: Ticket = {
   ...ROW,
@@ -39,24 +43,28 @@ const METHODS = [
 ]
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
-/** `post` answers the cancel and refund calls, in order. */
-function setup(path: string, ticket: Ticket = TICKET, post: Response[] = []) {
+const STORE = { id: 1, name: 'Boutik Solèy', address: 'Delmas 33', logoId: null }
+const LIST = {
+  tickets: [ROW],
+  total: 41,
+  counts: { sale: 38, refund: 2, cancelled: 1 },
+  netCents: 1_795_000,
+  days: [{ day: '2026-12-18', count: 14, netCents: 900_000 }],
+}
+
+/** `post` answers the cancel and refund calls, in order. The screen is a phone's: a receipt opens in a sheet. */
+function setup(path: string, ticket: Ticket = TICKET, post: Response[] = [], list: object = LIST) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    if (init?.method === 'POST') return post.shift() ?? reply({})
-    if (url.startsWith('/api/store/tickets'))
-      return reply({ tickets: [url.includes('before=') ? { ...ROW, id: 6, code: 'KT-OLD' } : ROW], nextBefore: url.includes('before=') ? null : 7 })
+    if (init?.method === 'POST') return post.shift() ?? reply({ id: 8 })
+    if (url.startsWith('/api/store/tickets')) return reply(list)
     if (url === '/api/employees') return reply({ employees: [{ id: 1, fullName: 'Vendeur Démo' }] })
     if (url === '/api/payment-methods' || url === '/api/store/payment-methods') return reply({ paymentMethods: METHODS })
+    if (url === '/api/settings/receipt') return reply({ footer: 'Mèsi anpil' })
+    if (url === '/api/me') return reply({ id: 2, fullName: 'Moi', role: 'owner', email: null, store: STORE })
     return reply(ticket)
   })
   vi.stubGlobal('fetch', fetchMock)
-  const router = createMemoryRouter(
-    [
-      { path: '/tickets', element: <TicketsPage /> },
-      { path: '/tickets/:id', element: <TicketPage /> },
-    ],
-    { initialEntries: [path] },
-  )
+  const router = createMemoryRouter([{ path: '/tickets/:id?', element: <TicketsPage /> }], { initialEntries: [path] })
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <RouterProvider router={router} />
@@ -73,44 +81,63 @@ function setup(path: string, ticket: Ticket = TICKET, post: Response[] = []) {
 }
 
 describe('tickets list', () => {
-  it('filters through the address, exports the same filters and loads the next page', async () => {
+  it('filters through the address, exports the same filters and goes to the next page', async () => {
     const { user, lastList, router } = setup('/tickets')
-    await screen.findByRole('link', { name: 'KT-ABC' })
-    await user.selectOptions(screen.getByLabelText('Type'), 'refund')
+    expect(await screen.findByRole('link', { name: /2 Riz 5 lb, Huile 1 L/ })).toHaveAttribute('href', '/tickets/7')
+    expect(screen.getByText(/38 ventes pour 17.950 HTG/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Vendredi 18 décembre' })).toBeInTheDocument()
+    expect(screen.getByText(/14 tickets/)).toHaveTextContent(/9.000 HTG/) // the whole day, not this page
+
+    await user.click(screen.getByRole('button', { name: 'Page 2' }))
+    expect(router.state.location.search).toBe('?page=2')
+    await user.click(screen.getByRole('radio', { name: /Remboursés/ }))
     const { from, to } = periodRange('7d')
-    expect(lastList()).toBe(`/api/store/tickets?from=${from}&to=${to}&type=refund`)
+    await vi.waitFor(() => expect(lastList()).toBe(`/api/store/tickets?from=${from}&to=${to}&type=refund&page=1&limit=20`))
     expect(router.state.location.search).toBe('?type=refund')
     expect(screen.getByRole('link', { name: 'Exporter en CSV' })).toHaveAttribute('href', `/api/store/tickets.csv?from=${from}&to=${to}&type=refund`)
-
-    await user.click(await screen.findByRole('button', { name: 'Afficher plus' }))
-    expect(await screen.findByRole('link', { name: 'KT-OLD' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Afficher plus' })).not.toBeInTheDocument()
   })
 
-  it('searches a code in the whole history, not only the period', async () => {
-    const { user, lastList } = setup('/tickets')
+  it('offers the whole history when a search finds nothing in the period', async () => {
+    const none = { tickets: [], total: 0, counts: { sale: 0, refund: 0, cancelled: 0 }, netCents: 0, days: [] }
+    const { user, lastList } = setup('/tickets', TICKET, [], none)
     await user.type(await screen.findByRole('searchbox'), 'abc{Enter}')
-    await screen.findByRole('link', { name: 'KT-ABC' })
-    expect(lastList()).toBe('/api/store/tickets?search=abc')
+    await user.click(await screen.findByRole('button', { name: 'Chercher depuis le début' }))
+    await vi.waitFor(() => expect(lastList()).toBe('/api/store/tickets?search=abc&page=1&limit=20'))
+  })
+
+  it('sums up a long ticket', () => {
+    const items = ['Huile', 'Farine', 'Sucre', 'Eau'].map((name, i) => ({ name, quantity: i === 0 ? 2 : 1 }))
+    expect(itemsSummary(items)).toBe('2 Huile, Farine et 2 autres')
+    expect(itemsSummary(items.slice(0, 3))).toBe('2 Huile, Farine, Sucre')
   })
 })
 
-describe('ticket', () => {
+describe('receipt', () => {
+  it('prints what the customer got, over the list that stays in place', async () => {
+    const { user, router } = setup('/tickets/7?type=sale')
+    const sheet = await screen.findByRole('dialog', { name: 'Reçu' })
+    expect(await within(sheet).findByText('Mèsi anpil')).toBeInTheDocument()
+    expect(sheet).toHaveTextContent(/Boutik Solèy.*KT-ABC.*09:05.*2 × Riz 5 lb.*Espèces2.000,00Monnaie rendue50,00/) // Haiti time
+    await user.click(within(sheet).getByRole('button', { name: 'Fermer' }))
+    expect(router.state.location).toMatchObject({ pathname: '/tickets', search: '?type=sale' })
+  })
+
   it('cancels only with a reason', async () => {
     const { user, posts } = setup('/tickets/7')
     await user.click(await screen.findByRole('button', { name: 'Annuler la vente' }))
-    const confirm = screen.getByRole('button', { name: 'Confirmer l’annulation' })
+    const dialog = within(screen.getByRole('dialog', { name: 'Annuler cette vente ?' }))
+    const confirm = dialog.getByRole('button', { name: 'Annuler la vente' })
     expect(confirm).toBeDisabled()
-    await user.type(screen.getByLabelText('Motif'), 'Erreur de saisie')
+    await user.type(dialog.getByLabelText('Motif'), 'Erreur de saisie')
     await user.click(confirm)
     expect(posts()).toEqual([{ url: '/api/tickets/7/cancel', body: { reason: 'Erreur de saisie' } }])
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: /Annuler|Rembourser/ })).not.toBeInTheDocument())
   })
 
   it('refunds what is left, and a retry keeps the same clientId', async () => {
-    const { user, posts } = setup('/tickets/7', TICKET, [reply({ error: { code: 'x', message: 'Réseau coupé' } }, 500)])
+    const { user, posts, router } = setup('/tickets/7', TICKET, [reply({ error: { code: 'x', message: 'Réseau coupé' } }, 500)])
     await user.click(await screen.findByRole('button', { name: 'Rembourser' }))
-    const dialog = within(screen.getByRole('dialog'))
+    const dialog = within(screen.getByRole('dialog', { name: 'Rembourser' }))
     expect(dialog.queryByText('Huile 1 L')).not.toBeInTheDocument() // already refunded
     expect(await dialog.findByRole('option', { name: 'Espèces' })).toBeInTheDocument()
     expect(dialog.queryByRole('option', { name: /MonCash/ })).not.toBeInTheDocument()
@@ -119,15 +146,16 @@ describe('ticket', () => {
     await user.type(quantity, '3')
     expect(dialog.getByRole('button', { name: 'Rembourser' })).toBeDisabled() // more than sold
     await user.clear(quantity)
-    await user.type(quantity, '1')
+    await user.click(dialog.getByRole('button', { name: 'Plus de Riz 5 lb' }))
     await user.click(dialog.getByRole('button', { name: /Rembourser 750,00/ }))
     expect(await dialog.findByRole('alert')).toHaveTextContent('Réseau coupé')
     await user.click(dialog.getByRole('button', { name: /Rembourser 750,00/ }))
 
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: /Annuler|Rembourser/ })).not.toBeInTheDocument())
     const [first, second] = posts()
     expect(first).toMatchObject({ url: '/api/tickets/7/refund', body: { methodId: 1, items: [{ productId: 1, quantity: 1 }] } })
     expect(second).toEqual(first)
+    expect(router.state.location.pathname).toBe('/tickets/8') // the receipt of the refund
   })
 
   it('offers nothing on a cancelled sale, and says who and why', async () => {

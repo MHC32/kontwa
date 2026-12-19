@@ -1,5 +1,6 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
+import { formatQuantity } from '../lib/format'
 
 type Kind = 'sale' | 'refund'
 type Status = 'completed' | 'cancelled'
@@ -12,8 +13,19 @@ export type TicketRow = {
   totalCents: number
   refundedCents: number
   createdAt: string
+  day: string // in Haiti: "2026-12-18"
   employeeName: string
   methods: string[]
+  items: Array<{ name: string; quantity: number }>
+}
+
+export type TicketType = Kind | 'cancelled'
+export type TicketList = {
+  tickets: TicketRow[]
+  total: number
+  counts: Record<TicketType, number> // every type, whichever is shown
+  netCents: number
+  days: Array<{ day: string; count: number; netCents: number }> // whole days, even when a page cuts one
 }
 
 export type TicketItem = {
@@ -26,7 +38,7 @@ export type TicketItem = {
   refundable: number
 }
 
-export type Ticket = Omit<TicketRow, 'methods'> & {
+export type Ticket = Omit<TicketRow, 'methods' | 'items' | 'day'> & {
   roundingCents: number
   cancelledAt: string | null
   cancelReason: string | null
@@ -39,31 +51,39 @@ export type Ticket = Omit<TicketRow, 'methods'> & {
 
 export type PaymentMethod = { id: number; name: string; kind: 'cash' | 'card' | 'mobile' | 'other' }
 
+export const typeOf = (t: Pick<TicketRow, 'kind' | 'status'>): TicketType => (t.status === 'cancelled' ? 'cancelled' : t.kind)
+
+/** "2 Huile 1 L, Farine 2 lb et 2 autres". */
+export function itemsSummary(items: TicketRow['items']) {
+  const names = items.map((i) => (i.quantity === 1 ? i.name : `${formatQuantity(i.quantity)} ${i.name}`))
+  return names.length > 3 ? `${names.slice(0, 2).join(', ')} et ${names.length - 2} autres` : names.join(', ')
+}
+
 /** `filters` is a ready query string, e.g. "from=…&to=…&type=refund". */
 export const useTickets = (filters: string) =>
-  useInfiniteQuery({
+  useQuery({
     queryKey: ['tickets', filters],
-    queryFn: ({ pageParam }) =>
-      api<{ tickets: TicketRow[]; nextBefore: number | null }>(`/store/tickets?${filters}${pageParam ? `&before=${pageParam}` : ''}`),
-    initialPageParam: null as number | null,
-    getNextPageParam: (page) => page.nextBefore,
+    queryFn: () => api<TicketList>(`/store/tickets?${filters}`),
+    placeholderData: (previous) => previous, // the list stays on screen while the next one loads
   })
 
-export const useTicket = (id: string) => useQuery({ queryKey: ['ticket', id], queryFn: () => api<Ticket>(`/tickets/${id}`) })
+export const useTicket = (id: string | undefined) =>
+  useQuery({ queryKey: ['ticket', id], queryFn: () => api<Ticket>(`/tickets/${id}`), enabled: id !== undefined })
 
 export const usePaymentMethods = () =>
   useQuery({ queryKey: ['payment-methods'], queryFn: () => api<{ paymentMethods: PaymentMethod[] }>('/payment-methods') })
 
-/** A cancel or a refund changes the ticket, the list and every figure of the dashboard. */
-function useTicketAction<T>(id: number, action: 'cancel' | 'refund') {
+/** A cancel or a refund changes the ticket, the list and every figure of the dashboard; the items go back to the shelf. */
+function useTicketAction<T, R = unknown>(id: number, action: 'cancel' | 'refund') {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (body: T) => api(`/tickets/${id}/${action}`, { method: 'POST', body }),
-    onSuccess: () => Promise.all(['ticket', 'tickets', 'summary'].map((key) => queryClient.invalidateQueries({ queryKey: [key] }))),
+    mutationFn: (body: T) => api<R>(`/tickets/${id}/${action}`, { method: 'POST', body }),
+    onSuccess: () =>
+      Promise.all(['ticket', 'tickets', 'summary', 'team-sales', 'items', 'item'].map((key) => queryClient.invalidateQueries({ queryKey: [key] }))),
   })
 }
 
 export const useCancelTicket = (id: number) => useTicketAction<{ reason: string }>(id, 'cancel')
 
 export const useRefundTicket = (id: number) =>
-  useTicketAction<{ clientId: string; methodId: number; items: Array<{ productId: number; quantity: number }> }>(id, 'refund')
+  useTicketAction<{ clientId: string; methodId: number; items: Array<{ productId: number; quantity: number }> }, { id: number }>(id, 'refund')

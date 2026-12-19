@@ -1,15 +1,11 @@
 import { Navigate } from 'react-router'
 import { useMe } from './auth/session'
-import { CategoriesPage } from './catalog/CategoriesPage'
-import { ItemPage } from './catalog/ItemPage'
 import { ItemsPage } from './catalog/ItemsPage'
 import { DashboardPage } from './dashboard/DashboardPage'
-import { EmployeePage } from './employees/EmployeePage'
 import { EmployeesPage } from './employees/EmployeesPage'
 import { AppShell } from './layout/AppShell'
 import { LoginPage } from './pages/LoginPage'
 import { SettingsPage } from './settings/SettingsPage'
-import { TicketPage } from './tickets/TicketPage'
 import { TicketsPage } from './tickets/TicketsPage'
 import { Loading } from './ui/messages'
 
@@ -29,15 +25,10 @@ export const routes = [
     element: <RequireSession />,
     children: [
       { index: true, element: <DashboardPage /> },
-      { path: 'tickets', element: <TicketsPage /> },
-      { path: 'tickets/:id', element: <TicketPage /> },
-      { path: 'articles', element: <ItemsPage /> },
-      { path: 'articles/categories', element: <CategoriesPage /> },
-      { path: 'articles/nouveau', element: <ItemPage /> },
-      { path: 'articles/:id', element: <ItemPage /> },
-      { path: 'employes', element: <EmployeesPage /> },
-      { path: 'employes/nouveau', element: <EmployeePage /> },
-      { path: 'employes/:id', element: <EmployeePage /> },
+      // One route for a list and what is open beside it: the list keeps its place.
+      { path: 'tickets/:id?', element: <TicketsPage /> },
+      { path: 'articles/:id?', element: <ItemsPage /> },
+      { path: 'employes/:id?', element: <EmployeesPage /> },
       { path: 'reglages', element: <SettingsPage /> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],

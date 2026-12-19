@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
+import { rememberStore } from '../lib/known-store'
 import { routes } from '../routes'
 
 // These tests are about signing in: the real dashboard has its own.
@@ -10,7 +11,13 @@ vi.mock('../dashboard/DashboardPage', () => ({ DashboardPage: () => <h1>Tableau 
 
 type Reply = { status: number; body?: unknown }
 const json = ({ status, body }: Reply) => new Response(body === undefined ? null : JSON.stringify(body), { status })
-const OWNER = { id: 2, fullName: 'Patronne Démo', role: 'owner', email: 'patron@kontwa.app', store: { id: 1, name: 'Boutique Démo', address: null } }
+const OWNER = {
+  id: 2,
+  fullName: 'Patronne Démo',
+  role: 'owner',
+  email: 'patron@kontwa.app',
+  store: { id: 1, name: 'Boutique Démo', address: null, logoId: null },
+}
 
 /** A fake API: /me answers 401 until the session is opened, as the real cookie flow does. */
 function fakeApi(sessionReply: Reply) {
@@ -64,6 +71,15 @@ describe('login', () => {
     // The password goes in the body of a POST, never in the URL.
     const call = fetchMock.mock.calls.find(([url]) => url === '/api/auth/session')
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ identifier: 'patron@kontwa.app', password: 'kontwa-demo' })
+  })
+
+  it('greets with the store this device already opened', async () => {
+    fakeApi({ status: 200 })
+    rememberStore({ name: 'Boutik Solèy', address: null, logoId: 'abc' })
+    renderAt('/connexion')
+    expect(await screen.findByText(/Propulsé par Kontwa/)).toHaveTextContent('Propulsé par Kontwa')
+    expect(document.querySelector('img[src="/api/images/abc"]')).toBeInTheDocument()
+    localStorage.clear()
   })
 
   it('shows the API message when a seller is refused', async () => {

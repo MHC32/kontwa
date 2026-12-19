@@ -1,8 +1,16 @@
 import { useState } from 'react'
-import { formatHtg, type RoundingRule, roundCash } from '../lib/format'
-import { Check, Field, fieldClass } from '../ui/fields'
+import { formatAmount, formatHtg, type RoundingRule, roundCash } from '../lib/format'
+import { toast } from '../lib/toast'
+import { Field, fieldClass } from '../ui/fields'
 import { Modal } from '../ui/Modal'
 import { type StoreMethod, useCreateMethod, useUpdateMethod } from './settings'
+
+const saved = (onClose: () => void) => ({
+  onSuccess: () => {
+    toast('Moyen de paiement enregistré')
+    onClose()
+  },
+})
 
 export function NewMethodDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('')
@@ -10,12 +18,12 @@ export function NewMethodDialog({ onClose }: { onClose: () => void }) {
   const create = useCreateMethod()
   return (
     <Modal
-      title="Nouveau moyen de paiement"
-      confirm="Ajouter"
+      title="Ajouter un moyen"
+      confirm="Enregistrer"
       ready={name.trim() !== ''}
       pending={create.isPending}
       error={create.error}
-      onSubmit={() => create.mutate({ name: name.trim(), kind }, { onSuccess: onClose })}
+      onSubmit={() => create.mutate({ name: name.trim(), kind }, saved(onClose))}
       onClose={onClose}
     >
       <div className="mt-5 flex flex-col gap-5">
@@ -35,35 +43,34 @@ export function NewMethodDialog({ onClose }: { onClose: () => void }) {
 
 const STEPS = [100, 500, 1000, 2500, 5000]
 export const RULES: Record<RoundingRule, string> = { nearest: 'Au plus proche', up: 'Toujours vers le haut', down: 'Toujours vers le bas' }
-const EXAMPLE = 123_750
+const EXAMPLE = 53_880
 
 export function MethodDialog({ method, onClose }: { method: StoreMethod; onClose: () => void }) {
   const [name, setName] = useState(method.name)
-  const [active, setActive] = useState(method.active)
   const [step, setStep] = useState(method.roundingStepCents)
   const [rule, setRule] = useState(method.roundingRule)
   const update = useUpdateMethod(method.id)
   const cash = method.kind === 'cash'
   return (
     <Modal
-      title={`Modifier « ${method.name} »`}
+      title={`Modifier ${method.name}`}
       confirm="Enregistrer"
       ready={name.trim() !== ''}
       pending={update.isPending}
       error={update.error}
-      onSubmit={() => update.mutate({ name: name.trim(), active, roundingStepCents: step, roundingRule: rule }, { onSuccess: onClose })}
+      onSubmit={() => update.mutate({ name: name.trim(), active: method.active, roundingStepCents: step, roundingRule: rule }, saved(onClose))}
       onClose={onClose}
     >
       <div className="mt-5 flex flex-col gap-5">
         <Field label="Nom" hint="Les anciens tickets gardent l’ancien nom.">
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} className={fieldClass} />
         </Field>
-        {cash ? (
+        {cash && (
           <>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label="Arrondir à">
                 <select value={step ?? ''} onChange={(e) => setStep(e.target.value ? Number(e.target.value) : null)} className={fieldClass}>
-                  <option value="">Pas d’arrondi</option>
+                  <option value="">Sans arrondi</option>
                   {STEPS.map((cents) => (
                     <option key={cents} value={cents}>
                       {cents / 100} HTG
@@ -71,7 +78,7 @@ export function MethodDialog({ method, onClose }: { method: StoreMethod; onClose
                   ))}
                 </select>
               </Field>
-              <Field label="Règle">
+              <Field label="Sens">
                 <select value={rule} onChange={(e) => setRule(e.target.value as RoundingRule)} disabled={step === null} className={fieldClass}>
                   {Object.entries(RULES).map(([value, label]) => (
                     <option key={value} value={value}>
@@ -81,12 +88,10 @@ export function MethodDialog({ method, onClose }: { method: StoreMethod; onClose
                 </select>
               </Field>
             </div>
-            <p className="rounded-lg bg-bg p-3 text-sm">
-              Exemple : pour {formatHtg(EXAMPLE)}, le client donne <strong>{formatHtg(roundCash(EXAMPLE, step, rule))}</strong>.
+            <p className="text-muted">
+              Exemple : {formatAmount(EXAMPLE)} devient {formatHtg(roundCash(EXAMPLE, step, rule))}.
             </p>
           </>
-        ) : (
-          <Check label="Proposé à la caisse" checked={active} onChange={setActive} />
         )}
       </div>
     </Modal>

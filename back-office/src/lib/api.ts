@@ -12,16 +12,18 @@ export class ApiError extends Error {
 
 /**
  * Calls the API through the same-origin `/api` prefix, so the session cookie is sent and stays first-party.
+ * A Blob (a photo) is sent as it is, anything else as JSON.
  * No token is ever handled here: the browser carries the httpOnly cookie.
  */
 export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const file = init.body instanceof Blob ? init.body : null
   let res: Response
   try {
     res = await fetch(`/api${path}`, {
       method: init.method ?? 'GET',
       credentials: 'same-origin',
-      headers: init.body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      headers: init.body === undefined ? undefined : { 'Content-Type': file ? file.type : 'application/json' },
+      body: init.body === undefined ? undefined : (file ?? JSON.stringify(init.body)),
     })
   } catch {
     throw new ApiError(0, 'network', 'Connexion impossible. Vérifiez votre réseau et réessayez.')

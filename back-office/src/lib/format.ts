@@ -1,8 +1,8 @@
 const htg = new Intl.NumberFormat('fr-HT', { style: 'currency', currency: 'HTG', currencyDisplay: 'code' })
 
 /** 195000 cents → "1 950,00 HTG". Cents stay integers until this last step. */
-// Intl separates thousands with a narrow no-break space, nearly invisible in some fonts: use a regular one.
-const wide = (text: string) => text.replace(/\u202f/g, '\u00a0')
+// Intl separates thousands with a narrow no-break space, nearly invisible in some fonts: use a regular one. And a real minus sign.
+const wide = (text: string) => text.replace(/\u202f/g, '\u00a0').replace('-', '−')
 export const formatHtg = (cents: number) => wide(htg.format(cents / 100))
 
 const amount = new Intl.NumberFormat('fr-HT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -13,7 +13,7 @@ export const formatAmount = (cents: number) => wide(amount.format(cents / 100))
 export const formatWhole = (cents: number) => wide(whole.format(cents / 100))
 
 /** "1 article", "2 articles". */
-export const plural = (count: number, word: string) => `${count} ${word}${count > 1 ? 's' : ''}`
+export const plural = (count: number, word: string) => `${wide(whole.format(count))} ${word}${count > 1 ? 's' : ''}`
 
 /** Initials for an avatar: "Patronne Démo" → "PD". */
 export const initials = (fullName: string) =>
@@ -29,10 +29,20 @@ const dateTime = new Intl.DateTimeFormat('fr-HT', { dateStyle: 'medium', timeSty
 /** Date and time in Haiti, whatever the time zone of the computer. */
 export const formatDateTime = (iso: string) => dateTime.format(new Date(iso))
 
+const longDay = new Intl.DateTimeFormat('fr-HT', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })
+/** A calendar day, already in Haiti: "2026-12-17" → "Jeudi 17 décembre". */
+export const formatDay = (day: string) => {
+  const text = longDay.format(new Date(`${day}T00:00:00Z`))
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+const date = new Intl.DateTimeFormat('fr-HT', { dateStyle: 'long', timeZone: 'America/Port-au-Prince' })
+export const formatDate = (iso: string) => date.format(new Date(iso))
+
 const time = new Intl.DateTimeFormat('fr-HT', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Port-au-Prince' })
 export const formatTime = (iso: string) => time.format(new Date(iso))
 
-export const formatQuantity = (quantity: number) => quantity.toLocaleString('fr-HT', { maximumFractionDigits: 3 })
+export const formatQuantity = (quantity: number) => wide(quantity.toLocaleString('fr-HT', { maximumFractionDigits: 3 }))
 
 /** Same rounding as the API (whole thousandths, half a cent up), to show an amount before it is confirmed. */
 export const lineTotalCents = (unitPriceCents: number, quantity: number) => Math.floor((unitPriceCents * Math.round(quantity * 1000) + 500) / 1000)

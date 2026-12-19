@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import type { RoundingRule } from '../lib/format'
+import { type ImageChange, saveImage } from '../lib/image'
 import type { PaymentMethod } from '../tickets/tickets'
 
 export type StoreMethod = PaymentMethod & { active: boolean; roundingStepCents: number | null; roundingRule: RoundingRule }
@@ -24,3 +25,10 @@ export const useUpdateMethod = (id: number) =>
   useSettingsChange('payment-methods', (body: MethodFields) => api(`/store/payment-methods/${id}`, { method: 'PUT', body }))
 
 export const useSaveReceipt = () => useSettingsChange('receipt', (footer: string) => api('/settings/receipt', { method: 'PUT', body: { footer } }))
+
+/** Read through /me, like everything the menu shows. */
+export const useSaveStore = () =>
+  useSettingsChange('me', async ({ name, address, logo }: { name: string; address: string; logo: ImageChange }) => {
+    await api('/settings/store', { method: 'PUT', body: { name, address } })
+    if (logo !== undefined) await saveImage('/settings/store/logo', logo)
+  })

@@ -1,130 +1,253 @@
-import { Plus, Tags } from 'lucide-react'
-import { Link, useSearchParams } from 'react-router'
-import { formatHtg, formatQuantity } from '../lib/format'
-import { buttonClass, linkClass } from '../ui/Button'
-import { Badge, Filter, LoadMore, SearchBox } from '../ui/fields'
+import { Plus } from 'lucide-react'
+import { type ReactNode, useRef, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+import { formatAmount, formatQuantity, plural } from '../lib/format'
+import { imageUrl } from '../lib/image'
+import { Button, buttonClass, linkClass } from '../ui/Button'
+import { Badge, SearchBox } from '../ui/fields'
 import { Alert, Empty, Loading } from '../ui/messages'
+import { PageHeader } from '../ui/PageHeader'
+import { Pagination } from '../ui/Pagination'
 import { ProductPhoto } from '../ui/pictures'
-import { type ItemRow, useCategories, useItems } from './catalog'
+import { Segmented } from '../ui/Segmented'
+import { useExistingPage, useFilters } from '../ui/useFilters'
+import { CategoryDialog } from './CategoryDialog'
+import { type Category, type ListedItem, useCategories, useItems } from './catalog'
+import { ItemSheet } from './ItemSheet'
+import { PriceTag } from './PriceTag'
 
+const PAGE_SIZE = { shelves: 24, list: 10 }
+
+/** The shop's shelves. Opening an item slides its form over them: the place on the shelf is never lost. */
 export function ItemsPage() {
-  const [params, setParams] = useSearchParams()
+  const { id } = useParams()
+  const navigate = useNavigate()
+  const filters = useFilters()
+  const { params, set, page } = filters
+  const list = useRef<HTMLDivElement>(null)
+  const [category, setCategory] = useState<Category | 'new' | null>(null)
   const categories = useCategories()
-  const search = params.get('search') ?? ''
-  const query = new URLSearchParams()
-  for (const name of ['search', 'categoryId', 'status']) {
-    const value = params.get(name)
-    if (value) query.set(name, value)
-  }
-  const items = useItems(query.toString())
-  const rows = items.data?.pages.flatMap((page) => page.products) ?? []
 
-  const set = (name: string, value: string) =>
-    setParams(
-      (current) => {
-        if (value) current.set(name, value)
-        else current.delete(name)
-        return current
-      },
-      { replace: true },
-    )
+  const search = params.get('search') ?? ''
+  const status = params.get('status') ?? ''
+  const view = params.get('view') === 'list' ? 'list' : 'shelves'
+  const size = PAGE_SIZE[view]
+  const query = new URLSearchParams({ page: String(page), limit: String(size) })
+  if (search) query.set('search', search)
+  if (status) query.set('status', status)
+  const items = useItems(query.toString())
+  const { data } = items
+  useExistingPage(filters, data?.products.length, data?.total)
+
+  const address = params.toString()
+  const lastPage = data !== undefined && page >= Math.ceil(data.total / size)
+  // A new category shows at once, as a shelf to fill.
+  const empty = !search && !status && lastPage ? (categories.data?.categories.filter((c) => c.itemCount === 0) ?? []) : []
 
   return (
     <section>
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-[clamp(2rem,3.3vw,2.9rem)] leading-[1.1]">Articles</h1>
-        <div className="flex gap-3">
-          <Link to="/articles/categories" className={buttonClass('line')}>
-            <Tags className="size-5" aria-hidden="true" />
-            Catégories
-          </Link>
-          <Link to="/articles/nouveau" className={buttonClass('main')}>
+      <PageHeader
+        title="Articles"
+        action={
+          <Link to={{ pathname: '/articles/nouveau', search: address }} className={buttonClass('main')}>
             <Plus className="size-5" aria-hidden="true" />
             Nouvel article
           </Link>
-        </div>
-      </header>
+        }
+      >
+        {data && <LowSentence count={data.counts.low} />}
+      </PageHeader>
 
-      <div className="mt-7 grid grid-cols-2 items-end gap-4 lg:grid-cols-[1fr_14rem_14rem]">
-        <div className="max-lg:col-span-2">
-          <SearchBox value={search} onSearch={(v) => set('search', v)} label="Rechercher un article" placeholder="Nom, référence ou code-barres" />
+      <div className="mt-7 flex flex-wrap items-center gap-3">
+        <div className="flex-[1_1_240px] max-md:basis-full">
+          <SearchBox
+            value={search}
+            onSearch={(text) => set({ search: text })}
+            label="Rechercher un article"
+            placeholder="Nom, référence ou code-barres"
+          />
         </div>
-        <Filter label="Catégorie" value={params.get('categoryId') ?? ''} onChange={(v) => set('categoryId', v)}>
-          <option value="">Toutes</option>
-          {categories.data?.categories.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
+        <Segmented
+          legend="Statut"
+          options={[
+            { id: '', label: 'En vente', count: data?.counts.selling },
+            { id: 'low', label: 'À commander', count: data?.counts.low },
+            { id: 'archived', label: 'Archivés', count: data?.counts.archived },
+          ]}
+          value={status}
+          onChange={(next) => set({ status: next })}
+        />
+        <Segmented
+          legend="Affichage"
+          options={[
+            { id: 'shelves', label: 'Étagères' },
+            { id: 'list', label: 'Liste' },
+          ]}
+          value={view}
+          onChange={(next) => set({ view: next === 'list' ? next : '' })}
+        />
+      </div>
+
+      <div ref={list} className="scroll-mt-4">
+        {items.isPending && <Loading className="mt-8">Chargement des articles…</Loading>}
+        {items.isError && <Alert className="mt-8">{items.error.message}</Alert>}
+        {data?.total === 0 &&
+          (status === 'archived' && !search ? (
+            <Empty title="Aucun article archivé">Un article archivé quitte la caisse, mais reste sur les anciens tickets.</Empty>
+          ) : (
+            <Empty title="Aucun article trouvé" action={<Button onClick={() => set({ search: '', status: '' })}>Retirer les filtres</Button>}>
+              Essayez un autre mot ou un autre statut.
+            </Empty>
           ))}
-        </Filter>
-        <Filter label="Statut" value={params.get('status') ?? ''} onChange={(v) => set('status', v)}>
-          <option value="">En vente</option>
-          <option value="low">Stock bas</option>
-          <option value="archived">Archivés</option>
-        </Filter>
+        {data && data.total > 0 && view === 'list' && <Table items={data.products} search={address} />}
+        {data && view === 'shelves' && (
+          <>
+            {shelves(data.products).map((shelf) => {
+              const own = categories.data?.categories.find((c) => c.id === shelf.categoryId)
+              return (
+                <Shelf key={shelf.categoryId ?? 'none'} name={shelf.name} count={shelf.count} onRename={own && (() => setCategory(own))}>
+                  <ul className="shelf mt-2 grid grid-cols-2 md:grid-cols-[repeat(auto-fill,minmax(190px,1fr))]">
+                    {shelf.items.map((item) => (
+                      <li key={item.id} className="grid px-1.5 pt-4.5 pb-3 md:px-2">
+                        <Link
+                          to={{ pathname: `/articles/${item.id}`, search: address }}
+                          preventScrollReset
+                          className="grid min-w-0 rounded-t-lg transition-transform hover:-translate-y-1.5"
+                        >
+                          <PriceTag tag={{ ...item, photo: imageUrl(item.photoId) }} className="rounded-t-lg border-b-0" />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </Shelf>
+              )
+            })}
+            {empty.map((c) => (
+              <Shelf key={c.id} name={c.name} count={0} onRename={() => setCategory(c)}>
+                <p className="mt-2 border-bar border-b-8 pb-4 text-muted">Étagère vide : choisissez cette catégorie dans la fiche d’un article.</p>
+              </Shelf>
+            ))}
+            {!search && (
+              <Button onClick={() => setCategory('new')} className="mt-7">
+                Ajouter une catégorie
+              </Button>
+            )}
+          </>
+        )}
+        <Pagination
+          page={page}
+          size={size}
+          total={data?.total ?? 0}
+          unit="articles"
+          onChange={(next) => {
+            set({ page: next === 1 ? '' : String(next) })
+            list.current?.scrollIntoView?.()
+          }}
+        />
       </div>
 
-      <div className="mt-8">
-        {items.isPending ? (
-          <Loading>Chargement des articles…</Loading>
-        ) : rows.length > 0 ? (
-          <ItemsTable rows={rows} />
-        ) : (
-          !items.isError && <Empty>Aucun article ne correspond.</Empty>
-        )}
-        {items.isError && <Alert className="mt-4">{items.error.message}</Alert>}
-        <LoadMore query={items} />
-      </div>
+      {id && <ItemSheet key={id} id={id} onClose={() => navigate({ pathname: '/articles', search: address }, { replace: true })} />}
+      {category && <CategoryDialog category={category === 'new' ? undefined : category} onClose={() => setCategory(null)} />}
     </section>
   )
 }
 
-function ItemsTable({ rows }: { rows: ItemRow[] }) {
+function LowSentence({ count }: { count: number }) {
+  const named = useItems('status=low&limit=3')
+  const names = count <= 3 && named.data ? named.data.products.map((p) => p.name).join(', ') : ''
+  if (count === 0) return <strong>Rien à commander.</strong>
   return (
-    <table className="w-full text-left text-sm">
+    <>
+      <strong>
+        {plural(count, 'article')} à commander{names && ` : ${names}`}.
+      </strong>{' '}
+      Les étiquettes colorées sont sous leur seuil.
+    </>
+  )
+}
+
+/** The API sends the items shelf after shelf: this only cuts where the category changes. */
+function shelves(items: ListedItem[]) {
+  const result: Array<{ categoryId: number | null; name: string; count: number; items: ListedItem[] }> = []
+  for (const item of items) {
+    const last = result.at(-1)
+    if (last && last.categoryId === item.categoryId) last.items.push(item)
+    else result.push({ categoryId: item.categoryId, name: item.categoryName ?? 'Sans catégorie', count: item.categoryCount, items: [item] })
+  }
+  return result
+}
+
+type ShelfProps = { name: string; count: number; onRename: (() => void) | undefined; children: ReactNode }
+
+function Shelf({ name, count, onRename, children }: ShelfProps) {
+  return (
+    <section className="mt-9">
+      <header className="flex items-center justify-between gap-4">
+        <h2 className="text-[1.35rem]">
+          {name} <span className="ml-1.5 font-medium font-sans text-[15px] text-muted">{plural(count, 'article')}</span>
+        </h2>
+        {onRename && (
+          <button type="button" onClick={onRename} aria-label={`Renommer ${name}`} className={linkClass}>
+            Renommer
+          </button>
+        )}
+      </header>
+      {children}
+    </section>
+  )
+}
+
+const COLUMNS = ['Article', 'Catégorie', 'Prix', 'Coût', 'Marge', 'Vendus en 7 jours', 'Stock']
+const cell = 'px-2 py-3 lg:px-3'
+const wideOnly = `${cell} max-md:hidden`
+
+/** The same items in figures. A phone keeps the name, the price and the stock. */
+function Table({ items, search }: { items: ListedItem[]; search: string }) {
+  return (
+    <table className="mt-7 w-full text-left tabular-nums">
       <thead className="max-md:sr-only">
-        <tr className="border-border border-b">
-          {['Article', 'Référence', 'Prix', 'Coût', 'Stock', 'Statut'].map((title) => (
-            <th key={title} scope="col" className="px-3 md:max-lg:px-2 pb-4 font-medium">
+        <tr className="border-text border-b-2 text-muted">
+          {COLUMNS.map((title, i) => (
+            <th key={title} scope="col" className={`px-2 pb-3 font-semibold lg:px-3 ${i > 1 ? 'text-right' : ''}`}>
               {title}
             </th>
           ))}
         </tr>
       </thead>
       <tbody>
-        {rows.map((item) => (
-          <tr key={item.id} className="border-border border-b hover:bg-surface max-md:grid max-md:grid-cols-[1fr_auto] max-md:py-2">
-            <td className="px-3 md:max-lg:px-2 py-2 md:py-4">
-              <div className="flex items-center gap-3">
-                <ProductPhoto src={null} size="thumb" />
-                <span>
-                  <Link to={`/articles/${item.id}`} className={linkClass}>
-                    {item.name}
-                  </Link>
-                  <span className="block text-muted text-xs">{item.categoryName ?? 'Sans catégorie'}</span>
-                </span>
-              </div>
+        {items.map((item) => (
+          <tr
+            key={item.id}
+            className="border-border border-b hover:bg-surface max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-center max-md:py-2"
+          >
+            <td className={`${cell} max-md:py-1`}>
+              <span className="flex items-center gap-3">
+                <ProductPhoto src={imageUrl(item.photoId)} size="thumb" />
+                <Link to={{ pathname: `/articles/${item.id}`, search }} preventScrollReset className={linkClass}>
+                  {item.name}
+                </Link>
+              </span>
             </td>
-            <td className="px-3 md:max-lg:px-2 py-2 text-muted max-md:hidden">{item.sku ?? '—'}</td>
-            <td className="whitespace-nowrap px-3 md:max-lg:px-2 py-2 font-semibold max-md:text-right">
-              {item.priceCents === null ? <span className="font-normal text-muted">À saisir</span> : formatHtg(item.priceCents)}
-              {item.soldBy === 'weight' && <span className="font-normal text-muted"> / kg</span>}
+            <td className={wideOnly}>{item.categoryName ?? 'Sans catégorie'}</td>
+            <td className={`${cell} whitespace-nowrap text-right font-bold max-md:py-1`}>
+              {item.priceCents === null ? 'À la caisse' : formatAmount(item.priceCents)}
             </td>
-            <td className="whitespace-nowrap px-3 md:max-lg:px-2 py-2 text-muted max-md:hidden">
-              {item.costCents === null ? '—' : formatHtg(item.costCents)}
+            <td className={`${wideOnly} whitespace-nowrap text-right`}>{item.costCents !== null && formatAmount(item.costCents)}</td>
+            <td className={`${wideOnly} whitespace-nowrap text-right`}>
+              {item.priceCents !== null && item.costCents !== null && `${Math.round((1 - item.costCents / item.priceCents) * 100)} %`}
             </td>
-            <td className="whitespace-nowrap px-3 md:max-lg:px-2 py-2 text-muted">
-              <span className="md:hidden">Stock : </span>
-              {item.trackStock ? formatQuantity(item.stock) : 'Non suivi'}
-              {item.trackStock && item.soldBy === 'weight' && ' kg'}
-            </td>
-            <td className="px-3 md:max-lg:px-2 py-2 max-md:text-right">
-              {item.archived ? (
-                <Badge tone="muted">Archivé</Badge>
+            <td className={`${wideOnly} text-right`}>{formatQuantity(item.soldThisWeek)}</td>
+            <td className={`${cell} whitespace-nowrap text-right max-md:col-span-full max-md:-mt-3 max-md:py-1 max-md:pl-16 max-md:text-left`}>
+              {!item.trackStock ? (
+                'Non suivi'
               ) : item.low ? (
-                <Badge tone="warning">Stock bas</Badge>
+                <Badge tone="warning">Reste {formatQuantity(item.stock)}</Badge>
               ) : (
-                <Badge tone="success">En vente</Badge>
+                <>
+                  {formatQuantity(item.stock)}
+                  {item.soldBy === 'weight' && ' kg'}
+                  <span className="md:hidden"> en stock</span>
+                </>
               )}
             </td>
           </tr>

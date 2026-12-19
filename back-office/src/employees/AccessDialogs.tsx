@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { toast } from '../lib/toast'
 import { Field, fieldClass } from '../ui/fields'
 import { Modal } from '../ui/Modal'
 import { type Employee, useSetActive, useSetPassword, useSetPin } from './employees'
@@ -8,6 +9,13 @@ export const PIN_INPUT = { inputMode: 'numeric', pattern: '\\d{4}', maxLength: 4
 export const PASSWORD_INPUT = { type: 'password', minLength: 8, maxLength: 72, autoComplete: 'new-password' } as const
 
 type DialogProps = { employee: Employee; onClose: () => void }
+
+const saved = (message: string, onClose: () => void) => ({
+  onSuccess: () => {
+    toast(message)
+    onClose()
+  },
+})
 
 export function PinDialog({ employee, onClose }: DialogProps) {
   const [pin, setPin] = useState('')
@@ -19,12 +27,18 @@ export function PinDialog({ employee, onClose }: DialogProps) {
       ready={/^\d{4}$/.test(pin)}
       pending={save.isPending}
       error={save.error}
-      onSubmit={() => save.mutate(pin, { onSuccess: onClose })}
+      onSubmit={() => save.mutate(pin, saved('PIN enregistré', onClose))}
       onClose={onClose}
     >
-      <p className="mt-2 mb-5 text-muted text-sm">{employee.fullName} tape ce code pour ouvrir la caisse.</p>
+      <p className="mt-2 mb-5 text-muted">{employee.fullName} tape ce code pour ouvrir la caisse.</p>
       <Field label="Nouveau PIN (4 chiffres)">
-        <input {...PIN_INPUT} required value={pin} onChange={(e) => setPin(e.target.value)} className={fieldClass} />
+        <input
+          {...PIN_INPUT}
+          required
+          value={pin}
+          onChange={(e) => setPin(e.target.value)}
+          className={`${fieldClass} text-center text-2xl tracking-[.5em]`}
+        />
       </Field>
     </Modal>
   )
@@ -41,10 +55,10 @@ export function PasswordDialog({ employee, own, onClose }: DialogProps & { own: 
       ready={password.length >= 8 && (!own || current !== '')}
       pending={save.isPending}
       error={save.error}
-      onSubmit={() => save.mutate(own ? { password, currentPassword: current } : { password }, { onSuccess: onClose })}
+      onSubmit={() => save.mutate(own ? { password, currentPassword: current } : { password }, saved('Mot de passe enregistré', onClose))}
       onClose={onClose}
     >
-      <p className="mt-2 mb-5 text-muted text-sm">
+      <p className="mt-2 mb-5 text-muted">
         {own ? 'Vos autres navigateurs seront déconnectés.' : `${employee.fullName} sera déconnecté du back-office.`}
       </p>
       <div className="flex flex-col gap-5">
@@ -68,7 +82,7 @@ export function PasswordDialog({ employee, own, onClose }: DialogProps & { own: 
   )
 }
 
-export function DeactivateDialog({ employee, onClose }: DialogProps) {
+export function DeactivateDialog({ employee, onClose, onDone }: DialogProps & { onDone: () => void }) {
   const save = useSetActive(employee.id)
   return (
     <Modal
@@ -78,10 +92,10 @@ export function DeactivateDialog({ employee, onClose }: DialogProps) {
       ready
       pending={save.isPending}
       error={save.error}
-      onSubmit={() => save.mutate(false, { onSuccess: onClose })}
+      onSubmit={() => save.mutate(false, { onSuccess: onDone })}
       onClose={onClose}
     >
-      <p className="mt-3 text-muted text-sm">
+      <p className="mt-2 text-muted">
         L’accès à la caisse et au back-office s’arrête tout de suite et le PIN est effacé. Les anciens tickets gardent ce nom. Le compte peut être
         réactivé, avec un nouveau PIN.
       </p>

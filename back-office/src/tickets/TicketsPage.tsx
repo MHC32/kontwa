@@ -1,90 +1,109 @@
 import { Download } from 'lucide-react'
-import { Link, useSearchParams } from 'react-router'
+import { useRef } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
 import { useEmployees } from '../employees/employees'
-import { formatDateTime, formatHtg } from '../lib/format'
+import { formatAmount, formatDay, formatTime, formatWhole, plural } from '../lib/format'
 import { PERIODS, periodRange } from '../lib/period'
 import { useStoreMethods } from '../settings/settings'
-import { buttonClass, linkClass } from '../ui/Button'
-import { Filter, LoadMore, SearchBox } from '../ui/fields'
+import { Button, buttonClass } from '../ui/Button'
+import { Filter, SearchBox } from '../ui/fields'
 import { Alert, Empty, Loading } from '../ui/messages'
-import { StatusBadge } from './StatusBadge'
-import { type TicketRow, useTickets } from './tickets'
+import { PageHeader } from '../ui/PageHeader'
+import { Pagination } from '../ui/Pagination'
+import { Segmented } from '../ui/Segmented'
+import { Sheet } from '../ui/Sheet'
+import { useExistingPage, useFilters } from '../ui/useFilters'
+import { useWide } from '../ui/useWide'
+import { WithReceipt } from '../ui/WithReceipt'
+import { PaidOrStatus } from './StatusBadge'
+import { TicketReceipt } from './TicketReceipt'
+import { itemsSummary, type TicketList, type TicketRow, type TicketType, typeOf, useTickets } from './tickets'
 
-const FILTERS = ['type', 'employeeId', 'methodId'] as const
+const PAGE_SIZE = 20
 
-/** The filters live in the address: the Back button and a shared link find the same list again. */
+/** The list, and the receipt of the chosen ticket: beside it when there is room, in a sheet over it on a phone. */
 export function TicketsPage() {
-  const [params, setParams] = useSearchParams()
+  const { id } = useParams()
+  const navigate = useNavigate()
+  const wide = useWide()
+  const filters = useFilters()
+  const { params, set, page } = filters
   const employees = useEmployees()
   const methods = useStoreMethods()
+  const list = useRef<HTMLDivElement>(null)
 
   const search = params.get('search') ?? ''
+  const type = params.get('type') ?? ''
+  const everything = params.get('period') === 'all'
   const period = PERIODS.find((p) => p.id === params.get('period'))?.id ?? '7d'
-  const query = new URLSearchParams()
-  // A code is searched in all the store's history: a customer may come back with an old receipt.
-  if (search) query.set('search', search)
-  else {
-    const { from, to } = periodRange(period)
-    query.set('from', from)
-    query.set('to', to)
-  }
-  for (const name of FILTERS) {
+  const query = new URLSearchParams(everything ? {} : periodRange(period))
+  for (const name of ['search', 'type', 'employeeId', 'methodId']) {
     const value = params.get(name)
     if (value) query.set(name, value)
   }
-  const filters = query.toString()
-  const tickets = useTickets(filters)
-  const rows = tickets.data?.pages.flatMap((page) => page.tickets) ?? []
+  const exported = query.toString()
+  query.set('page', String(page))
+  query.set('limit', String(PAGE_SIZE))
+  const tickets = useTickets(query.toString())
+  const { data } = tickets
+  useExistingPage(filters, data?.tickets.length, data?.total)
 
-  const set = (name: string, value: string) =>
-    setParams(
-      (current) => {
-        if (value) current.set(name, value)
-        else current.delete(name)
-        return current
-      },
-      { replace: true },
-    )
+  const open = (ticketId: number | null) =>
+    navigate({ pathname: ticketId ? `/tickets/${ticketId}` : '/tickets', search: params.toString() }, { replace: true })
+  // On a large screen a receipt always hangs there: the latest ticket until another is chosen.
+  const shown = id ?? (wide ? data?.tickets[0]?.id.toString() : undefined)
 
   return (
-    <section>
-      <h1 className="text-[clamp(2rem,3.3vw,2.9rem)] leading-[1.1]">Tickets</h1>
-
-      <div className="mt-7 flex flex-wrap items-center justify-between gap-4">
-        <SearchBox value={search} onSearch={(v) => set('search', v)} label="Rechercher un code de ticket" placeholder="Code du ticket, puis Entrée" />
-        {!search && (
-          <a href={`/api/store/tickets.csv?${filters}`} download className={buttonClass('line')}>
-            <Download className="size-5" aria-hidden="true" />
-            Exporter en CSV
-          </a>
-        )}
-      </div>
-
-      <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Filter label="Période" value={search ? '' : period} onChange={(v) => set('period', v)} disabled={search !== ''}>
-          {search && <option value="">Tout l’historique</option>}
+    <WithReceipt
+      label="Reçu du ticket choisi"
+      narrow="hidden"
+      receipt={wide && shown && <TicketReceipt id={shown} onRefunded={open} />}
+      header={
+        <PageHeader
+          title="Tickets"
+          action={
+            // The API exports one period at a time.
+            !everything && (
+              <a href={`/api/store/tickets.csv?${exported}`} download className={buttonClass('line')}>
+                <Download className="size-5" aria-hidden="true" />
+                Exporter en CSV
+              </a>
+            )
+          }
+        >
+          {data && (
+            <>
+              <strong>
+                {plural(data.counts.sale, 'vente')} pour {formatWhole(data.netCents)} HTG.
+              </strong>{' '}
+              Cliquez sur un ticket pour ressortir son reçu.
+            </>
+          )}
+        </PageHeader>
+      }
+    >
+      <div className="mt-7 mb-4 grid grid-cols-2 gap-3 md:grid-cols-3">
+        <div className="col-span-full">
+          <SearchBox value={search} onSearch={(text) => set({ search: text })} label="Rechercher un ticket" placeholder="Code du ticket ou article" />
+        </div>
+        <Filter label="Période" value={everything ? 'all' : period} onChange={(v) => set({ period: v })} className="max-md:col-span-full">
           {PERIODS.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.label}
+              {p.long}
             </option>
           ))}
+          <option value="all">Depuis le début</option>
         </Filter>
-        <Filter label="Type" value={params.get('type') ?? ''} onChange={(v) => set('type', v)}>
-          <option value="">Tous</option>
-          <option value="sale">Ventes</option>
-          <option value="refund">Remboursements</option>
-          <option value="cancelled">Annulées</option>
-        </Filter>
-        <Filter label="Vendeur" value={params.get('employeeId') ?? ''} onChange={(v) => set('employeeId', v)}>
-          <option value="">Tous</option>
+        <Filter label="Vendeur" value={params.get('employeeId') ?? ''} onChange={(v) => set({ employeeId: v })}>
+          <option value="">Tous les vendeurs</option>
           {employees.data?.employees.map((e) => (
             <option key={e.id} value={e.id}>
               {e.fullName}
             </option>
           ))}
         </Filter>
-        <Filter label="Paiement" value={params.get('methodId') ?? ''} onChange={(v) => set('methodId', v)}>
-          <option value="">Tous</option>
+        <Filter label="Paiement" value={params.get('methodId') ?? ''} onChange={(v) => set({ methodId: v })}>
+          <option value="">Tous les paiements</option>
           {methods.data?.paymentMethods.map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}
@@ -93,58 +112,112 @@ export function TicketsPage() {
           ))}
         </Filter>
       </div>
+      <Segmented
+        legend="Type de ticket"
+        options={[
+          { id: '', label: 'Tous', count: data && data.counts.sale + data.counts.refund + data.counts.cancelled },
+          { id: 'sale', label: 'Ventes', count: data?.counts.sale },
+          { id: 'refund', label: 'Remboursés', count: data?.counts.refund },
+          { id: 'cancelled', label: 'Annulés', count: data?.counts.cancelled },
+        ]}
+        value={type as TicketType | ''}
+        onChange={(next) => set({ type: next })}
+      />
 
-      <div className="mt-8">
-        {tickets.isPending ? (
-          <Loading>Chargement des tickets…</Loading>
-        ) : rows.length === 0 && !tickets.isError ? (
-          <Empty>{search ? `Aucun ticket ne correspond à « ${search} ».` : 'Aucun ticket avec ces filtres sur la période.'}</Empty>
-        ) : (
-          rows.length > 0 && <TicketsTable rows={rows} />
+      <div ref={list} className="scroll-mt-4">
+        {tickets.isPending && <Loading className="mt-8">Chargement des tickets…</Loading>}
+        {tickets.isError && <Alert className="mt-8">{tickets.error.message}</Alert>}
+        {data?.total === 0 && (
+          <Empty
+            title="Aucun ticket trouvé"
+            action={
+              search && !everything ? (
+                <Button onClick={() => set({ period: 'all' })}>Chercher depuis le début</Button>
+              ) : (
+                <Button onClick={() => set({ search: '', type: '', employeeId: '', methodId: '', period: '' })}>Retirer les filtres</Button>
+              )
+            }
+          >
+            {search && !everything ? 'Le ticket est peut-être plus ancien que cette période.' : 'Essayez un autre mot, ou retirez un filtre.'}
+          </Empty>
         )}
-        {tickets.isError && <Alert className="mt-4">{tickets.error.message}</Alert>}
-        <LoadMore query={tickets} />
+        {data && <Days list={data} current={shown} search={params.toString()} replace={wide} />}
+        <Pagination
+          page={page}
+          size={PAGE_SIZE}
+          total={data?.total ?? 0}
+          unit="tickets"
+          onChange={(next) => {
+            set({ page: next === 1 ? '' : String(next) })
+            list.current?.scrollIntoView?.()
+          }}
+        />
       </div>
-    </section>
+
+      {!wide && id && (
+        <Sheet title="Reçu" wall onClose={() => open(null)}>
+          <div className="px-4 pb-8">
+            <TicketReceipt id={id} onRefunded={open} />
+          </div>
+        </Sheet>
+      )}
+    </WithReceipt>
   )
 }
 
-/** A table on large screens; on a phone each ticket folds into two lines instead of scrolling sideways. */
-function TicketsTable({ rows }: { rows: TicketRow[] }) {
-  return (
-    <table className="w-full text-left text-sm">
-      <thead className="max-md:sr-only">
-        <tr className="border-border border-b">
-          {['Ticket', 'Date', 'Paiement', 'Montant', 'Statut'].map((title) => (
-            <th key={title} scope="col" className="px-3 pb-4 font-medium">
-              {title}
-            </th>
+type DaysProps = { list: TicketList; current: string | undefined; search: string; replace: boolean }
+
+function Days({ list, current, search, replace }: DaysProps) {
+  return list.days.map(({ day, count, netCents }) => (
+    <section key={day} className="mt-8">
+      <header className="flex items-center justify-between gap-4 border-text border-b-2 pb-2.5">
+        <h2 className="text-[1.15rem] md:text-[1.35rem]">{formatDay(day)}</h2>
+        <p className="text-right text-muted tabular-nums max-md:text-sm">
+          {plural(count, 'ticket')}, <strong className="text-text">{formatWhole(netCents)} HTG</strong>
+        </p>
+      </header>
+      <ul>
+        {list.tickets
+          .filter((t) => t.day === day)
+          .map((t) => (
+            <li key={t.id}>
+              <Row ticket={t} current={String(t.id) === current} search={search} replace={replace} />
+            </li>
           ))}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((t) => (
-          <tr key={t.id} className="border-border border-b hover:bg-surface max-md:grid max-md:grid-cols-[1fr_auto] max-md:py-2">
-            <td className="px-3 py-2 md:py-4">
-              <Link to={`/tickets/${t.id}`} className={linkClass}>
-                {t.code}
-              </Link>
-              <span className="block text-muted text-xs">{t.employeeName}</span>
-            </td>
-            <td className="whitespace-nowrap px-3 py-2 text-muted max-md:order-3 max-lg:text-xs">{formatDateTime(t.createdAt)}</td>
-            <td className="px-3 py-2 text-muted max-md:hidden">{t.methods.join(' + ') || '—'}</td>
-            <td
-              className={`whitespace-nowrap px-3 py-2 font-semibold max-md:text-right ${t.status === 'cancelled' ? 'text-muted line-through' : ''}`}
-            >
-              {t.kind === 'refund' && '−'}
-              {formatHtg(t.totalCents)}
-            </td>
-            <td className="px-3 py-2 max-md:order-4 max-md:text-right">
-              <StatusBadge ticket={t} />
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+      </ul>
+    </section>
+  ))
+}
+
+type RowProps = { ticket: TicketRow; current: boolean; search: string; replace: boolean }
+
+/** The whole line is the link. On a phone it folds in two instead of scrolling sideways. */
+function Row({ ticket: t, current, search, replace }: RowProps) {
+  const type = typeOf(t)
+  return (
+    <Link
+      to={{ pathname: `/tickets/${t.id}`, search }}
+      replace={replace}
+      preventScrollReset
+      aria-current={current ? 'true' : undefined}
+      className="grid grid-cols-[3rem_minmax(0,1fr)_auto] items-center gap-x-3 border-border border-b px-2.5 py-3 leading-snug tabular-nums hover:bg-surface aria-[current=true]:rounded-[10px] aria-[current=true]:border-transparent aria-[current=true]:bg-surface aria-[current=true]:shadow-[inset_5px_0_0_var(--accent)] md:grid-cols-[3.4rem_minmax(0,1fr)_auto_6.5rem] md:gap-x-4 md:px-[.9rem]"
+    >
+      <time dateTime={t.createdAt} className="text-muted">
+        {formatTime(t.createdAt)}
+      </time>
+      <span className="max-md:row-span-2">
+        {itemsSummary(t.items)}
+        <span className="block text-muted text-sm">{t.employeeName}</span>
+      </span>
+      <span className="text-right text-muted max-md:col-start-3 max-md:row-start-2 max-md:text-sm">
+        <PaidOrStatus ticket={t} />
+      </span>
+      <span
+        className={`text-right max-md:col-start-3 max-md:row-start-1 ${type === 'cancelled' ? 'font-medium text-muted line-through' : 'font-bold'}`}
+      >
+        {type === 'refund' && '−'}
+        {formatAmount(t.totalCents)}
+      </span>
+    </Link>
   )
 }
