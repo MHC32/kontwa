@@ -4,21 +4,30 @@ import { api } from '../lib/api'
 export type StoreCard = { id: number; holderName: string; balanceCents: number; status: 'active' | 'blocked'; createdAt: string }
 export type Movement = {
   id: number
-  kind: 'top_up' | 'payment' | 'refund' | 'cancel'
+  kind: 'top_up' | 'top_up_reversal' | 'payment' | 'refund' | 'cancel'
   amountCents: number // negative when the customer spends
   balanceAfterCents: number
   createdAt: string
   employeeName: string
   ticketId: number | null
   ticketCode: string | null
+  reason: string | null
+  reversed: boolean
 }
+export type CardEvent = {
+  id: number
+  kind: 'created' | 'blocked' | 'replaced' | 'pin_blocked'
+  reason: string | null
+  createdAt: string
+  employeeName: string | null // null: the card blocked itself
+}
+export type CardDetail = StoreCard & { movements: Movement[]; events: CardEvent[] }
 /** The code to write on the chip. The API gives it once and cannot give it again. */
 export type NewChip = StoreCard & { token: string }
 
 export const useCards = () => useQuery({ queryKey: ['cards'], queryFn: () => api<{ cards: StoreCard[]; owedCents: number }>('/store-cards') })
 
-export const useCard = (id: string) =>
-  useQuery({ queryKey: ['card', id], queryFn: () => api<StoreCard & { movements: Movement[] }>(`/store-cards/${id}`) })
+export const useCard = (id: string) => useQuery({ queryKey: ['card', id], queryFn: () => api<CardDetail>(`/store-cards/${id}`) })
 
 export const lookupCard = (token: string) => api<StoreCard>('/store-cards/lookup', { method: 'POST', body: { token } })
 
@@ -39,10 +48,15 @@ export const useTopUp = (id: number) =>
     api<{ balanceCents: number }>(`/store-cards/${id}/top-ups`, { method: 'POST', body }),
   )
 
-export const useBlockCard = (id: number) => useCardChange(() => api(`/store-cards/${id}/block`, { method: 'POST' }))
+export const useCancelTopUp = (id: number, topUpId: number) =>
+  useCardChange((reason: string) =>
+    api<{ balanceCents: number }>(`/store-cards/${id}/top-ups/${topUpId}/cancel`, { method: 'POST', body: { reason } }),
+  )
+
+export const useBlockCard = (id: number) => useCardChange((reason: string) => api(`/store-cards/${id}/block`, { method: 'POST', body: { reason } }))
 
 export const useReplaceCard = (id: number) =>
-  useCardChange((pin: string) => api<NewChip>(`/store-cards/${id}/replace`, { method: 'POST', body: { pin } }))
+  useCardChange((body: { pin: string; reason: string }) => api<NewChip>(`/store-cards/${id}/replace`, { method: 'POST', body }))
 
 export type TillItem = { id: number; name: string; priceCents: number | null; soldBy: 'unit' | 'weight' }
 export const useTillItems = (search: string) =>

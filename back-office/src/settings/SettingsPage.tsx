@@ -13,6 +13,7 @@ import { Alert, Loading } from '../ui/messages'
 import { PageHeader } from '../ui/PageHeader'
 import { StoreLogo } from '../ui/pictures'
 import { WithReceipt } from '../ui/WithReceipt'
+import { CardRulesForm } from './CardRulesForm'
 import { MethodDialog, NewMethodDialog, RULES } from './MethodDialogs'
 import { type StoreMethod, useReceipt, useSaveReceipt, useSaveStore, useStoreMethods, useUpdateMethod } from './settings'
 
@@ -114,6 +115,10 @@ function Settings({ store, savedFooter }: { store: Store; savedFooter: string })
 
       <Setting title="Moyens de paiement" help="Les boutons que le vendeur voit à la caisse.">
         <PaymentMethods methods={methods.data?.paymentMethods} error={methods.error} />
+      </Setting>
+
+      <Setting title="Cartes des clients" help="Quand le client doit taper le PIN de sa carte.">
+        <CardRulesForm />
       </Setting>
 
       <Setting title="Bas du reçu" help="Un merci, vos horaires ou une promotion.">

@@ -40,6 +40,7 @@ export type TicketItem = {
 
 export type Ticket = Omit<TicketRow, 'methods' | 'items' | 'day'> & {
   roundingCents: number
+  cardRefundableCents: number // goes back to the store card before anything else
   cancelledAt: string | null
   cancelReason: string | null
   cancelledByName: string | null

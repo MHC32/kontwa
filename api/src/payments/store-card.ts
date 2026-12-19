@@ -1,12 +1,13 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import type pg from 'pg'
 import { z } from 'zod'
+import { pinSchema } from '../auth.js'
 import { config } from '../config.js'
-import { pool } from '../db/pool.js'
+import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
 
-/** From this amount the customer types the card's PIN; below it, a tap is enough. */
-export const PIN_FROM_CENTS = 100_000 // 1 000 HTG
+// The rules and the attacks they answer are in api/STORE_CARDS.md.
+
 export const MAX_BALANCE_CENTS = 5_000_000 // 50 000 HTG
 const MAX_PIN_FAILURES = 5
 
@@ -17,78 +18,112 @@ export const cardTokenSchema = z.string().regex(/^[\w-]{22}$/, 'Carte illisible'
 export const hashCardToken = (token: string) => createHash('sha256').update(token).digest('hex')
 export const cardPinHmac = (tokenHash: string, pin: string) => createHmac('sha256', config.pinSecret).update(`card:${tokenHash}:${pin}`).digest('hex')
 
-type Card = { id: number; token_hash: string; pin_hmac: string; status: string }
+/** A thief has five tries: the PINs everyone tries first are refused. */
+export function parseNewPin(body: unknown): string {
+  const { pin } = z.object({ pin: pinSchema }).parse(body)
+  if (/^(\d)\1{3}$/.test(pin) || pin === '1234')
+    throw new HttpError(422, 'pin_too_simple', 'Ce PIN est trop facile à deviner, choisissez-en un autre')
+  return pin
+}
 
 export const cardNotFound = () => new HttpError(404, 'card_not_found', 'Cette carte n’est pas connue dans ce magasin')
 const cardBlocked = () => new HttpError(409, 'card_blocked', 'Cette carte est bloquée')
 
+export type Tap = { cardId: number; tokenHash: string; pinChecked: boolean }
+
 /**
- * Finds the tapped card and checks its PIN when the amount asks for it. Runs before the sale's transaction:
+ * Finds the tapped card and checks the PIN if one was typed. Runs before the sale's transaction:
  * a failed try must stay counted even though the sale is rolled back.
  */
-export async function authorizeCard(storeId: number, token: string, amountCents: number, pin: string | undefined): Promise<number> {
-  const { rows } = await pool.query<Card>('SELECT id, token_hash, pin_hmac, status FROM store_cards WHERE store_id = $1 AND token_hash = $2', [
-    storeId,
-    hashCardToken(token),
-  ])
+export async function readTap(storeId: number, token: string, pin: string | undefined): Promise<Tap> {
+  const tokenHash = hashCardToken(token)
+  const { rows } = await pool.query<{ id: number; pin_hmac: string; status: string }>(
+    'SELECT id, pin_hmac, status FROM store_cards WHERE store_id = $1 AND token_hash = $2',
+    [storeId, tokenHash],
+  )
   const card = rows[0]
   if (!card) throw cardNotFound()
   if (card.status === 'blocked') throw cardBlocked()
-  if (amountCents < PIN_FROM_CENTS) return card.id
-  if (pin === undefined) throw new HttpError(422, 'card_pin_required', 'Le client doit taper le PIN de sa carte')
+  if (pin === undefined) return { cardId: card.id, tokenHash, pinChecked: false }
 
   // Each try is counted before it is checked, so tries sent together cannot share one count.
-  const counted = await pool.query(
-    'UPDATE store_cards SET pin_failures = pin_failures + 1 WHERE id = $1 AND pin_failures < $2 RETURNING pin_failures',
-    [card.id, MAX_PIN_FAILURES],
+  const counted = await pool.query<{ pin_failures: number }>(
+    'UPDATE store_cards SET pin_failures = pin_failures + 1 WHERE id = $1 AND token_hash = $2 AND pin_failures < $3 RETURNING pin_failures',
+    [card.id, tokenHash, MAX_PIN_FAILURES],
   )
-  if (!counted.rowCount) throw cardBlocked()
-  if (timingSafeEqual(Buffer.from(card.pin_hmac, 'hex'), Buffer.from(cardPinHmac(card.token_hash, pin), 'hex'))) {
-    await pool.query('UPDATE store_cards SET pin_failures = 0 WHERE id = $1', [card.id])
-    return card.id
+  if (!counted.rows[0]) throw cardBlocked()
+  if (timingSafeEqual(Buffer.from(card.pin_hmac, 'hex'), Buffer.from(cardPinHmac(tokenHash, pin), 'hex'))) {
+    await pool.query('UPDATE store_cards SET pin_failures = 0 WHERE id = $1 AND token_hash = $2', [card.id, tokenHash])
+    return { cardId: card.id, tokenHash, pinChecked: true }
   }
-  if (counted.rows[0].pin_failures >= MAX_PIN_FAILURES) {
-    await pool.query(`UPDATE store_cards SET status = 'blocked' WHERE id = $1`, [card.id])
-    throw new HttpError(409, 'card_blocked', 'Trop de PIN incorrects : la carte est bloquée')
+  if (counted.rows[0].pin_failures < MAX_PIN_FAILURES) throw new HttpError(401, 'card_pin_invalid', 'PIN de la carte incorrect')
+  await withTransaction(async (db) => {
+    await db.query(`UPDATE store_cards SET status = 'blocked' WHERE id = $1 AND token_hash = $2`, [card.id, tokenHash])
+    await db.query(`INSERT INTO store_card_events (card_id, kind) VALUES ($1, 'pin_blocked')`, [card.id])
+  })
+  throw new HttpError(409, 'card_blocked', 'Trop de PIN incorrects : la carte est bloquée')
+}
+
+/** Pays with a tapped card, inside the sale's transaction. Everything is checked again under the card's lock. */
+export async function chargeCard(db: pg.PoolClient, tap: Tap, sale: { amountCents: number; employeeId: number; ticketId: number }) {
+  // The token again: a card replaced since the tap no longer pays.
+  const { rows } = await db.query<{ status: string; pinless_cents: number; pin_from: number; pinless_max: number }>(
+    `SELECT c.status, c.pinless_cents, s.card_pin_from_cents AS pin_from, s.card_pinless_max_cents AS pinless_max
+     FROM store_cards c JOIN stores s ON s.id = c.store_id WHERE c.id = $1 AND c.token_hash = $2 FOR UPDATE OF c`,
+    [tap.cardId, tap.tokenHash],
+  )
+  const card = rows[0]
+  if (!card) throw cardNotFound()
+  if (card.status === 'blocked') throw cardBlocked()
+  const pinless = card.pinless_cents + sale.amountCents
+  if (!tap.pinChecked && (sale.amountCents >= card.pin_from || pinless > card.pinless_max)) {
+    throw new HttpError(422, 'card_pin_required', 'Le client doit taper le PIN de sa carte')
   }
-  throw new HttpError(401, 'card_pin_invalid', 'PIN de la carte incorrect')
+  await db.query('UPDATE store_cards SET pinless_cents = $2 WHERE id = $1', [tap.cardId, tap.pinChecked ? 0 : pinless])
+  await moveBalance(db, { kind: 'payment', cardId: tap.cardId, ...sale, amountCents: -sale.amountCents })
 }
 
 type Movement = {
   cardId: number
-  amountCents: number // negative when the customer spends
+  amountCents: number // negative when money leaves the card
   employeeId: number
-} & ({ kind: 'payment' | 'refund' | 'cancel'; ticketId: number } | { kind: 'top_up'; methodId: number; clientId: string })
+} & (
+  | { kind: 'payment' | 'refund' | 'cancel'; ticketId: number }
+  | { kind: 'top_up'; methodId: number; clientId: string }
+  | { kind: 'top_up_reversal'; reversesId: number; reason: string }
+)
 
 /** The only place that changes a balance: the balance and its movement are written together. */
 export async function moveBalance(db: pg.PoolClient, move: Movement): Promise<number> {
-  // One statement, so two taps at once cannot both spend the same money.
+  // One statement, so two operations at once cannot both use the same money.
+  // Money given back by the shop may pass the limit: refusing it would keep the customer's money.
   const { rows } = await db.query<{ balance_cents: number }>(
     `UPDATE store_cards SET balance_cents = balance_cents + $2
-     WHERE id = $1 AND balance_cents + $2 >= 0 AND ($3 <> 'payment' OR status = 'active') AND ($3 <> 'top_up' OR balance_cents + $2 <= $4)
+     WHERE id = $1 AND balance_cents + $2 >= 0 AND ($3 <> 'top_up' OR balance_cents + $2 <= $4)
      RETURNING balance_cents`,
     [move.cardId, move.amountCents, move.kind, MAX_BALANCE_CENTS],
   )
   const balance = rows[0]?.balance_cents
   if (balance === undefined) {
     if (move.kind === 'top_up') throw new HttpError(422, 'card_balance_limit', 'Une carte ne peut pas dépasser 50 000 HTG')
-    const { rows: cards } = await db.query<{ status: string }>('SELECT status FROM store_cards WHERE id = $1', [move.cardId])
-    if (cards[0]?.status === 'blocked') throw cardBlocked()
+    if (move.kind === 'top_up_reversal') throw new HttpError(422, 'card_balance_insufficient', 'Le client a déjà dépensé cet argent')
     throw new HttpError(422, 'card_balance_insufficient', 'Solde de la carte insuffisant')
   }
-  const topUp = move.kind === 'top_up' ? move : undefined
   await db.query(
-    `INSERT INTO store_card_movements (card_id, kind, amount_cents, balance_after_cents, employee_id, ticket_id, method_id, client_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    `INSERT INTO store_card_movements
+       (card_id, kind, amount_cents, balance_after_cents, employee_id, ticket_id, method_id, client_id, reverses_id, reason)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [
       move.cardId,
       move.kind,
       move.amountCents,
       balance,
       move.employeeId,
-      move.kind === 'top_up' ? null : move.ticketId,
-      topUp?.methodId,
-      topUp?.clientId,
+      'ticketId' in move ? move.ticketId : null,
+      move.kind === 'top_up' ? move.methodId : null,
+      move.kind === 'top_up' ? move.clientId : null,
+      move.kind === 'top_up_reversal' ? move.reversesId : null,
+      move.kind === 'top_up_reversal' ? move.reason : null,
     ],
   )
   return balance

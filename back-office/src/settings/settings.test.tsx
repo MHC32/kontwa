@@ -21,6 +21,7 @@ function setup(change: () => Response = () => reply({})) {
       return change()
     }
     if (url === '/api/settings/receipt') return reply({ footer })
+    if (url === '/api/settings/cards') return reply({ pinFromCents: 100_000, pinlessMaxCents: 200_000 })
     if (url === '/api/store/payment-methods') return reply({ paymentMethods: METHODS })
     return reply({ id: 1, fullName: 'Moi', role: 'owner', email: null, store })
   })
@@ -100,4 +101,15 @@ it('saves the receipt message', async () => {
   await user.click(save)
   expect(changes()).toEqual([{ call: 'PUT /api/settings/receipt', body: { footer: 'Mèsi anpil !' } }])
   await vi.waitFor(() => expect(save).toBeDisabled())
+})
+
+it('explains when the PIN of a card is asked, then saves the owner’s limits', async () => {
+  const { user, changes } = setup()
+  const from = await screen.findByLabelText(/PIN dès un achat/)
+  expect(screen.getByText(/dépassent 2.000,00 HTG depuis le dernier PIN/)).toBeInTheDocument()
+  await user.clear(from)
+  await user.type(from, '0')
+  expect(screen.getByText('Le PIN est demandé à chaque paiement.')).toBeInTheDocument()
+  await user.click(within(screen.getByRole('region', { name: 'Cartes des clients' })).getByRole('button', { name: 'Enregistrer' }))
+  expect(changes()).toEqual([{ call: 'PUT /api/settings/cards', body: { pinFromCents: 0, pinlessMaxCents: 200_000 } }])
 })

@@ -31,6 +31,25 @@ settingsRouter.put('/settings/store', requireRole('manager'), async (req, res) =
   res.json({ name, address })
 })
 
+const CARD_RULES = 'card_pin_from_cents AS "pinFromCents", card_pinless_max_cents AS "pinlessMaxCents"'
+const limit = z.number().int().min(0).max(5_000_000)
+
+settingsRouter.get('/settings/cards', requireRole('manager'), async (_req, res) => {
+  const { rows } = await pool.query(`SELECT ${CARD_RULES} FROM stores WHERE id = $1`, [authOf(res.locals).storeId])
+  res.json(rows[0])
+})
+
+// The owner only: these limits also protect the customers from the staff.
+settingsRouter.put('/settings/cards', requireRole('owner'), async (req, res) => {
+  const { pinFromCents, pinlessMaxCents } = z.object({ pinFromCents: limit, pinlessMaxCents: limit }).parse(req.body)
+  const { rows } = await pool.query(`UPDATE stores SET card_pin_from_cents = $2, card_pinless_max_cents = $3 WHERE id = $1 RETURNING ${CARD_RULES}`, [
+    authOf(res.locals).storeId,
+    pinFromCents,
+    pinlessMaxCents,
+  ])
+  res.json(rows[0])
+})
+
 const COLUMNS = 'id, name, kind, active, rounding_step_cents AS "roundingStepCents", rounding_rule AS "roundingRule"'
 
 // What the till shows as payment buttons.

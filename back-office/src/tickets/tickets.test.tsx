@@ -29,6 +29,7 @@ const TICKET: Ticket = {
   cancelledAt: null,
   cancelReason: null,
   cancelledByName: null,
+  cardRefundableCents: 0,
   refundOf: null,
   refunds: [],
   items: [
@@ -113,6 +114,19 @@ describe('tickets list', () => {
 })
 
 describe('receipt', () => {
+  it('sends a refund back to the store card first, and asks how to give only the rest', async () => {
+    const { user, posts } = setup('/tickets/7', { ...TICKET, cardRefundableCents: 100_000 })
+    await user.click(await screen.findByRole('button', { name: 'Rembourser' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Rembourser' }))
+    await user.click(dialog.getByRole('button', { name: 'Plus de Riz 5 lb' }))
+    expect(dialog.getByText(/750,00 HTG retournent seuls sur la carte/)).toBeInTheDocument()
+    expect(dialog.queryByRole('combobox')).not.toBeInTheDocument()
+    await user.click(dialog.getByRole('button', { name: 'Plus de Riz 5 lb' }))
+    expect(dialog.getByLabelText(/Rendre les 500,00 HTG qui restent en/)).toBeInTheDocument()
+    await user.click(dialog.getByRole('button', { name: /Rembourser 1.500,00/ }))
+    expect(posts()[0]?.body).toMatchObject({ methodId: 1, items: [{ productId: 1, quantity: 2 }] })
+  })
+
   it('prints what the customer got, over the list that stays in place', async () => {
     const { user, router } = setup('/tickets/7?type=sale')
     const sheet = await screen.findByRole('dialog', { name: 'Reçu' })

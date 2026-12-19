@@ -135,7 +135,11 @@ storeTicketsRouter.get('/tickets/:id', requireRole('manager'), async (req, res) 
              FROM ticket_items i JOIN products p ON p.id = i.product_id WHERE i.ticket_id = t.id) AS items,
             (SELECT coalesce(json_agg(json_build_object('id', p.id, 'name', p.method_name, 'kind', p.kind, 'amountCents', p.amount_cents,
                                                         'tenderedCents', p.tendered_cents, 'changeCents', p.change_cents) ORDER BY p.id), '[]')
-             FROM payments p WHERE p.ticket_id = t.id) AS payments
+             FROM payments p WHERE p.ticket_id = t.id) AS payments,
+            -- What a refund sends back to the store card before anything else.
+            coalesce((SELECT sum(CASE WHEN p.ticket_id = t.id THEN p.amount_cents ELSE -p.amount_cents END)::int
+                      FROM payments p JOIN tickets pt ON pt.id = p.ticket_id
+                      WHERE p.card_id IS NOT NULL AND t.kind = 'sale' AND (pt.id = t.id OR pt.refund_of = t.id)), 0) AS "cardRefundableCents"
      FROM tickets t JOIN employees e ON e.id = t.employee_id LEFT JOIN employees c ON c.id = t.cancelled_by
      WHERE t.id = $1 AND t.store_id = $2`,
     [id.parse(req.params.id), storeId],

@@ -61,11 +61,9 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
   const [clientId] = useState(() => crypto.randomUUID())
   const refund = useRefundTicket(ticket.id)
 
-  // The API cannot pay back mobile money yet, and only the card that paid can be credited, so nothing else is offered.
-  const byCard = ticket.payments.some((p) => p.kind === 'store_card')
-  const methods = usePaymentMethods().data?.paymentMethods.filter((m) => m.kind !== 'mobile' && (m.kind !== 'store_card' || byCard)) ?? []
-  const usual = methods.find((m) => m.kind === (byCard ? 'store_card' : 'cash'))
-  const method = methods.find((m) => m.id === methodId) ?? usual ?? methods[0]
+  // For what a store card did not pay. The API cannot pay back mobile money yet, so it is not offered.
+  const methods = usePaymentMethods().data?.paymentMethods.filter((m) => m.kind !== 'mobile' && m.kind !== 'store_card') ?? []
+  const method = methods.find((m) => m.id === methodId) ?? methods.find((m) => m.kind === 'cash') ?? methods[0]
 
   const chosen = lines.map((line) => ({ line, quantity: Number(quantities[line.productId] || 0) }))
   const valid = chosen.every(
@@ -73,6 +71,9 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
   )
   const items = chosen.filter((c) => c.quantity > 0)
   const total = items.reduce((sum, { line, quantity }) => sum + lineTotalCents(line.unitPriceCents, quantity), 0)
+  const toCard = Math.min(total, ticket.cardRefundableCents)
+  const byHand = total - toCard
+  const askMethod = toCard === 0 || byHand > 0
 
   return (
     <Modal
@@ -126,16 +127,21 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
           </li>
         ))}
       </ul>
-      <Field label="Rendre l’argent en">
-        <select value={method?.id ?? ''} onChange={(e) => setMethodId(Number(e.target.value))} className={fieldClass}>
-          {methods.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-      </Field>
-      {method?.kind === 'cash' && <p className="mt-2 text-muted text-sm">En espèces, le montant est arrondi aux pièces en circulation.</p>}
+      {toCard > 0 && <p className="mb-4 font-semibold">{formatHtg(toCard)} retournent seuls sur la carte du client.</p>}
+      {askMethod && (
+        <Field label={toCard > 0 ? `Rendre les ${formatHtg(byHand)} qui restent en` : 'Rendre l’argent en'}>
+          <select value={method?.id ?? ''} onChange={(e) => setMethodId(Number(e.target.value))} className={fieldClass}>
+            {methods.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {askMethod && method?.kind === 'cash' && (
+        <p className="mt-2 text-muted text-sm">En espèces, le montant est arrondi aux pièces en circulation.</p>
+      )}
     </Modal>
   )
 }

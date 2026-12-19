@@ -6,7 +6,7 @@ import { authOf, pinSchema, requireRole } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
 import { lineTotalCents, type RoundingRule, roundCash } from '../money.js'
-import { authorizeCard, cardTokenSchema, moveBalance } from '../payments/store-card.js'
+import { cardTokenSchema, chargeCard, moveBalance, readTap } from '../payments/store-card.js'
 import { TIMEZONE } from '../period.js'
 import { computeReport } from '../report.js'
 
@@ -266,7 +266,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
   }
 
   const cardPayment = body.payments.find((p) => 'cardToken' in p)
-  const storeCardId = cardPayment ? await authorizeCard(storeId, cardPayment.cardToken, cardPayment.amountCents, cardPayment.pin) : null
+  const tap = cardPayment ? await readTap(storeId, cardPayment.cardToken, cardPayment.pin) : null
 
   const [status, ticket] = await withTransaction(async (db) => {
     // FOR UPDATE locks the rows: two sales at once read the right stock, so each warning is accurate.
@@ -316,7 +316,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
       body.payments,
       new Map(methodRows.map((m) => [m.id, m])),
       new Map(intentRows.map((i) => [i.id, i])),
-      storeCardId,
+      tap?.cardId ?? null,
     )
 
     const { rows } = await db.query<{ id: number }>(
@@ -332,7 +332,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
         [created.id, p.method.id, p.method.name, p.method.kind, p.amountCents, p.tenderedCents, p.changeCents, p.intentId, p.cardId],
       )
       // Same transaction as the ticket: the card is never charged without a sale, nor the reverse.
-      if (p.cardId) await moveBalance(db, { kind: 'payment', cardId: p.cardId, amountCents: -p.amountCents, employeeId, ticketId: created.id })
+      if (tap && p.cardId) await chargeCard(db, tap, { amountCents: p.amountCents, employeeId, ticketId: created.id })
     }
     for (const item of items) {
       const product = byId.get(item.productId)!
@@ -418,7 +418,7 @@ ticketsRouter.post('/tickets/:id/cancel', requireRole('manager'), async (req, re
 const refundBody = z.object({
   clientId: z.uuid(), // created by the till, so a resent refund never pays out twice
   items: createBody.shape.items,
-  methodId: z.number().int().positive().optional(), // how the money goes back; the store's cash by default
+  methodId: z.number().int().positive().optional(), // for what a store card did not pay; the store's cash by default
 })
 type RefundBody = z.infer<typeof refundBody>
 
@@ -479,43 +479,59 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
       totalCents += lineTotalCents(line.unit_price_cents, item.quantity)
     }
 
-    const { rows: methods } = await db.query<Method>(
-      `SELECT id, name, kind, rounding_step_cents, rounding_rule FROM payment_methods
-       WHERE store_id = $1 AND active AND ($2::int IS NULL AND kind = 'cash' OR id = $2) ORDER BY id LIMIT 1`,
-      [storeId, body.methodId ?? null],
+    // What a store card paid goes back to it first, and never more: a refund must not turn the card into cash, nor cash
+    // into a balance. Even to a blocked card: the customer finds the money on the replacement.
+    const { rows: onCard } = await db.query<{ card_id: number; method_id: number; method_name: string; left_cents: number }>(
+      `SELECT p.card_id, p.method_id, p.method_name,
+              (p.amount_cents - coalesce((SELECT sum(rp.amount_cents) FROM payments rp JOIN tickets r ON r.id = rp.ticket_id
+                                          WHERE r.refund_of = $1 AND rp.card_id IS NOT NULL), 0))::int AS left_cents
+       FROM payments p WHERE p.ticket_id = $1 AND p.card_id IS NOT NULL`,
+      [saleId],
     )
-    const method = methods[0]
-    if (!method) throw new HttpError(404, 'payment_method_not_found', 'Moyen de remboursement introuvable')
-    if (method.kind === 'mobile') {
-      throw new HttpError(422, 'refund_method_unsupported', 'Le remboursement par paiement mobile n’existe pas encore : rendez en espèces')
+    const card = onCard[0]
+    const cardCents = Math.min(totalCents, card?.left_cents ?? 0)
+    const restCents = totalCents - cardCents
+    const paidBack: Array<{ methodId: number; name: string; kind: Method['kind']; amountCents: number; cardId: number | null }> = []
+    if (card && cardCents > 0) {
+      paidBack.push({ methodId: card.method_id, name: card.method_name, kind: 'store_card', amountCents: cardCents, cardId: card.card_id })
     }
-    // Back to the card that paid the sale, even blocked: the customer finds the money on the replacement card.
-    let cardId: number | null = null
-    if (method.kind === 'store_card') {
-      const { rows: cards } = await db.query<{ card_id: number }>('SELECT card_id FROM payments WHERE ticket_id = $1 AND card_id IS NOT NULL', [
-        saleId,
-      ])
-      if (!cards[0]) throw new HttpError(422, 'refund_method_unsupported', 'Cette vente n’a pas été payée avec une carte du magasin')
-      cardId = cards[0].card_id
+    if (restCents > 0) {
+      const { rows: methods } = await db.query<Method>(
+        `SELECT id, name, kind, rounding_step_cents, rounding_rule FROM payment_methods
+         WHERE store_id = $1 AND active AND ($2::int IS NULL AND kind = 'cash' OR id = $2) ORDER BY id LIMIT 1`,
+        [storeId, body.methodId ?? null],
+      )
+      const method = methods[0]
+      if (!method) throw new HttpError(404, 'payment_method_not_found', 'Moyen de remboursement introuvable')
+      if (method.kind === 'mobile') {
+        throw new HttpError(422, 'refund_method_unsupported', 'Le remboursement par paiement mobile n’existe pas encore : rendez en espèces')
+      }
+      if (method.kind === 'store_card') {
+        throw new HttpError(422, 'refund_method_unsupported', 'La carte du magasin n’a pas payé ce montant : rendez-le autrement')
+      }
+      // Cash goes back rounded to the coins in circulation, like a sale.
+      const amountCents = method.kind === 'cash' ? roundCash(restCents, method.rounding_step_cents, method.rounding_rule) : restCents
+      paidBack.push({ methodId: method.id, name: method.name, kind: method.kind, amountCents, cardId: null })
     }
-    // Cash goes back rounded to the coins in circulation, like a sale.
-    const amountCents = method.kind === 'cash' ? roundCash(totalCents, method.rounding_step_cents, method.rounding_rule) : totalCents
+    const roundingCents = paidBack.reduce((sum, p) => sum + p.amountCents, 0) - totalCents
 
     const { rows: created } = await db.query<{ id: number }>(
       `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, kind, refund_of)
        VALUES ($1, $2, $3, $4, $5, $6, 'refund', $7) RETURNING id`,
-      [body.clientId, newCode(), storeId, employeeId, totalCents, amountCents - totalCents, saleId],
+      [body.clientId, newCode(), storeId, employeeId, totalCents, roundingCents, saleId],
     )
     const refundId = created[0]!.id
-    await db.query(`INSERT INTO payments (ticket_id, method_id, method_name, kind, amount_cents, card_id) VALUES ($1, $2, $3, $4, $5, $6)`, [
-      refundId,
-      method.id,
-      method.name,
-      method.kind,
-      amountCents,
-      cardId,
-    ])
-    if (cardId) await moveBalance(db, { kind: 'refund', cardId, amountCents, employeeId, ticketId: refundId })
+    for (const p of paidBack) {
+      await db.query(`INSERT INTO payments (ticket_id, method_id, method_name, kind, amount_cents, card_id) VALUES ($1, $2, $3, $4, $5, $6)`, [
+        refundId,
+        p.methodId,
+        p.name,
+        p.kind,
+        p.amountCents,
+        p.cardId,
+      ])
+      if (p.cardId) await moveBalance(db, { kind: 'refund', cardId: p.cardId, amountCents: p.amountCents, employeeId, ticketId: refundId })
+    }
     for (const item of body.items) {
       const line = byProduct.get(item.productId)!
       await db.query(

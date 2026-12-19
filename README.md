@@ -4,7 +4,7 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (208 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, deactivation) and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The till app comes next.
+> Status: the **API is complete** (217 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, deactivation) and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The till app comes next.
 
 ## Why it is not a generic POS
 
@@ -12,7 +12,7 @@ database or by a test, not by hope.
 |---|---|
 | Prices in gourdes, no coins below 5 HTG in daily use | Money is stored as **integer cents**; the cash part of a payment is **rounded to the coins in circulation** (configurable step and rule), and the difference is recorded on the ticket |
 | Mobile money (MonCash) is a main payment method | **"Payment first, ticket second"**: the till creates a payment intent, the provider confirms it through an **HMAC-signed callback**, and only an accepted intent can pay a ticket, once |
-| Many customers have no bank card | The shop issues its own **rechargeable NFC card**: the chip carries only a random code, the balance and its **append-only history** stay on the server, and a PIN is asked from 1 000 HTG |
+| Many customers have no bank card | The shop issues its own **rechargeable NFC card**: the chip carries only a random code, the balance and its **append-only history** stay on the server, and the owner sets when a PIN is asked ([design and threat model](api/STORE_CARDS.md)) |
 | Unstable connections, a till may resend a sale | Every sale carries a **client-generated id**: a resent sale returns the same ticket and never sells twice, even when two copies arrive at the same moment |
 | Rice, sugar and charcoal sold by weight | Quantities to the gram (`numeric(12,3)`), each line rounded to the cent with integer arithmetic |
 | A seller could pocket cash by deleting a sale | A sale is **never deleted**: only a manager can cancel it (who, when, why, enforced by a `CHECK` constraint) or refund it as a new linked ticket |
@@ -66,7 +66,7 @@ Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.a
 
 ```bash
 cd api
-npm test           # 208 tests, against the kontwa_test database
+npm test           # 217 tests, against the kontwa_test database
 npm run typecheck
 npm run lint       # Biome
 

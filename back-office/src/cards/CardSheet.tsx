@@ -8,8 +8,8 @@ import { Button, linkClass } from '../ui/Button'
 import { Field, fieldClass } from '../ui/fields'
 import { Alert, Loading } from '../ui/messages'
 import { Sheet, SheetForm } from '../ui/Sheet'
-import { lookupCard, type Movement, type NewChip, useCard, useCreateCard } from './cards'
-import { BlockDialog, ReplaceDialog, TopUpDialog } from './dialogs'
+import { type CardEvent, lookupCard, type Movement, type NewChip, useCard, useCreateCard } from './cards'
+import { BlockDialog, CancelTopUpDialog, ReplaceDialog, TopUpDialog } from './dialogs'
 import { PlasticCard } from './PlasticCard'
 import { ReadCard, WriteCard } from './TapZone'
 
@@ -77,6 +77,7 @@ export function CardSheet({ id, onClose }: { id: string; onClose: () => void }) 
   const card = useCard(id)
   const [dialog, setDialog] = useState<'top-up' | 'block' | 'replace' | null>(null)
   const [chip, setChip] = useState<NewChip | null>(null)
+  const [cancelling, setCancelling] = useState<Movement | null>(null)
   const closeDialog = () => setDialog(null)
   if (chip) return <WriteSheet chip={chip} onClose={onClose} />
   if (!card.data) {
@@ -114,11 +115,22 @@ export function CardSheet({ id, onClose }: { id: string; onClose: () => void }) 
           {card.data.movements.length === 0 && <p className="mt-2 text-muted">Aucun mouvement : rechargez la carte pour commencer.</p>}
           <ul className="mt-2">
             {card.data.movements.map((m) => (
-              <MovementLine key={m.id} movement={m} />
+              <MovementLine key={m.id} movement={m} onCancel={() => setCancelling(m)} />
             ))}
           </ul>
         </section>
+        {card.data.events.length > 0 && (
+          <section>
+            <h3 className="font-bold font-display text-xl">Vie de la carte</h3>
+            <ul className="mt-2">
+              {card.data.events.map((e) => (
+                <EventLine key={e.id} event={e} />
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
+      {cancelling && <CancelTopUpDialog card={card.data} topUp={cancelling} onClose={() => setCancelling(null)} />}
       {dialog === 'top-up' && <TopUpDialog card={card.data} onClose={closeDialog} />}
       {dialog === 'block' && <BlockDialog card={card.data} onClose={closeDialog} />}
       {dialog === 'replace' && <ReplaceDialog card={card.data} onClose={closeDialog} onReplaced={setChip} />}
@@ -126,9 +138,15 @@ export function CardSheet({ id, onClose }: { id: string; onClose: () => void }) 
   )
 }
 
-const KIND_LABEL: Record<Movement['kind'], string> = { top_up: 'Recharge', payment: 'Paiement', refund: 'Remboursement', cancel: 'Vente annulée' }
+const KIND_LABEL: Record<Movement['kind'], string> = {
+  top_up: 'Recharge',
+  top_up_reversal: 'Recharge annulée',
+  payment: 'Paiement',
+  refund: 'Remboursement',
+  cancel: 'Vente annulée',
+}
 
-function MovementLine({ movement: m }: { movement: Movement }) {
+function MovementLine({ movement: m, onCancel }: { movement: Movement; onCancel: () => void }) {
   return (
     <li className="flex justify-between gap-4 border-border border-b py-3">
       <span className="min-w-0">
@@ -143,7 +161,13 @@ function MovementLine({ movement: m }: { movement: Movement }) {
               </Link>
             </>
           )}
+          {m.reason && <span className="block">Motif : {m.reason}</span>}
         </span>
+        {m.kind === 'top_up' && !m.reversed && (
+          <button type="button" onClick={onCancel} className={`block text-sm ${linkClass}`}>
+            Annuler cette recharge
+          </button>
+        )}
       </span>
       <span className="whitespace-nowrap text-right tabular-nums">
         <strong className={`block ${m.amountCents > 0 ? 'text-success' : ''}`}>
@@ -155,3 +179,22 @@ function MovementLine({ movement: m }: { movement: Movement }) {
     </li>
   )
 }
+
+const EVENT_LABEL: Record<CardEvent['kind'], string> = {
+  created: 'Carte créée',
+  blocked: 'Carte bloquée',
+  replaced: 'Carte remplacée',
+  pin_blocked: 'Bloquée après 5 PIN incorrects',
+}
+
+/** Who touched the card, and why: what the owner reads when a customer complains. */
+const EventLine = ({ event: e }: { event: CardEvent }) => (
+  <li className="border-border border-b py-3">
+    <strong className="block">{EVENT_LABEL[e.kind]}</strong>
+    <span className="text-muted text-sm">
+      {formatDateTime(e.createdAt)}
+      {e.employeeName && `, ${e.employeeName}`}
+      {e.reason && <span className="block">Motif : {e.reason}</span>}
+    </span>
+  </li>
+)

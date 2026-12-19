@@ -8,6 +8,18 @@ import type { CardSale, StoreCard } from './cards'
 import { pocketCards, putInPocket } from './reader'
 
 const CARD: StoreCard = { id: 7, holderName: 'Nadia Essai', balanceCents: 200_000, status: 'active', createdAt: '2026-12-19T12:00:00Z' }
+const TOP_UP = {
+  id: 31,
+  kind: 'top_up',
+  amountCents: 200_000,
+  balanceAfterCents: 200_000,
+  createdAt: CARD.createdAt,
+  employeeName: 'Rose',
+  ticketId: null,
+  ticketCode: null,
+  reason: null,
+  reversed: false,
+}
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const refusal = (status: number, code: string, message: string) => reply({ error: { code, message } }, status)
 
@@ -16,7 +28,12 @@ function setup(path: string, change: (url: string, body: CardSale) => Response =
     if (init?.method && init.method !== 'GET') return change(url, init.body ? JSON.parse(String(init.body)) : undefined)
     if (url === '/api/me') return reply({ id: 1, fullName: 'Moi', role: 'owner', store: { id: 1, name: 'Boutik', address: null, logoId: null } })
     if (url === '/api/store-cards') return reply({ cards: [CARD, { ...CARD, id: 8, holderName: 'Perdue', status: 'blocked' }], owedCents: 400_000 })
-    if (url === '/api/store-cards/7') return reply({ ...CARD, movements: [] })
+    if (url === '/api/store-cards/7')
+      return reply({
+        ...CARD,
+        movements: [TOP_UP],
+        events: [{ id: 1, kind: 'blocked', reason: 'Perdue', createdAt: CARD.createdAt, employeeName: 'Rose' }],
+      })
     if (url === '/api/payment-methods') {
       return reply({
         paymentMethods: [
@@ -74,6 +91,17 @@ it('tops up in cash, never with mobile money or another card', async () => {
   await user.type(screen.getByLabelText('Montant reçu (HTG)'), '500')
   await user.click(screen.getByRole('button', { name: /Ajouter/ }))
   expect(changes()).toMatchObject([{ url: '/api/store-cards/7/top-ups', body: { amountCents: 50_000, methodId: 1 } }])
+})
+
+it('cancels a wrong top-up with a reason, and shows who touched the card', async () => {
+  const { user, changes } = setup('/cartes/7', () => reply({ balanceCents: 0 }))
+  expect(await screen.findByText('Motif : Perdue')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Annuler cette recharge' }))
+  const confirm = screen.getByRole('button', { name: 'Annuler la recharge' })
+  expect(confirm).toBeDisabled()
+  await user.type(screen.getByLabelText('Motif'), 'Montant mal tapé')
+  await user.click(confirm)
+  expect(changes()).toEqual([{ url: '/api/store-cards/7/top-ups/31/cancel', body: { reason: 'Montant mal tapé' } }])
 })
 
 it('pays with a tap, asks the PIN when the API wants it, and keeps the same sale id', async () => {

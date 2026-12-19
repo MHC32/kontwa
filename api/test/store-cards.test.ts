@@ -135,6 +135,71 @@ describe('card PIN', () => {
   })
 })
 
+describe('small payments that add up', () => {
+  it('asks the PIN past 2 000 HTG since the last one, then starts again', async () => {
+    const card = await newCard(1_000_000)
+    for (let i = 0; i < 4; i++) expect((await pay(card.token)).status).toBe(201) // 1 800 HTG
+    expect((await pay(card.token)).body.error.code).toBe('card_pin_required')
+    expect((await pay(card.token, SMALL, '4321')).status).toBe(201)
+    expect((await pay(card.token)).status).toBe(201)
+  })
+
+  it('holds when the payments arrive together', async () => {
+    const card = await newCard(1_000_000)
+    const paid = (await Promise.all(Array.from({ length: 8 }, () => pay(card.token)))).filter((r) => r.status === 201)
+    expect(paid).toHaveLength(4)
+  })
+
+  it('follows the limits of the owner, whom a manager cannot replace', async () => {
+    const card = await newCard()
+    const put = (token: string) =>
+      request(app)
+        .put('/settings/cards')
+        .set({ Authorization: `Bearer ${token}` })
+        .send({ pinFromCents: 0, pinlessMaxCents: 0 })
+    await pool.query(`UPDATE employees SET role = 'manager' WHERE email = $1`, [DEMO_EMAIL])
+    expect((await put(seller)).status).toBe(403)
+    expect((await put(owner)).body).toEqual({ pinFromCents: 0, pinlessMaxCents: 0 })
+    expect((await pay(card.token)).body.error.code).toBe('card_pin_required')
+  })
+})
+
+describe('mixed payments', () => {
+  // 450 HTG: 200 on the card, 250 in cash.
+  const mixedSale = async (cardToken: string) => {
+    const payments = [
+      { methodId: cardMethodId, amountCents: 20_000, cardToken },
+      { methodId: cashId, tenderedCents: 25_000 },
+    ]
+    return (await post('/tickets', { clientId: randomUUID(), items: SMALL.items, payments }, seller)).body.id as number
+  }
+
+  it('gives back to the card what it paid, never more, and the rest in cash', async () => {
+    const card = await newCard(20_000)
+    const id = await mixedSale(card.token)
+    const refund = (methodId: number) => post(`/tickets/${id}/refund`, { clientId: randomUUID(), items: SMALL.items, methodId })
+    expect((await refund(cardMethodId)).body.error.code).toBe('refund_method_unsupported')
+    const detail = await request(app)
+      .get(`/tickets/${id}`)
+      .set({ Authorization: `Bearer ${owner}` })
+    expect(detail.body.cardRefundableCents).toBe(20_000)
+    const done = await refund(cashId)
+    expect(done.body.payments).toMatchObject([
+      { kind: 'store_card', amountCents: 20_000 },
+      { kind: 'cash', amountCents: 25_000 },
+    ])
+    expect(await balanceOf(card.id)).toBe(20_000)
+  })
+
+  it('never turns a card into cash, whatever the manager asks', async () => {
+    const card = await newCard(300_000)
+    const id = (await pay(card.token, BIG, '4321')).body.id
+    const one = () => post(`/tickets/${id}/refund`, { clientId: randomUUID(), items: [{ productId: 1, quantity: 1 }], methodId: cashId })
+    for (const res of [await one(), await one()]) expect(res.body.payments).toMatchObject([{ kind: 'store_card', amountCents: 75_000 }])
+    expect(await balanceOf(card.id)).toBe(300_000)
+  })
+})
+
 describe('money back', () => {
   it('a cancelled sale returns to the card', async () => {
     const card = await newCard()
@@ -146,7 +211,7 @@ describe('money back', () => {
   it('a refund goes back to the card that paid, even if it was blocked since', async () => {
     const card = await newCard()
     const ticket = (await pay(card.token)).body
-    await post(`/store-cards/${card.id}/block`)
+    await post(`/store-cards/${card.id}/block`, { reason: 'Perdue' })
     const body = { clientId: randomUUID(), items: SMALL.items, methodId: cardMethodId }
     expect((await post(`/tickets/${ticket.id}/refund`, body)).status).toBe(201)
     expect((await post(`/tickets/${ticket.id}/refund`, body)).status).toBe(200)
@@ -189,10 +254,54 @@ describe('managing cards', () => {
     expect((await topUp(card.id, 1_000, randomUUID(), cardMethodId)).status).toBe(404)
   })
 
+  it('takes a wrong top-up back once, with a reason, and only if the money is still there', async () => {
+    const card = await newCard(0)
+    await topUp(card.id, 50_000)
+    const read = async () =>
+      (
+        await request(app)
+          .get(`/store-cards/${card.id}`)
+          .set({ Authorization: `Bearer ${owner}` })
+      ).body
+    const cancel = async (reason: string) => post(`/store-cards/${card.id}/top-ups/${(await read()).movements.at(-1).id}/cancel`, { reason })
+    expect((await cancel(' ')).status).toBe(400)
+    await pay(card.token)
+    expect((await cancel('Erreur')).body.error.code).toBe('card_balance_insufficient')
+    await topUp(card.id, 100_000)
+    const codes = (await Promise.all([cancel('Erreur'), cancel('Erreur')])).map((r) => r.status).sort()
+    expect(codes).toEqual([200, 409])
+    expect(await balanceOf(card.id)).toBe(55_000)
+    expect((await read()).movements).toMatchObject([{ kind: 'top_up_reversal', reason: 'Erreur' }, {}, {}, { kind: 'top_up', reversed: true }])
+  })
+
+  it('remembers who blocked and replaced a card, and why', async () => {
+    const card = await newCard(0)
+    expect((await post(`/store-cards/${card.id}/block`)).status).toBe(400)
+    await post(`/store-cards/${card.id}/block`, { reason: 'Volée' })
+    await post(`/store-cards/${card.id}/replace`, { reason: 'Volée', pin: '8765' })
+    const read = await request(app)
+      .get(`/store-cards/${card.id}`)
+      .set({ Authorization: `Bearer ${owner}` })
+    expect(read.body.events).toMatchObject([{ kind: 'replaced', reason: 'Volée' }, { kind: 'blocked', reason: 'Volée' }, { kind: 'created' }])
+    expect(read.body.events[0].employeeName).toBeTruthy()
+  })
+
+  it('refuses the PINs a thief tries first', async () => {
+    for (const pin of ['0000', '1234']) {
+      expect((await post('/store-cards', { holderName: 'X', pin })).body.error.code).toBe('pin_too_simple')
+    }
+  })
+
+  it('cannot rewrite the history, even from the database', async () => {
+    const card = await newCard()
+    await expect(pool.query('UPDATE store_card_movements SET amount_cents = 1 WHERE card_id = $1', [card.id])).rejects.toThrow('append-only')
+    await expect(pool.query('DELETE FROM store_card_events WHERE card_id = $1', [card.id])).rejects.toThrow('append-only')
+  })
+
   it('replaces a lost card: same balance, old chip dead, new PIN', async () => {
     const card = await newCard()
-    await post(`/store-cards/${card.id}/block`)
-    const fresh = (await post(`/store-cards/${card.id}/replace`, { pin: '8765' })).body
+    await post(`/store-cards/${card.id}/block`, { reason: 'Perdue' })
+    const fresh = (await post(`/store-cards/${card.id}/replace`, { pin: '8765', reason: 'Perdue' })).body
     expect((await pay(card.token)).body.error.code).toBe('card_not_found')
     expect((await pay(fresh.token, BIG, '8765')).status).toBe(201)
     expect(await balanceOf(card.id)).toBe(50_000)
@@ -201,7 +310,7 @@ describe('managing cards', () => {
   it('lists the cards and what the shop owes their holders, blocked ones included', async () => {
     const card = await newCard(30_000)
     await newCard(20_000)
-    await post(`/store-cards/${card.id}/block`)
+    await post(`/store-cards/${card.id}/block`, { reason: 'Perdue' })
     const res = await request(app)
       .get('/store-cards')
       .set({ Authorization: `Bearer ${owner}` })
@@ -212,7 +321,7 @@ describe('managing cards', () => {
   it('lets a seller read a balance, not create or fill cards', async () => {
     const card = await newCard()
     expect((await post('/store-cards/lookup', { token: card.token }, seller)).body.balanceCents).toBe(200_000)
-    expect((await post('/store-cards', { holderName: 'X', pin: '1234' }, seller)).status).toBe(403)
+    expect((await post('/store-cards', { holderName: 'X', pin: '8765' }, seller)).status).toBe(403)
     expect((await post(`/store-cards/${card.id}/top-ups`, {}, seller)).status).toBe(403)
   })
 
@@ -222,6 +331,6 @@ describe('managing cards', () => {
     await pool.query('UPDATE store_cards SET store_id = $1 WHERE id = $2', [other.rows[0]!.id, card.id])
     expect((await pay(card.token)).body.error.code).toBe('card_not_found')
     expect((await topUp(card.id, 1_000)).status).toBe(404)
-    expect((await post(`/store-cards/${card.id}/replace`, { pin: '1111' })).status).toBe(404)
+    expect((await post(`/store-cards/${card.id}/replace`, { pin: '8765', reason: 'Perdue' })).status).toBe(404)
   })
 })

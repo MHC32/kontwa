@@ -26,6 +26,10 @@ export const useUpdateMethod = (id: number) =>
 
 export const useSaveReceipt = () => useSettingsChange('receipt', (footer: string) => api('/settings/receipt', { method: 'PUT', body: { footer } }))
 
+export type CardRules = { pinFromCents: number; pinlessMaxCents: number }
+export const useCardRules = () => useQuery({ queryKey: ['card-rules'], queryFn: () => api<CardRules>('/settings/cards') })
+export const useSaveCardRules = () => useSettingsChange('card-rules', (body: CardRules) => api('/settings/cards', { method: 'PUT', body }))
+
 /** Read through /me, like everything the menu shows. */
 export const useSaveStore = () =>
   useSettingsChange('me', async ({ name, address, logo }: { name: string; address: string; logo: ImageChange }) => {
