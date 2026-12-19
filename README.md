@@ -4,7 +4,7 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (188 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts), the **employees** (roles, till PIN, deactivation) and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The till app comes next.
+> Status: the **API is complete** (208 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, deactivation) and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The till app comes next.
 
 ## Why it is not a generic POS
 
@@ -12,6 +12,7 @@ database or by a test, not by hope.
 |---|---|
 | Prices in gourdes, no coins below 5 HTG in daily use | Money is stored as **integer cents**; the cash part of a payment is **rounded to the coins in circulation** (configurable step and rule), and the difference is recorded on the ticket |
 | Mobile money (MonCash) is a main payment method | **"Payment first, ticket second"**: the till creates a payment intent, the provider confirms it through an **HMAC-signed callback**, and only an accepted intent can pay a ticket, once |
+| Many customers have no bank card | The shop issues its own **rechargeable NFC card**: the chip carries only a random code, the balance and its **append-only history** stay on the server, and a PIN is asked from 1 000 HTG |
 | Unstable connections, a till may resend a sale | Every sale carries a **client-generated id**: a resent sale returns the same ticket and never sells twice, even when two copies arrive at the same moment |
 | Rice, sugar and charcoal sold by weight | Quantities to the gram (`numeric(12,3)`), each line rounded to the cent with integer arithmetic |
 | A seller could pocket cash by deleting a sale | A sale is **never deleted**: only a manager can cancel it (who, when, why, enforced by a `CHECK` constraint) or refund it as a new linked ticket |
@@ -33,6 +34,7 @@ back-office (React) ──session cookie────┘        │
 - **Back-office sessions** live in an `httpOnly`, `Secure`, `SameSite=Strict` cookie (`__Host-` prefix) and in the database, stored as a SHA-256 hash: page scripts cannot read them, logging out ends them on the server, and changes sent with the cookie must come from an allowed `Origin` (CSRF). The till keeps a Bearer token.
 - **Roles re-read on every request**: the token only says *who* you are; role and status come from the database, so a demotion or a deactivation applies at the next request.
 - **PIN codes** are stored as an HMAC (not bcrypt) so the database can enforce one PIN per person per shop; repeated failures lock the client out for 5 minutes.
+- **Store card payments** debit the card in the same transaction as the ticket, with one conditional `UPDATE`: two taps at once cannot spend the same money. The database keeps only a hash of the chip's code, and five wrong PINs block the card, even sent together.
 - **Migrations are tested with data**: the migrations that rewrite existing rows (`0004`, `0006`, `0009`) each have a test that loads data in the old shape and checks the result.
 - **Refunds and costs keep history**: a ticket line copies the price and the cost of the day of the sale, so margins and refunds stay right when prices change.
 
@@ -64,7 +66,7 @@ Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.a
 
 ```bash
 cd api
-npm test           # 188 tests, against the kontwa_test database
+npm test           # 208 tests, against the kontwa_test database
 npm run typecheck
 npm run lint       # Biome
 
@@ -78,6 +80,8 @@ The same checks run on every push in GitHub Actions (the API against a PostgreSQ
 ## Known limits (marked `ponytail:` in the code)
 - Mobile money refunds are refused: payouts are not implemented yet; refunds go back in cash.
 - The mobile money provider is a simulator; a MonCash sandbox provider is planned once sandbox credentials are available.
+- Store cards use a chip that only stores a code, so someone holding the card could copy it; a signing chip (NTAG 424 DNA) is the upgrade. Real cards are read with Web NFC (Chrome on Android, HTTPS or localhost); everywhere else a simulated reader takes over.
+- Top-ups are listed on each card, not yet in the sales dashboard: the money becomes a sale when the customer spends it.
 - PIN lockout is keyed per IP until registered devices exist.
 
 ## Credits

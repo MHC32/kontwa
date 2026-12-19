@@ -1,0 +1,157 @@
+import { useMutation } from '@tanstack/react-query'
+import { useState } from 'react'
+import { Link } from 'react-router'
+import { PIN_INPUT } from '../employees/AccessDialogs'
+import { formatAmount, formatDateTime } from '../lib/format'
+import { toast } from '../lib/toast'
+import { Button, linkClass } from '../ui/Button'
+import { Field, fieldClass } from '../ui/fields'
+import { Alert, Loading } from '../ui/messages'
+import { Sheet, SheetForm } from '../ui/Sheet'
+import { lookupCard, type Movement, type NewChip, useCard, useCreateCard } from './cards'
+import { BlockDialog, ReplaceDialog, TopUpDialog } from './dialogs'
+import { PlasticCard } from './PlasticCard'
+import { ReadCard, WriteCard } from './TapZone'
+
+export function NewCardSheet({ onClose }: { onClose: () => void }) {
+  const [holderName, setHolderName] = useState('')
+  const [pin, setPin] = useState('')
+  const create = useCreateCard()
+  if (create.data) return <WriteSheet chip={create.data} onClose={onClose} />
+  return (
+    <Sheet title="Nouvelle carte" onClose={onClose} top={<p className="mt-1 text-on-soft">Une carte vide, à recharger ensuite.</p>}>
+      <SheetForm
+        onSubmit={() => !create.isPending && create.mutate({ holderName: holderName.trim(), pin })}
+        footer={
+          <Button type="submit" variant="main" pending={create.isPending} className="flex-1">
+            Créer la carte
+          </Button>
+        }
+      >
+        {create.error && <Alert>{create.error.message}</Alert>}
+        <Field label="Nom du client">
+          <input required maxLength={60} value={holderName} onChange={(e) => setHolderName(e.target.value)} className={fieldClass} />
+        </Field>
+        <Field label="PIN de la carte (4 chiffres)" hint="Choisi par le client. Demandé pour les gros montants.">
+          <input {...PIN_INPUT} required value={pin} onChange={(e) => setPin(e.target.value)} className={fieldClass} />
+        </Field>
+      </SheetForm>
+    </Sheet>
+  )
+}
+
+/** The step between the server and the chip: until it is done, the card exists but nobody can pay with it. */
+function WriteSheet({ chip, onClose }: { chip: NewChip; onClose: () => void }) {
+  return (
+    <Sheet title="Écrire la carte" onClose={onClose}>
+      <div className="flex flex-col gap-6 px-7 py-6">
+        <PlasticCard card={chip} />
+        <WriteCard
+          token={chip.token}
+          label={chip.holderName}
+          onWritten={() => {
+            toast('Carte prête')
+            onClose()
+          }}
+        />
+        <p className="text-muted">Si vous fermez avant d’écrire la puce, rien n’est perdu : ouvrez la carte et choisissez « Remplacer ».</p>
+      </div>
+    </Sheet>
+  )
+}
+
+/** Tap a card to open it: the quickest way to tell a customer what is left. */
+export function FindCardSheet({ onClose, onFound }: { onClose: () => void; onFound: (id: number) => void }) {
+  const find = useMutation({ mutationFn: lookupCard, onSuccess: (card) => onFound(card.id) })
+  return (
+    <Sheet title="Lire une carte" onClose={onClose}>
+      <div className="flex flex-col gap-5 px-7 py-6">
+        <ReadCard disabled={find.isPending} onToken={find.mutate} />
+        {find.error && <Alert>{find.error.message}</Alert>}
+      </div>
+    </Sheet>
+  )
+}
+
+export function CardSheet({ id, onClose }: { id: string; onClose: () => void }) {
+  const card = useCard(id)
+  const [dialog, setDialog] = useState<'top-up' | 'block' | 'replace' | null>(null)
+  const [chip, setChip] = useState<NewChip | null>(null)
+  const closeDialog = () => setDialog(null)
+  if (chip) return <WriteSheet chip={chip} onClose={onClose} />
+  if (!card.data) {
+    return (
+      <Sheet title="Carte" onClose={onClose}>
+        <div className="p-7">{card.error ? <Alert>{card.error.message}</Alert> : <Loading>Chargement de la carte…</Loading>}</div>
+      </Sheet>
+    )
+  }
+  const blocked = card.data.status === 'blocked'
+  return (
+    <Sheet title={card.data.holderName} onClose={onClose}>
+      <div className="flex flex-col gap-6 px-7 py-6">
+        <PlasticCard card={card.data} />
+        <div className="flex flex-wrap gap-3 *:flex-1">
+          {!blocked && (
+            <Button variant="main" onClick={() => setDialog('top-up')}>
+              Recharger
+            </Button>
+          )}
+          <Button variant={blocked ? 'main' : 'line'} onClick={() => setDialog('replace')}>
+            Remplacer
+          </Button>
+          {!blocked && (
+            <Button variant="danger-line" onClick={() => setDialog('block')}>
+              Bloquer
+            </Button>
+          )}
+        </div>
+        {blocked && (
+          <p className="text-muted">Plus personne ne peut payer avec cette carte. Le solde reste au client : remplacez-la pour le lui rendre.</p>
+        )}
+        <section>
+          <h3 className="font-bold font-display text-xl">Mouvements</h3>
+          {card.data.movements.length === 0 && <p className="mt-2 text-muted">Aucun mouvement : rechargez la carte pour commencer.</p>}
+          <ul className="mt-2">
+            {card.data.movements.map((m) => (
+              <MovementLine key={m.id} movement={m} />
+            ))}
+          </ul>
+        </section>
+      </div>
+      {dialog === 'top-up' && <TopUpDialog card={card.data} onClose={closeDialog} />}
+      {dialog === 'block' && <BlockDialog card={card.data} onClose={closeDialog} />}
+      {dialog === 'replace' && <ReplaceDialog card={card.data} onClose={closeDialog} onReplaced={setChip} />}
+    </Sheet>
+  )
+}
+
+const KIND_LABEL: Record<Movement['kind'], string> = { top_up: 'Recharge', payment: 'Paiement', refund: 'Remboursement', cancel: 'Vente annulée' }
+
+function MovementLine({ movement: m }: { movement: Movement }) {
+  return (
+    <li className="flex justify-between gap-4 border-border border-b py-3">
+      <span className="min-w-0">
+        <strong className="block">{KIND_LABEL[m.kind]}</strong>
+        <span className="text-muted text-sm">
+          {formatDateTime(m.createdAt)}, {m.employeeName}
+          {m.ticketId && (
+            <>
+              {' '}
+              <Link to={`/tickets/${m.ticketId}`} className={linkClass}>
+                {m.ticketCode}
+              </Link>
+            </>
+          )}
+        </span>
+      </span>
+      <span className="whitespace-nowrap text-right tabular-nums">
+        <strong className={`block ${m.amountCents > 0 ? 'text-success' : ''}`}>
+          {m.amountCents > 0 && '+'}
+          {formatAmount(m.amountCents)}
+        </strong>
+        <span className="text-muted text-sm">reste {formatAmount(m.balanceAfterCents)}</span>
+      </span>
+    </li>
+  )
+}

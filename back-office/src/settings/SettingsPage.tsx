@@ -16,7 +16,13 @@ import { WithReceipt } from '../ui/WithReceipt'
 import { MethodDialog, NewMethodDialog, RULES } from './MethodDialogs'
 import { type StoreMethod, useReceipt, useSaveReceipt, useSaveStore, useStoreMethods, useUpdateMethod } from './settings'
 
-const KIND_LABEL: Record<StoreMethod['kind'], string> = { cash: 'Espèces', card: 'Carte bancaire', mobile: 'Paiement mobile', other: 'Autre' }
+const KIND_LABEL: Record<StoreMethod['kind'], string> = {
+  cash: 'Espèces',
+  card: 'Carte bancaire',
+  mobile: 'Paiement mobile',
+  store_card: 'Carte rechargeable du magasin',
+  other: 'Autre',
+}
 
 export function SettingsPage() {
   const me = useMe()

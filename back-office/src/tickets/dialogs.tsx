@@ -12,6 +12,8 @@ type DialogProps = { ticket: Ticket; onClose: () => void }
 export function CancelDialog({ ticket, onClose }: DialogProps) {
   const [reason, setReason] = useState('')
   const cancel = useCancelTicket(ticket.id)
+  const onCard = ticket.payments.filter((p) => p.kind === 'store_card').reduce((sum, p) => sum + p.amountCents, 0)
+  const byHand = ticket.totalCents - onCard
   return (
     <Modal
       title="Annuler cette vente ?"
@@ -34,8 +36,9 @@ export function CancelDialog({ ticket, onClose }: DialogProps) {
       onClose={onClose}
     >
       <p className="mt-2 mb-5 text-muted">
-        Les articles reviennent en stock et la vente sort des totaux. Le ticket reste visible. Si le client a déjà payé {formatHtg(ticket.totalCents)}
-        , rendez-lui l’argent vous-même.
+        Les articles reviennent en stock et la vente sort des totaux. Le ticket reste visible.
+        {onCard > 0 && ` ${formatHtg(onCard)} retournent seuls sur la carte du client.`}
+        {byHand > 0 && ` Si le client a déjà payé ${formatHtg(byHand)}, rendez-lui l’argent vous-même.`}
       </p>
       <Field label="Motif">
         <input
@@ -58,9 +61,11 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
   const [clientId] = useState(() => crypto.randomUUID())
   const refund = useRefundTicket(ticket.id)
 
-  // The API cannot pay back mobile money yet, so it is not offered.
-  const methods = usePaymentMethods().data?.paymentMethods.filter((m) => m.kind !== 'mobile') ?? []
-  const method = methods.find((m) => m.id === methodId) ?? methods.find((m) => m.kind === 'cash') ?? methods[0]
+  // The API cannot pay back mobile money yet, and only the card that paid can be credited, so nothing else is offered.
+  const byCard = ticket.payments.some((p) => p.kind === 'store_card')
+  const methods = usePaymentMethods().data?.paymentMethods.filter((m) => m.kind !== 'mobile' && (m.kind !== 'store_card' || byCard)) ?? []
+  const usual = methods.find((m) => m.kind === (byCard ? 'store_card' : 'cash'))
+  const method = methods.find((m) => m.id === methodId) ?? usual ?? methods[0]
 
   const chosen = lines.map((line) => ({ line, quantity: Number(quantities[line.productId] || 0) }))
   const valid = chosen.every(

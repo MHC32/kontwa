@@ -49,7 +49,7 @@ export type Ticket = Omit<TicketRow, 'methods' | 'items' | 'day'> & {
   payments: Array<{ id: number; name: string; kind: string; amountCents: number; tenderedCents: number | null; changeCents: number }>
 }
 
-export type PaymentMethod = { id: number; name: string; kind: 'cash' | 'card' | 'mobile' | 'other' }
+export type PaymentMethod = { id: number; name: string; kind: 'cash' | 'card' | 'mobile' | 'store_card' | 'other' }
 
 export const typeOf = (t: Pick<TicketRow, 'kind' | 'status'>): TicketType => (t.status === 'cancelled' ? 'cancelled' : t.kind)
 
@@ -73,13 +73,17 @@ export const useTicket = (id: string | undefined) =>
 export const usePaymentMethods = () =>
   useQuery({ queryKey: ['payment-methods'], queryFn: () => api<{ paymentMethods: PaymentMethod[] }>('/payment-methods') })
 
-/** A cancel or a refund changes the ticket, the list and every figure of the dashboard; the items go back to the shelf. */
+/** A cancel or a refund changes the ticket, the list and every figure of the dashboard; the items go back to the shelf, and the money to a store card. */
 function useTicketAction<T, R = unknown>(id: number, action: 'cancel' | 'refund') {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (body: T) => api<R>(`/tickets/${id}/${action}`, { method: 'POST', body }),
     onSuccess: () =>
-      Promise.all(['ticket', 'tickets', 'summary', 'team-sales', 'items', 'item'].map((key) => queryClient.invalidateQueries({ queryKey: [key] }))),
+      Promise.all(
+        ['ticket', 'tickets', 'summary', 'team-sales', 'items', 'item', 'cards', 'card'].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      ),
   })
 }
 

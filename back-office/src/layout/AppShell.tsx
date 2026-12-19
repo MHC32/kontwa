@@ -86,7 +86,7 @@ export function AppShell({ me }: { me: Me }) {
         </main>
       </div>
 
-      <nav aria-label="Navigation principale" className="fixed inset-x-0 bottom-0 z-10 grid grid-cols-5 bg-wall md:hidden">
+      <nav aria-label="Navigation principale" className="fixed inset-x-0 bottom-0 z-10 grid grid-cols-6 bg-wall md:hidden">
         {NAV.map(({ to, label, icon: Icon }) => (
           <NavLink
             key={to}

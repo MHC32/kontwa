@@ -1,5 +1,6 @@
 import { Navigate } from 'react-router'
 import { useMe } from './auth/session'
+import { CardsPage } from './cards/CardsPage'
 import { ItemsPage } from './catalog/ItemsPage'
 import { DashboardPage } from './dashboard/DashboardPage'
 import { EmployeesPage } from './employees/EmployeesPage'
@@ -28,6 +29,7 @@ export const routes = [
       // One route for a list and what is open beside it: the list keeps its place.
       { path: 'tickets/:id?', element: <TicketsPage /> },
       { path: 'articles/:id?', element: <ItemsPage /> },
+      { path: 'cartes/:id?', element: <CardsPage /> },
       { path: 'employes/:id?', element: <EmployeesPage /> },
       { path: 'reglages', element: <SettingsPage /> },
       { path: '*', element: <Navigate to="/" replace /> },

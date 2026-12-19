@@ -19,7 +19,7 @@ export type Totals = {
 export type Summary = {
   current: Totals
   previous: Totals
-  payments: Array<{ methodId: number; name: string; kind: 'cash' | 'card' | 'mobile' | 'other'; amountCents: number; count: number }>
+  payments: Array<{ methodId: number; name: string; kind: 'cash' | 'card' | 'mobile' | 'store_card' | 'other'; amountCents: number; count: number }>
   series: { granularity: 'hour' | 'day'; points: Array<{ label: string; netCents: number }> }
   topProducts: Array<{ productId: number; name: string; quantity: number; netCents: number; photoId: string | null }>
   stockAlerts: Array<{ productId: number; name: string; stock: number; lowStockAt: number | null; photoId: string | null }>
