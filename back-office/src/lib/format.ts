@@ -66,3 +66,13 @@ export function parseDecimal(text: string, decimals: number): number | null {
 
 /** The opposite, to fill a form: 195050 → "1950,50", 75000 → "750". */
 export const centsToText = (cents: number | null) => (cents === null ? '' : (cents / 100).toFixed(cents % 100 ? 2 : 0).replace('.', ','))
+
+/** What a customer gets back for `quantity` more of a line, its discount included: the API's own sum, shown before confirming. */
+export function refundLineCents(
+  line: { lineTotalCents: number; quantity: number; refundable: number; refundedCents: number },
+  quantity: number,
+): number {
+  const sold = Math.round(line.quantity * 1000)
+  const back = Math.round((line.quantity - line.refundable + quantity) * 1000)
+  return quantity > 0 ? Math.max(0, Math.round((line.lineTotalCents * back) / sold) - line.refundedCents) : 0
+}

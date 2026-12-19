@@ -144,6 +144,7 @@ function Sentence({ total }: { total: Figures }) {
         {plural(total.saleCount, 'vente')} pour {formatWhole(total.netCents)} HTG,
       </strong>{' '}
       remboursements déduits. Panier moyen : {formatWhole(total.netCents / total.saleCount)} HTG.
+      {total.discountCents > 0 && ` Remises données : ${formatWhole(total.discountCents)} HTG.`}
     </>
   )
 }

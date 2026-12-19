@@ -14,6 +14,7 @@ import { PageHeader } from '../ui/PageHeader'
 import { StoreLogo } from '../ui/pictures'
 import { WithReceipt } from '../ui/WithReceipt'
 import { CardRulesForm } from './CardRulesForm'
+import { Discounts, ShiftRule } from './Discounts'
 import { MethodDialog, NewMethodDialog, RULES } from './MethodDialogs'
 import { type StoreMethod, useReceipt, useSaveReceipt, useSaveStore, useStoreMethods, useUpdateMethod } from './settings'
 
@@ -115,6 +116,14 @@ function Settings({ store, savedFooter }: { store: Store; savedFooter: string })
 
       <Setting title="Moyens de paiement" help="Les boutons que le vendeur voit à la caisse.">
         <PaymentMethods methods={methods.data?.paymentMethods} error={methods.error} />
+      </Setting>
+
+      <Setting title="Remises" help="Celles que la caisse peut donner, dans tous vos magasins.">
+        <Discounts />
+      </Setting>
+
+      <Setting title="Tiroir-caisse" help="Compter l’argent au début et à la fin.">
+        <ShiftRule />
       </Setting>
 
       <Setting title="Cartes des clients" help="Leur style, et quand le client doit taper son PIN.">

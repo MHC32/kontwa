@@ -9,6 +9,7 @@ import { LoginPage } from './pages/LoginPage'
 import { PurchasesPage } from './purchases/PurchasesPage'
 import { ReportsPage } from './reports/ReportsPage'
 import { SettingsPage } from './settings/SettingsPage'
+import { ShiftsPage } from './shifts/ShiftsPage'
 import { StockPage } from './stock/StockPage'
 import { StoresPage } from './stores/StoresPage'
 import { TicketsPage } from './tickets/TicketsPage'
@@ -32,6 +33,7 @@ export const routes = [
       { index: true, element: <DashboardPage /> },
       // One route for a list and what is open beside it: the list keeps its place.
       { path: 'tickets/:id?', element: <TicketsPage /> },
+      { path: 'caisses/:id?', element: <ShiftsPage /> },
       { path: 'rapports', element: <ReportsPage /> },
       { path: 'articles/:id?', element: <ItemsPage /> },
       { path: 'stock/:section?/:id?', element: <StockPage /> },

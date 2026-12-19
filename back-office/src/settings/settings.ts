@@ -37,3 +37,16 @@ export const useSaveStore = () =>
     await api('/settings/store', { method: 'PUT', body: { name, address } })
     if (logo !== undefined) await saveImage('/settings/store/logo', logo)
   })
+
+/** `value` is in hundredths of a percent (1000 = 10 %) or in cents. */
+export type Discount = { id: number; name: string; kind: 'percent' | 'amount'; value: number; restricted: boolean }
+export const useDiscounts = () => useQuery({ queryKey: ['discounts'], queryFn: () => api<{ discounts: Discount[] }>('/discounts') })
+export const useSaveDiscount = (id: number | undefined) =>
+  useSettingsChange('discounts', (body: Omit<Discount, 'id'>) =>
+    api(id === undefined ? '/discounts' : `/discounts/${id}`, { method: id === undefined ? 'POST' : 'PUT', body }),
+  )
+export const useDeleteDiscount = () => useSettingsChange('discounts', (id: number) => api(`/discounts/${id}`, { method: 'DELETE' }))
+
+export const useShiftRule = () => useQuery({ queryKey: ['shift-rule'], queryFn: () => api<{ required: boolean }>('/settings/shifts') })
+export const useSaveShiftRule = () =>
+  useSettingsChange(['shift-rule', 'shifts'], (required: boolean) => api('/settings/shifts', { method: 'PUT', body: { required } }))

@@ -26,6 +26,7 @@ const ROW: TicketRow = {
 const TICKET: Ticket = {
   ...ROW,
   roundingCents: 0,
+  discount: null,
   cancelledAt: null,
   cancelReason: null,
   cancelledByName: null,
@@ -33,8 +34,28 @@ const TICKET: Ticket = {
   refundOf: null,
   refunds: [],
   items: [
-    { productId: 1, name: 'Riz 5 lb', quantity: 2, unitPriceCents: 75_000, lineTotalCents: 150_000, soldBy: 'unit', refundable: 2 },
-    { productId: 2, name: 'Huile 1 L', quantity: 1, unitPriceCents: 45_000, lineTotalCents: 45_000, soldBy: 'unit', refundable: 0 },
+    {
+      productId: 1,
+      name: 'Riz 5 lb',
+      quantity: 2,
+      unitPriceCents: 75_000,
+      lineTotalCents: 150_000,
+      soldBy: 'unit',
+      refundable: 2,
+      discountCents: 0,
+      refundedCents: 0,
+    },
+    {
+      productId: 2,
+      name: 'Huile 1 L',
+      quantity: 1,
+      unitPriceCents: 45_000,
+      lineTotalCents: 45_000,
+      soldBy: 'unit',
+      refundable: 0,
+      discountCents: 0,
+      refundedCents: 45_000,
+    },
   ],
   payments: [{ id: 1, name: 'Espèces', kind: 'cash', amountCents: 195_000, tenderedCents: 200_000, changeCents: 5_000 }],
 }

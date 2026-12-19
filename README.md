@@ -4,7 +4,7 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (275 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, shops, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost), the **reports** (by item, category, seller, payment, day, hour or shop, with profit and CSV) and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The till app comes next.
+> Status: the **API is complete** (288 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, shops, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost), the **reports** (by item, category, seller, payment, day, hour or shop, with profit and CSV), the **cash drawers** (float, count, what is missing), **discounts** and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The till app comes next.
 
 ## Why it is not a generic POS
 
@@ -70,7 +70,7 @@ Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.a
 
 ```bash
 cd api
-npm test           # 275 tests, against the kontwa_test database
+npm test           # 288 tests, against the kontwa_test database
 npm run typecheck
 npm run lint       # Biome
 

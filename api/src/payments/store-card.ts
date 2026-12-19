@@ -91,6 +91,7 @@ type Movement = {
   amountCents: number // negative when money leaves the card
   employeeId: number
   storeId: number // the shop where it happens: the card works in all of them
+  shiftId?: number | null // the drawer, when cash pays for a top-up or is given back
 } & (
   | { kind: 'payment' | 'refund' | 'cancel'; ticketId: number }
   | { kind: 'top_up'; methodId: number; clientId: string }
@@ -115,8 +116,8 @@ export async function moveBalance(db: pg.PoolClient, move: Movement): Promise<nu
   }
   await db.query(
     `INSERT INTO store_card_movements
-       (card_id, kind, amount_cents, balance_after_cents, employee_id, ticket_id, method_id, client_id, reverses_id, reason, store_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+       (card_id, kind, amount_cents, balance_after_cents, employee_id, ticket_id, method_id, client_id, reverses_id, reason, store_id, shift_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [
       move.cardId,
       move.kind,
@@ -129,6 +130,7 @@ export async function moveBalance(db: pg.PoolClient, move: Movement): Promise<nu
       move.kind === 'top_up_reversal' ? move.reversesId : null,
       move.kind === 'top_up_reversal' ? move.reason : null,
       move.storeId,
+      move.shiftId ?? null,
     ],
   )
   return balance

@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import bcrypt from 'bcryptjs'
+import { TIMEZONE } from '../period.js'
 import { pinHmac } from '../pin.js'
 import { setImage } from '../routes/images.js'
+import { SHIFT_CASH, SHIFT_EXPECTED } from '../shift.js'
 import { addDemoHistory } from './demo-history.js'
 import { pool } from './pool.js'
 
@@ -64,7 +66,7 @@ const PRODUCTS: SeedProduct[] = [
 
 export async function seed(): Promise<void> {
   await pool.query(
-    'TRUNCATE purchase_receipt_items, purchase_receipts, purchase_order_items, purchase_orders, suppliers, stock_movements, stock_transfer_items, stock_transfers, stock_count_items, stock_counts, store_card_events, store_card_movements, store_cards, images, sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employee_stores, store_products, employees, stores, businesses RESTART IDENTITY CASCADE',
+    'TRUNCATE shift_movements, shifts, discounts, purchase_receipt_items, purchase_receipts, purchase_order_items, purchase_orders, suppliers, stock_movements, stock_transfer_items, stock_transfers, stock_count_items, stock_counts, store_card_events, store_card_movements, store_cards, images, sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employee_stores, store_products, employees, stores, businesses RESTART IDENTITY CASCADE',
   )
   const business = await pool.query<{ id: number }>(`INSERT INTO businesses (name) VALUES ('Boutik Solèy') RETURNING id`)
   const businessId = business.rows[0]!.id
@@ -186,11 +188,46 @@ export async function addDemoPurchases(): Promise<void> {
   )
 }
 
+/** Drawers for the last ten days, tied to the demo sales: most are right, some are a little short. Today's are still open. */
+export async function addDemoShifts(): Promise<void> {
+  await pool.query(
+    `INSERT INTO discounts (business_id, name, kind, value, restricted) VALUES
+       (1, 'Bon client', 'percent', 500, false), (1, 'Fin de journée', 'amount', 5000, false), (1, 'Geste du patron', 'percent', 2000, true)`,
+  )
+  await pool.query(
+    `WITH days AS (
+       SELECT store_id, employee_id, (created_at AT TIME ZONE $1)::date AS day, min(created_at) AS first, max(created_at) AS last FROM tickets
+       WHERE (created_at AT TIME ZONE $1)::date > (now() AT TIME ZONE $1)::date - 10 GROUP BY 1, 2, 3
+     ), made AS (
+       INSERT INTO shifts (store_id, employee_id, client_id, float_cents, opened_at)
+       SELECT store_id, employee_id, gen_random_uuid(), 200000, first - interval '10 minutes' FROM days
+       WHERE day = (now() AT TIME ZONE $1)::date RETURNING 1
+     )
+     INSERT INTO shifts (store_id, employee_id, client_id, float_cents, opened_at, closed_at, closed_by, expected_cents, counted_cents)
+     SELECT store_id, employee_id, gen_random_uuid(), 200000, first - interval '10 minutes', last + interval '15 minutes', employee_id, 0, 0
+     FROM days WHERE day < (now() AT TIME ZONE $1)::date ORDER BY last`,
+    [TIMEZONE],
+  )
+  await pool.query(
+    `UPDATE tickets t SET shift_id = s.id, cancel_shift_id = CASE WHEN t.status = 'cancelled' THEN s.id END FROM shifts s
+     WHERE s.store_id = t.store_id AND s.employee_id = t.employee_id AND t.created_at BETWEEN s.opened_at AND coalesce(s.closed_at, now())`,
+  )
+  await pool.query(
+    `INSERT INTO shift_movements (shift_id, client_id, amount_cents, reason, employee_id, created_at)
+     SELECT id, gen_random_uuid(), -50000, 'Transport d’une livraison', employee_id, opened_at + interval '2 hours' FROM shifts WHERE id % 4 = 0`,
+  )
+  await pool.query(
+    `UPDATE shifts x SET expected_cents = e.cents, counted_cents = greatest(0, e.cents - CASE x.id % 5 WHEN 2 THEN 7500 WHEN 4 THEN -2500 ELSE 0 END)
+     FROM (SELECT s.id, ${SHIFT_EXPECTED} AS cents FROM shifts s, ${SHIFT_CASH}) e WHERE e.id = x.id AND x.closed_at IS NOT NULL`,
+  )
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   await seed()
   await addSecondStore()
   await addDemoPurchases()
   const tickets = await addDemoHistory()
+  await addDemoShifts()
   console.log(`Seeded with ${tickets} fictional tickets over 30 days. Owner: ${DEMO_OWNER_EMAIL}, seller: ${DEMO_EMAIL}, password ${DEMO_PASSWORD}`)
   await pool.end()
 }

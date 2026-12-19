@@ -14,6 +14,7 @@ import {
   newCardToken,
   parseNewPin,
 } from '../payments/store-card.js'
+import { returningShift, sellingShift } from '../shift.js'
 
 export const storeCardsRouter = Router()
 
@@ -122,7 +123,8 @@ storeCardsRouter.post('/store-cards/:id/top-ups', requireRole('manager'), async 
       [methodId, storeId],
     )
     if (!method.rowCount) throw new HttpError(404, 'payment_method_not_found', 'Moyen de paiement introuvable pour une recharge')
-    return [201, await moveBalance(db, { kind: 'top_up', cardId: id, amountCents, employeeId, storeId, methodId, clientId })] as const
+    const shiftId = await sellingShift(db, storeId, employeeId)
+    return [201, await moveBalance(db, { kind: 'top_up', cardId: id, amountCents, employeeId, storeId, shiftId, methodId, clientId })] as const
   })
   res.status(status).json({ id, balanceCents })
 })
@@ -134,8 +136,8 @@ storeCardsRouter.post('/store-cards/:id/top-ups/:topUpId/cancel', requireRole('m
   const topUpId = z.coerce.number().int().positive().parse(req.params.topUpId)
   const { reason } = reasonBody.parse(req.body)
   const balanceCents = await withTransaction(async (db) => {
-    const { rows } = await db.query<{ amount_cents: number }>(
-      `SELECT m.amount_cents FROM store_card_movements m JOIN store_cards c ON c.id = m.card_id
+    const { rows } = await db.query<{ amount_cents: number; shift_id: number | null }>(
+      `SELECT m.amount_cents, m.shift_id FROM store_card_movements m JOIN store_cards c ON c.id = m.card_id
        WHERE m.id = $1 AND m.kind = 'top_up' AND c.id = $2 AND c.business_id = $3`,
       [topUpId, id, businessId],
     )
@@ -146,6 +148,7 @@ storeCardsRouter.post('/store-cards/:id/top-ups/:topUpId/cancel', requireRole('m
       amountCents: -rows[0].amount_cents,
       employeeId,
       storeId,
+      shiftId: await returningShift(db, storeId, employeeId, rows[0].shift_id),
       reversesId: topUpId,
       reason,
     })

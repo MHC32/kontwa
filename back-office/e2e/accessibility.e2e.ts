@@ -6,6 +6,7 @@ const SCREENS = [
   '/',
   '/tickets',
   '/tickets/1',
+  '/caisses',
   '/rapports',
   '/rapports?by=employee&store=all&period=custom',
   '/articles',

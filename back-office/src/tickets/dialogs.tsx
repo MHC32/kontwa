@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { formatHtg, formatQuantity, lineTotalCents } from '../lib/format'
+import { formatHtg, formatQuantity, refundLineCents } from '../lib/format'
 import { toast } from '../lib/toast'
 import { linkClass } from '../ui/Button'
 import { Field, fieldClass } from '../ui/fields'
@@ -70,7 +70,7 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
     ({ line, quantity }) => quantity >= 0 && quantity <= line.refundable && (line.soldBy === 'weight' || Number.isInteger(quantity)),
   )
   const items = chosen.filter((c) => c.quantity > 0)
-  const total = items.reduce((sum, { line, quantity }) => sum + lineTotalCents(line.unitPriceCents, quantity), 0)
+  const total = items.reduce((sum, { line, quantity }) => sum + refundLineCents(line, quantity), 0)
   const toCard = Math.min(total, ticket.cardRefundableCents)
   const byHand = total - toCard
   const askMethod = toCard === 0 || byHand > 0
@@ -98,7 +98,7 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
       onClose={onClose}
     >
       <div className="mt-2 flex items-center justify-between gap-3">
-        <p className="text-muted">Ce que le client rapporte.</p>
+        <p className="text-muted">Ce que le client rapporte.{ticket.discount && ' La remise est déjà déduite.'}</p>
         <button
           type="button"
           onClick={() => setQuantities(Object.fromEntries(lines.map((l) => [l.productId, String(l.refundable)])))}

@@ -52,7 +52,7 @@ function Paper({ ticket: t }: { ticket: Ticket }) {
           <div key={item.productId}>
             <p className="flex justify-between gap-4">
               <span className="min-w-0">{weight ? item.name : `${quantity} × ${item.name}`}</span>
-              <span>{formatAmount(item.lineTotalCents)}</span>
+              <span>{formatAmount(item.lineTotalCents + (t.discount ? item.discountCents : 0))}</span>
             </p>
             {weight && (
               <p className="text-[.84em] text-paper-muted">
@@ -64,6 +64,7 @@ function Paper({ ticket: t }: { ticket: Ticket }) {
       })}
       <ReceiptRule />
       <dl>
+        {t.discount && <ReceiptLine label={t.discount.name} value={formatAmount(-t.discount.cents)} />}
         <ReceiptLine label={t.kind === 'refund' ? 'Rendu' : 'Total'} value={formatAmount(t.totalCents)} kind="due" />
         {t.roundingCents !== 0 && (
           <ReceiptLine label="Arrondi" value={`${t.roundingCents > 0 ? '+' : '−'}${formatAmount(Math.abs(t.roundingCents))}`} />

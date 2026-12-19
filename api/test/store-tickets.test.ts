@@ -157,7 +157,17 @@ describe('ticket detail', () => {
     expect(res.status).toBe(200)
     expect(res.body).toMatchObject({ code, totalCents: 150_000, refundedCents: 75_000, employeeName: 'Vendeur Démo', cancelledAt: null })
     expect(res.body.items).toEqual([
-      { productId: 1, name: 'Riz 5 lb', quantity: 2, unitPriceCents: 75_000, lineTotalCents: 150_000, soldBy: 'unit', refundable: 1 },
+      {
+        productId: 1,
+        name: 'Riz 5 lb',
+        quantity: 2,
+        unitPriceCents: 75_000,
+        lineTotalCents: 150_000,
+        discountCents: 0,
+        soldBy: 'unit',
+        refundable: 1,
+        refundedCents: 75_000,
+      },
     ])
     expect(res.body.payments).toMatchObject([{ name: 'Espèces', amountCents: 150_000, tenderedCents: 150_000, changeCents: 0 }])
     expect(res.body.refunds).toMatchObject([{ id: refundTicket.id, totalCents: 75_000 }])

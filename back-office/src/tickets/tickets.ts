@@ -33,13 +33,16 @@ export type TicketItem = {
   name: string
   quantity: number
   unitPriceCents: number
-  lineTotalCents: number
+  lineTotalCents: number // what was paid, its share of the discount taken away
+  discountCents: number
+  refundedCents: number
   soldBy: 'unit' | 'weight'
   refundable: number
 }
 
 export type Ticket = Omit<TicketRow, 'methods' | 'items' | 'day'> & {
   roundingCents: number
+  discount: { name: string; cents: number } | null
   cardRefundableCents: number // goes back to the store card before anything else
   cancelledAt: string | null
   cancelReason: string | null
@@ -81,7 +84,7 @@ function useTicketAction<T, R = unknown>(id: number, action: 'cancel' | 'refund'
     mutationFn: (body: T) => api<R>(`/tickets/${id}/${action}`, { method: 'POST', body }),
     onSuccess: () =>
       Promise.all(
-        ['ticket', 'tickets', 'summary', 'team-sales', 'items', 'item', 'stock', 'cards', 'card'].map((key) =>
+        ['ticket', 'tickets', 'summary', 'team-sales', 'items', 'item', 'stock', 'cards', 'card', 'shifts', 'reports'].map((key) =>
           queryClient.invalidateQueries({ queryKey: [key] }),
         ),
       ),
