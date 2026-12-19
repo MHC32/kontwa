@@ -36,6 +36,7 @@ function Paper({ ticket: t }: { ticket: Ticket }) {
         <ReceiptLine label="Ticket" value={t.code} kind="small" />
         <ReceiptLine label={formatDate(t.createdAt)} value={formatTime(t.createdAt)} kind="small" />
         <ReceiptLine label="Servi par" value={t.employeeName} kind="small" />
+        {t.customer && <ReceiptLine label="Client" value={t.customer.name} kind="small" />}
       </dl>
       <ReceiptRule />
       {t.refundOf && (

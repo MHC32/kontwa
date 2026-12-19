@@ -20,6 +20,10 @@ const SCREENS = [
   '/fournisseurs/commandes/nouveau',
   '/fournisseurs/carnet',
   '/fournisseurs/carnet/1',
+  '/clients',
+  '/clients/1',
+  '/clients/2',
+  '/clients/nouveau',
   '/cartes',
   '/cartes/nouvelle',
   '/cartes/encaisser',
@@ -30,7 +34,7 @@ const SCREENS = [
 
 for (const colorScheme of ['light', 'dark'] as const) {
   test(`every screen meets WCAG AA and fits the width, ${colorScheme}`, async ({ page }) => {
-    test.slow()
+    test.setTimeout(300_000) // dozens of screens, each read whole
     await page.emulateMedia({ colorScheme })
     await enterDemo(page)
     for (const screen of SCREENS) {

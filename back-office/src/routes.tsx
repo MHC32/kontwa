@@ -2,6 +2,7 @@ import { Navigate } from 'react-router'
 import { useMe } from './auth/session'
 import { CardsPage } from './cards/CardsPage'
 import { ItemsPage } from './catalog/ItemsPage'
+import { CustomersPage } from './customers/CustomersPage'
 import { DashboardPage } from './dashboard/DashboardPage'
 import { EmployeesPage } from './employees/EmployeesPage'
 import { AppShell } from './layout/AppShell'
@@ -38,6 +39,7 @@ export const routes = [
       { path: 'articles/:id?', element: <ItemsPage /> },
       { path: 'stock/:section?/:id?', element: <StockPage /> },
       { path: 'fournisseurs/:section?/:id?', element: <PurchasesPage /> },
+      { path: 'clients/:id?', element: <CustomersPage /> },
       { path: 'cartes/:id?', element: <CardsPage /> },
       { path: 'employes/:id?', element: <EmployeesPage /> },
       { path: 'magasins', element: <StoresPage /> },

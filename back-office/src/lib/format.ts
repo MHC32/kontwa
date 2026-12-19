@@ -15,6 +15,9 @@ export const formatWhole = (cents: number) => wide(whole.format(cents / 100))
 /** "1 article", "2 articles". */
 export const plural = (count: number, word: string) => `${wide(whole.format(count))} ${word}${count > 1 ? 's' : ''}`
 
+/** "+50937001234" → "+509 3700 1234". Foreign numbers stay as they are. */
+export const formatPhone = (phone: string) => phone.replace(/^(\+509)(\d{4})(\d{4})$/, '$1\u00a0$2\u00a0$3')
+
 /** Initials for an avatar: "Patronne Démo" → "PD". */
 export const initials = (fullName: string) =>
   fullName

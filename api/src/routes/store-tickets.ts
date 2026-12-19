@@ -114,6 +114,7 @@ storeTicketsRouter.get('/tickets/:id', requireRole('manager'), async (req, res) 
   const { rows } = await pool.query(
     `SELECT t.id, t.code, t.kind, t.status, t.created_at AS "createdAt", t.total_cents AS "totalCents", t.rounding_cents AS "roundingCents",
             CASE WHEN t.discount_cents > 0 THEN json_build_object('name', t.discount_name, 'cents', t.discount_cents) END AS discount,
+            (SELECT json_build_object('id', cu.id, 'name', cu.full_name) FROM customers cu WHERE cu.id = t.customer_id) AS customer,
             e.full_name AS "employeeName", ${REFUNDED} AS "refundedCents",
             t.cancelled_at AS "cancelledAt", t.cancel_reason AS "cancelReason", c.full_name AS "cancelledByName",
             (SELECT json_build_object('id', s.id, 'code', s.code) FROM tickets s WHERE s.id = t.refund_of) AS "refundOf",

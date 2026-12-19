@@ -1,0 +1,85 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createMemoryRouter, RouterProvider } from 'react-router'
+import { expect, it, vi } from 'vitest'
+import { routes } from '../routes'
+import { missing, type Progress } from './customers'
+
+const SHOP = { id: 1, name: 'Boutik', address: null, logoId: null }
+const ROW = {
+  id: 3,
+  number: 12,
+  fullName: 'Nadia Essai',
+  phone: '+50937001234',
+  cardId: null,
+  cardEarned: true,
+  saleCount: 4,
+  spentCents: 300_000,
+  lastSaleAt: '2026-12-19T12:00:00Z',
+}
+const TICKET = { kind: 'sale', status: 'completed', totalCents: 75_000, createdAt: ROW.lastSaleAt }
+const DETAIL = {
+  ...ROW,
+  note: null,
+  createdAt: ROW.lastSaleAt,
+  card: null,
+  tickets: [
+    { ...TICKET, id: 8, code: 'ICI', storeId: 1, storeName: 'Boutik' },
+    { ...TICKET, id: 9, code: 'LA-BAS', storeId: 2, storeName: 'Deuxième' },
+  ],
+  progress: { rule: 'purchases', earned: false, done: 4, target: 10, productName: null },
+}
+const reply = (body: unknown) => new Response(JSON.stringify(body))
+
+function setup(path: string) {
+  const sent: Array<{ call: string; body: unknown }> = []
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (init?.method && init.method !== 'GET') {
+      sent.push({ call: `${init.method} ${url}`, body: JSON.parse(String(init.body)) })
+      return reply({ id: 3 })
+    }
+    if (url === '/api/me') return reply({ id: 2, fullName: 'Rose', role: 'owner', email: null, store: SHOP, stores: [SHOP] })
+    if (url.startsWith('/api/customers?')) return reply({ customers: [ROW], total: 1, counts: { all: 1, with: 0, without: 1, waiting: 1 } })
+    if (url === '/api/customers/3') return reply(DETAIL)
+    return reply({ design: 'soley', rule: 'purchases', pinFromCents: 0, pinlessMaxCents: 0 })
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={createMemoryRouter(routes, { initialEntries: [path] })} />
+    </QueryClientProvider>,
+  )
+  return { sent, user: userEvent.setup() }
+}
+
+it('says who has a card to receive, and adds a customer', async () => {
+  const { sent, user } = setup('/clients')
+  expect(await screen.findByText(/1 client a gagné une carte/)).toBeInTheDocument()
+  await user.click(screen.getByRole('link', { name: 'Nouveau client' }))
+  await user.type(screen.getByLabelText('Nom'), 'Nadia Essai')
+  await user.type(screen.getByLabelText(/Téléphone/), '3700 1234')
+  await user.click(screen.getByRole('button', { name: 'Ajouter' }))
+  expect(sent).toEqual([{ call: 'POST /api/customers', body: { fullName: 'Nadia Essai', phone: '3700 1234', note: '' } }])
+  expect(await screen.findByRole('dialog', { name: 'Nadia Essai' })).toBeInTheDocument()
+})
+
+it('shows how far the card is, and offers one only with a reason', async () => {
+  const { sent, user } = setup('/clients/3')
+  expect(await screen.findByText('Encore 6 achats avant la carte.')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'ICI' })).toHaveAttribute('href', '/tickets/8')
+  expect(screen.queryByRole('link', { name: 'LA-BAS' })).not.toBeInTheDocument() // another shop's ticket
+  await user.click(screen.getByRole('button', { name: 'Offrir une carte quand même' }))
+  await user.type(screen.getByLabelText(/PIN de la carte/), '4321')
+  await user.click(screen.getByRole('button', { name: 'Créer la carte' }))
+  expect(sent).toEqual([])
+  await user.type(screen.getByLabelText(/Pourquoi offrir/), 'Fidèle')
+  await user.click(screen.getByRole('button', { name: 'Créer la carte' }))
+  expect(sent).toEqual([{ call: 'POST /api/store-cards', body: { customerId: 3, pin: '4321', offeredReason: 'Fidèle' } }])
+})
+
+it('counts what is missing in the words of each rule', () => {
+  const at = (change: Partial<Progress>) => missing({ rule: 'amount', earned: false, done: 0, target: null, productName: null, ...change })
+  expect(at({ done: 75_000, target: 150_000 })).toMatch(/Encore 750,00.HTG d’achats/)
+  expect(at({ rule: 'purchases', done: 9, target: 10 })).toBe('Encore 1 achat avant la carte.')
+  expect(at({ rule: 'sold', productName: 'Carte' })).toBe('La carte s’achète à la caisse : Carte.')
+})

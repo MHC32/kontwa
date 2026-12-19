@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../lib/api'
 
-export type Cut = 'item' | 'category' | 'employee' | 'store' | 'day' | 'hour' | 'payment'
+export type Cut = 'item' | 'category' | 'employee' | 'customer' | 'store' | 'day' | 'hour' | 'payment'
 export type Figures = {
   saleCount: number
   netCents: number

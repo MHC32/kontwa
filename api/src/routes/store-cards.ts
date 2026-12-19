@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { authOf, requireRole } from '../auth.js'
+import { cardProgress, createCustomer, customerConflict, customerName, customerPhone } from '../customers.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 import {
@@ -18,11 +19,21 @@ import { returningShift, sellingShift } from '../shift.js'
 
 export const storeCardsRouter = Router()
 
-const COLUMNS = `id, holder_name AS "holderName", card_number AS "cardNumber", customer_number AS "customerNumber", design,
-  balance_cents AS "balanceCents", status, created_at AS "createdAt"`
+const SELECT_CARD = `SELECT k.id, k.customer_id AS "customerId", c.full_name AS "holderName", k.card_number AS "cardNumber", c.number AS "customerNumber",
+  k.design, k.balance_cents AS "balanceCents", k.status, k.created_at AS "createdAt"
+  FROM store_cards k JOIN customers c ON c.id = k.customer_id`
 const idOf = (params: Record<string, unknown>) => z.coerce.number().int().positive().parse(params.id)
 
-const createBody = z.object({ holderName: z.string().trim().min(1).max(60), design: cardDesignSchema.optional() })
+// For a customer already known, or a new one written down at the same time.
+const createBody = z
+  .object({
+    customerId: z.number().int().positive().optional(),
+    holderName: customerName.optional(),
+    phone: customerPhone,
+    design: cardDesignSchema.optional(),
+    offeredReason: z.string().trim().min(1).max(200).optional(), // gives a card the customer has not earned
+  })
+  .refine((b) => (b.customerId === undefined) !== (b.holderName === undefined), 'customerId or holderName')
 const reasonBody = z.object({ reason: z.string().trim().min(1).max(200) })
 const topUpBody = z.object({
   clientId: z.uuid(),
@@ -34,10 +45,7 @@ const topUpBody = z.object({
 storeCardsRouter.post('/store-cards/lookup', async (req, res) => {
   const { businessId } = authOf(res.locals)
   const { token } = z.object({ token: cardTokenSchema }).parse(req.body)
-  const { rows } = await pool.query(`SELECT ${COLUMNS} FROM store_cards WHERE business_id = $1 AND token_hash = $2`, [
-    businessId,
-    hashCardToken(token),
-  ])
+  const { rows } = await pool.query(`${SELECT_CARD} WHERE k.business_id = $1 AND k.token_hash = $2`, [businessId, hashCardToken(token)])
   if (!rows[0]) throw cardNotFound()
   res.json(rows[0])
 })
@@ -46,7 +54,7 @@ storeCardsRouter.post('/store-cards/lookup', async (req, res) => {
 storeCardsRouter.get('/store-cards', requireRole('manager'), async (_req, res) => {
   const { businessId } = authOf(res.locals)
   const [cards, totals] = await Promise.all([
-    pool.query(`SELECT ${COLUMNS} FROM store_cards WHERE business_id = $1 ORDER BY id DESC LIMIT 200`, [businessId]),
+    pool.query(`${SELECT_CARD} WHERE k.business_id = $1 ORDER BY k.id DESC LIMIT 200`, [businessId]),
     // Every card, blocked ones included: what is on them still belongs to the customers.
     pool.query<{ owed: string }>('SELECT coalesce(sum(balance_cents), 0) AS owed FROM store_cards WHERE business_id = $1', [businessId]),
   ])
@@ -55,7 +63,7 @@ storeCardsRouter.get('/store-cards', requireRole('manager'), async (_req, res) =
 
 storeCardsRouter.get('/store-cards/:id', requireRole('manager'), async (req, res) => {
   const id = idOf(req.params)
-  const { rows } = await pool.query(`SELECT ${COLUMNS} FROM store_cards WHERE id = $1 AND business_id = $2`, [id, authOf(res.locals).businessId])
+  const { rows } = await pool.query(`${SELECT_CARD} WHERE k.id = $1 AND k.business_id = $2`, [id, authOf(res.locals).businessId])
   if (!rows[0]) throw cardNotFound()
   const { rows: movements } = await pool.query(
     `SELECT m.id, m.kind, m.amount_cents AS "amountCents", m.balance_after_cents AS "balanceAfterCents", m.created_at AS "createdAt",
@@ -76,22 +84,30 @@ storeCardsRouter.get('/store-cards/:id', requireRole('manager'), async (req, res
 // The code is returned once, to be written on the chip; afterwards only its hash exists.
 storeCardsRouter.post('/store-cards', requireRole('manager'), async (req, res) => {
   const { businessId, employeeId } = authOf(res.locals)
-  const { holderName, design } = createBody.parse(req.body)
+  const { customerId, holderName, phone, design, offeredReason } = createBody.parse(req.body)
   const pin = parseNewPin(req.body)
   const token = newCardToken()
   const tokenHash = hashCardToken(token)
   const card = await withTransaction(async (db) => {
-    // Two cards created at the same moment wait for each other here, so they never take the same customer number.
-    await db.query('SELECT 1 FROM businesses WHERE id = $1 FOR NO KEY UPDATE', [businessId])
+    const customer =
+      holderName === undefined ? customerId! : await createCustomer(db, { businessId, employeeId, fullName: holderName, phone: phone ?? null })
+    const { earned } = await cardProgress(db, businessId, customer)
+    if (!earned && !offeredReason) throw new HttpError(409, 'card_not_earned', 'Ce client n’a pas encore droit à une carte')
     const { rows } = await db.query<{ id: number }>(
-      `INSERT INTO store_cards (business_id, token_hash, holder_name, pin_hmac, design, customer_number)
-       VALUES ($1, $2, $3, $4, coalesce($5, (SELECT card_design FROM businesses WHERE id = $1)),
-               (SELECT coalesce(max(customer_number), 0) + 1 FROM store_cards WHERE business_id = $1)) RETURNING ${COLUMNS}`,
-      [businessId, tokenHash, holderName, cardPinHmac(tokenHash, pin), design ?? null],
+      `INSERT INTO store_cards (business_id, token_hash, customer_id, pin_hmac, design)
+       VALUES ($1, $2, $3, $4, coalesce($5, (SELECT card_design FROM businesses WHERE id = $1))) RETURNING id`,
+      [businessId, tokenHash, customer, cardPinHmac(tokenHash, pin), design ?? null],
     )
-    await db.query(`INSERT INTO store_card_events (card_id, kind, employee_id) VALUES ($1, 'created', $2)`, [rows[0]!.id, employeeId])
-    return rows[0]
+    const id = rows[0]!.id
+    await db.query(`INSERT INTO store_card_events (card_id, kind, employee_id, reason) VALUES ($1, 'created', $2, $3)`, [
+      id,
+      employeeId,
+      earned ? null : `Offerte : ${offeredReason}`.slice(0, 200),
+    ])
+    return (await db.query(`${SELECT_CARD} WHERE k.id = $1`, [id])).rows[0]
   })
+    .catch(wordConflict({ store_cards_one_per_customer_key: ['customer_has_card', 'Ce client a déjà une carte'] }))
+    .catch(customerConflict)
   res.status(201).json({ ...card, token })
 })
 
@@ -167,14 +183,10 @@ const changeCard = (
   values: unknown[],
 ) =>
   withTransaction(async (db) => {
-    const { rows } = await db.query(`UPDATE store_cards SET ${set} WHERE id = $1 AND business_id = $2 RETURNING ${COLUMNS}`, [
-      id,
-      businessId,
-      ...values,
-    ])
+    const { rows } = await db.query(`UPDATE store_cards SET ${set} WHERE id = $1 AND business_id = $2 RETURNING id`, [id, businessId, ...values])
     if (!rows[0]) throw cardNotFound()
     await db.query('INSERT INTO store_card_events (card_id, kind, employee_id, reason) VALUES ($1, $2, $3, $4)', [id, kind, employeeId, reason])
-    return rows[0]
+    return (await db.query(`${SELECT_CARD} WHERE k.id = $1`, [id])).rows[0]
   })
 
 storeCardsRouter.post('/store-cards/:id/block', requireRole('manager'), async (req, res) => {

@@ -1,10 +1,11 @@
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
+import type { CustomerDetail } from '../customers/customers'
 import { PIN_INPUT } from '../employees/AccessDialogs'
 import { formatAmount, formatDateTime, formatHtg } from '../lib/format'
 import { toast } from '../lib/toast'
-import { useCardRules } from '../settings/settings'
+import { useCardRule, useCardRules } from '../settings/settings'
 import { Button, linkClass } from '../ui/Button'
 import { Field, fieldClass } from '../ui/fields'
 import { Alert, Loading } from '../ui/messages'
@@ -16,18 +17,28 @@ import { BlockDialog, CancelTopUpDialog, ReplaceDialog, TopUpDialog } from './di
 import { PlasticCard } from './PlasticCard'
 import { ReadCard, WriteCard } from './TapZone'
 
-export function NewCardSheet({ onClose }: { onClose: () => void }) {
-  const [holderName, setHolderName] = useState('')
+/** For a customer already known, or a new one written down at the same time. */
+export function NewCardSheet({ customer, onClose }: { customer?: CustomerDetail; onClose: () => void }) {
+  const [name, setName] = useState('')
+  const [phone, setPhone] = useState('')
+  const [reason, setReason] = useState('')
   const [pin, setPin] = useState('')
   const [chosen, setChosen] = useState<DesignId>() // none: the API prints the store's own
   const rules = useCardRules()
   const design = chosen ?? rules.data?.design ?? DEFAULT_DESIGN
   const create = useCreateCard()
+  const rule = useCardRule().data?.rule
+  // A new customer has bought nothing yet, so only a free card is theirs by right.
+  const gift = customer ? !customer.progress.earned : rule !== undefined && rule !== 'free'
+  const who = customer ? { customerId: customer.id } : { holderName: name.trim(), ...(phone.trim() && { phone: phone.trim() }) }
+  const holderName = customer?.fullName ?? name
   if (create.data) return <WriteSheet chip={create.data} onClose={onClose} />
   return (
     <Sheet title="Nouvelle carte" onClose={onClose} top={<p className="mt-1 text-on-soft">Une carte vide, à recharger ensuite.</p>}>
       <SheetForm
-        onSubmit={() => !create.isPending && create.mutate({ holderName: holderName.trim(), pin, design: chosen })}
+        onSubmit={() =>
+          !create.isPending && create.mutate({ ...who, pin, ...(chosen && { design: chosen }), ...(gift && { offeredReason: reason.trim() }) })
+        }
         footer={
           <Button type="submit" variant="main" pending={create.isPending} className="flex-1">
             Créer la carte
@@ -36,11 +47,29 @@ export function NewCardSheet({ onClose }: { onClose: () => void }) {
       >
         {create.error && <Alert>{create.error.message}</Alert>}
         <PlasticCard
-          card={{ holderName: holderName || 'Nom du client', cardNumber: '9509••••••••', customerNumber: null, design, status: 'active' }}
+          card={{
+            holderName: holderName || 'Nom du client',
+            cardNumber: '9509••••••••',
+            customerNumber: customer?.number ?? null,
+            design,
+            status: 'active',
+          }}
         />
-        <Field label="Nom du client">
-          <input required maxLength={60} value={holderName} onChange={(e) => setHolderName(e.target.value)} className={fieldClass} />
-        </Field>
+        {!customer && (
+          <>
+            <Field label="Nom du client">
+              <input required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} className={fieldClass} />
+            </Field>
+            <Field label="Téléphone (facultatif)" hint="Déjà client ? Ouvrez plutôt sa fiche dans « Clients ».">
+              <input type="tel" maxLength={30} value={phone} onChange={(e) => setPhone(e.target.value)} className={fieldClass} />
+            </Field>
+          </>
+        )}
+        {gift && (
+          <Field label="Pourquoi offrir cette carte ?" hint="Le client ne l’a pas encore gagnée. Le motif reste dans la vie de la carte.">
+            <input required maxLength={150} value={reason} onChange={(e) => setReason(e.target.value)} className={fieldClass} />
+          </Field>
+        )}
         <Field label="PIN de la carte (4 chiffres)" hint="Choisi par le client. Demandé pour les gros montants.">
           <input {...PIN_INPUT} required value={pin} onChange={(e) => setPin(e.target.value)} className={fieldClass} />
         </Field>
@@ -102,6 +131,9 @@ export function CardSheet({ id, onClose }: { id: string; onClose: () => void }) 
     <Sheet title={card.data.holderName} onClose={onClose}>
       <div className="flex flex-col gap-6 px-7 py-6">
         <PlasticCard card={card.data} />
+        <Link to={`/clients/${card.data.customerId}`} className={`self-start ${linkClass}`}>
+          Voir la fiche du client
+        </Link>
         <p>
           <span className="block text-muted">Solde</span>
           <strong className="font-display text-[2rem] tabular-nums leading-tight">{formatHtg(card.data.balanceCents)}</strong>
@@ -208,7 +240,7 @@ const EventLine = ({ event: e }: { event: CardEvent }) => (
     <span className="text-muted text-sm">
       {formatDateTime(e.createdAt)}
       {e.employeeName && `, ${e.employeeName}`}
-      {e.reason && <span className="block">Motif : {e.reason}</span>}
+      {e.reason && <span className="block">{e.kind === 'created' ? e.reason : `Motif : ${e.reason}`}</span>}
     </span>
   </li>
 )

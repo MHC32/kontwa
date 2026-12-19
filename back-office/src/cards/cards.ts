@@ -4,6 +4,7 @@ import type { DesignId } from './designs'
 
 export type StoreCard = {
   id: number
+  customerId: number
   holderName: string
   cardNumber: string // printed on the card; it cannot pay, only the code on the chip can
   customerNumber: number
@@ -46,12 +47,15 @@ function useCardChange<T, R>(call: (input: T) => Promise<R>, alsoStale: string[]
   return useMutation({
     mutationFn: call,
     // Also after an error: if only the answer was lost, the screen shows what was really saved.
-    onSettled: () => Promise.all(['cards', 'card', ...alsoStale].map((key) => queryClient.invalidateQueries({ queryKey: [key] }))),
+    onSettled: () =>
+      Promise.all(['cards', 'card', 'customers', 'customer', ...alsoStale].map((key) => queryClient.invalidateQueries({ queryKey: [key] }))),
   })
 }
 
 export const useCreateCard = () =>
-  useCardChange((body: { holderName: string; pin: string; design?: DesignId }) => api<NewChip>('/store-cards', { method: 'POST', body }))
+  useCardChange((body: { customerId?: number; holderName?: string; phone?: string; pin: string; design?: DesignId; offeredReason?: string }) =>
+    api<NewChip>('/store-cards', { method: 'POST', body }),
+  )
 
 export const useTopUp = (id: number) =>
   useCardChange((body: { clientId: string; amountCents: number; methodId: number }) =>

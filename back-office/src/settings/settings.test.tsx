@@ -22,6 +22,8 @@ function setup(change: () => Response = () => reply({})) {
     }
     if (url === '/api/settings/receipt') return reply({ footer })
     if (url === '/api/settings/cards') return reply({ design: 'soley', pinFromCents: 100_000, pinlessMaxCents: 200_000 })
+    if (url === '/api/settings/card-rule')
+      return reply({ rule: 'free', productId: null, productName: null, purchases: null, minCents: 0, amountCents: null })
     if (url === '/api/store/payment-methods') return reply({ paymentMethods: METHODS })
     if (url === '/api/discounts') return reply({ discounts: [{ id: 1, name: 'Bon client', kind: 'percent', value: 1250, restricted: true }] })
     if (url === '/api/settings/shifts') return reply({ required: false })

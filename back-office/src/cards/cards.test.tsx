@@ -9,6 +9,7 @@ import { pocketCards, putInPocket } from './reader'
 
 const CARD: StoreCard = {
   id: 7,
+  customerId: 3,
   holderName: 'Nadia Essai',
   cardNumber: '950948217730',
   customerNumber: 12,
@@ -32,12 +33,13 @@ const TOP_UP = {
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const refusal = (status: number, code: string, message: string) => reply({ error: { code, message } }, status)
 
-function setup(path: string, change: (url: string, body: CardSale) => Response = () => reply({})) {
+function setup(path: string, change: (url: string, body: CardSale) => Response = () => reply({}), rule = 'free') {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== 'GET') return change(url, init.body ? JSON.parse(String(init.body)) : undefined)
     if (url === '/api/me')
       return reply({ id: 1, fullName: 'Moi', role: 'owner', store: { id: 1, name: 'Boutik', address: null, logoId: null }, stores: [] })
     if (url === '/api/settings/cards') return reply({ design: 'taptap', pinFromCents: 100_000, pinlessMaxCents: 200_000 })
+    if (url === '/api/settings/card-rule') return reply({ rule, productId: null, productName: null, purchases: 5, minCents: 0, amountCents: null })
     if (url === '/api/store-cards') return reply({ cards: [CARD, { ...CARD, id: 8, holderName: 'Perdue', status: 'blocked' }], owedCents: 400_000 })
     if (url === '/api/store-cards/7')
       return reply({
@@ -96,6 +98,19 @@ it('creates a card, then writes its code on a simulated chip', async () => {
   await user.click(await screen.findByRole('button', { name: 'Poser une carte vierge' }))
   expect(changes()).toEqual([{ url: '/api/store-cards', body: { holderName: 'Nadia Essai', pin: '4321', design: 'lanme' } }])
   expect(pocketCards()).toEqual([{ token: 'code-de-la-puce', label: 'Nadia Essai' }])
+})
+
+it('asks why, when the rule of the shop says the customer has not earned a card', async () => {
+  const { user, changes } = setup('/cartes/nouvelle', () => reply({ ...CARD, token: 'x' }, 201), 'purchases')
+  await user.type(await screen.findByLabelText('Nom du client'), 'Nadia Essai')
+  await user.type(screen.getByLabelText(/Téléphone/), '3700 1234')
+  await user.type(screen.getByLabelText(/PIN de la carte/), '4321')
+  await user.type(await screen.findByLabelText(/Pourquoi offrir/), 'Ouverture')
+  await user.click(screen.getByRole('button', { name: 'Créer la carte' }))
+  await screen.findByRole('button', { name: 'Poser une carte vierge' })
+  expect(changes()).toEqual([
+    { url: '/api/store-cards', body: { holderName: 'Nadia Essai', phone: '3700 1234', pin: '4321', offeredReason: 'Ouverture' } },
+  ])
 })
 
 it('tops up in cash, never with mobile money or another card', async () => {

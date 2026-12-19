@@ -67,7 +67,7 @@ it('cuts the same sales by item, with the refund taken away and the profit', asy
 })
 
 it('gives the same total whichever way it is cut, for one shop or all of them', async () => {
-  for (const by of ['item', 'category', 'employee', 'store', 'day', 'hour', 'payment']) {
+  for (const by of ['item', 'category', 'employee', 'customer', 'store', 'day', 'hour', 'payment']) {
     for (const [store, expected] of [
       [undefined, 165_000],
       [second, 75_000],

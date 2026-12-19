@@ -6,6 +6,7 @@ import { config } from './config.js'
 import { errorHandler } from './http.js'
 import { intentsRouter, providerRouter } from './payments/mobile.js'
 import { catalogRouter } from './routes/catalog.js'
+import { customersRouter } from './routes/customers.js'
 import { discountsRouter } from './routes/discounts.js'
 import { employeesRouter } from './routes/employees.js'
 import { imagesRouter, publicImagesRouter } from './routes/images.js'
@@ -49,6 +50,7 @@ export function createApp() {
     ticketsRouter,
     storeTicketsRouter,
     storeCardsRouter,
+    customersRouter,
     reportsRouter,
     salesReportsRouter,
     intentsRouter,

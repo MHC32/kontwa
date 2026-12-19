@@ -140,6 +140,10 @@ describe('migrate', () => {
     expect(await all('SELECT m.store_id, c.business_id FROM store_card_movements m JOIN store_cards c ON c.id = m.card_id')).toEqual([
       { store_id: 3, business_id: 3 },
     ])
+    // 0025: the name written on the card became a customer.
+    expect(await all('SELECT c.business_id, c.number, c.full_name FROM store_cards k JOIN customers c ON c.id = k.customer_id')).toEqual([
+      { business_id: 3, number: 1, full_name: 'Cliente' },
+    ])
     // The next business gets a free number, and the history of cards is locked again.
     expect(
       await all('SELECT store_id, quantity::float AS q, stock_after::float AS after, reason, employee_id FROM stock_movements ORDER BY store_id'),

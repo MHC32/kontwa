@@ -15,14 +15,24 @@ const CUTS = {
   item: { key: 'l.product_id', name: 'p.name', sort: '"netCents" DESC, name' },
   category: { key: 'p.category_id', name: `coalesce(c.name, 'Sans catégorie')`, sort: '"netCents" DESC, name' },
   employee: { key: 'l.employee_id', name: 'e.full_name', sort: '"netCents" DESC, name' },
+  customer: { key: 'l.customer_id', name: `coalesce(cu.full_name, 'Sans client')`, sort: '"netCents" DESC, name' },
   store: { key: 'l.store_id', name: 'st.name', sort: '"netCents" DESC, name' },
   day: { key: 'l.day', name: 'l.day', sort: 'key DESC' },
   hour: { key: 'l.hour', name: 'l.hour', sort: 'key' },
 } as const
-const TITLES = { item: 'Article', category: 'Catégorie', employee: 'Vendeur', store: 'Magasin', day: 'Jour', hour: 'Heure', payment: 'Paiement' }
+const TITLES = {
+  item: 'Article',
+  category: 'Catégorie',
+  employee: 'Vendeur',
+  customer: 'Client',
+  store: 'Magasin',
+  day: 'Jour',
+  hour: 'Heure',
+  payment: 'Paiement',
+}
 
 const reportQuery = z.object({
-  by: z.enum(['item', 'category', 'employee', 'store', 'day', 'hour', 'payment']),
+  by: z.enum(['item', 'category', 'employee', 'customer', 'store', 'day', 'hour', 'payment']),
   from: z.iso.date(),
   to: z.iso.date(),
   // Nothing: the open shop. Another shop, or all of them, among those this person works in.
@@ -48,7 +58,7 @@ async function storeIds(me: Auth, store: Query['store']): Promise<number[]> {
 // $1 = shops, $2 = from, $3 = to (days in Haiti, both included), $4 = time zone, $5 = seller or NULL.
 // A refund takes away from the person who made the sale, on the day it is paid back: the same rule as the commission.
 const TICKETS = `
-  SELECT t.id, t.kind, t.store_id, CASE WHEN t.kind = 'sale' THEN 1 ELSE -1 END AS sign, coalesce(s.employee_id, t.employee_id) AS employee_id,
+  SELECT t.id, t.kind, t.store_id, t.customer_id, CASE WHEN t.kind = 'sale' THEN 1 ELSE -1 END AS sign, coalesce(s.employee_id, t.employee_id) AS employee_id,
          to_char(t.created_at AT TIME ZONE $4, 'YYYY-MM-DD') AS day, to_char(t.created_at AT TIME ZONE $4, 'HH24') AS hour
   FROM tickets t LEFT JOIN tickets s ON s.id = t.refund_of
   WHERE t.store_id = ANY($1::int[]) AND t.status = 'completed'
@@ -98,7 +108,7 @@ async function cutRows(by: keyof typeof CUTS, params: unknown[]) {
      SELECT ${cut.key} AS key, ${cut.name} AS name, ${FIGURES}${by === 'item' ? ', p.sold_by AS "soldBy", p.photo_id AS "photoId"' : ''}
             ${by === 'employee' ? ', e.commission_rate::float AS rate' : ''}
      FROM l JOIN products p ON p.id = l.product_id LEFT JOIN categories c ON c.id = p.category_id
-     JOIN employees e ON e.id = l.employee_id JOIN stores st ON st.id = l.store_id
+     JOIN employees e ON e.id = l.employee_id JOIN stores st ON st.id = l.store_id LEFT JOIN customers cu ON cu.id = l.customer_id
      GROUP BY ${cut.key}, ${cut.name}${by === 'item' ? ', p.sold_by, p.photo_id' : by === 'employee' ? ', e.commission_rate' : ''}
      ORDER BY ${cut.sort}`,
     params,

@@ -3,6 +3,7 @@ import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
 import { type Auth, authOf, pinSchema, requireRole } from '../auth.js'
+import { customerNotFound, markEarned } from '../customers.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
 import { discountCents, lineTotalCents, type RoundingRule, refundLineCents, roundCash, spreadDiscount } from '../money.js'
@@ -47,6 +48,7 @@ const createBody = z.object({
     )
     .min(1)
     .refine((items) => new Set(items.map((i) => i.productId)).size === items.length, 'Duplicate product'),
+  customerId: z.number().int().positive().optional(), // otherwise the owner of the store card that pays
   discountId: z.number().int().positive().optional(), // ponytail: one discount per sale; a list if shops want to add them up
   payments: z
     .array(paymentInput)
@@ -83,6 +85,7 @@ type Ticket = {
   roundingCents: number
   changeCents: number
   discount: { id: number; name: string; cents: number } | null
+  customer: { id: number; name: string } | null
   items: Array<{ productId: number; quantity: number; name: string; unitPriceCents: number; discountCents: number; lineTotalCents: number }>
   payments: Array<{
     methodId: number
@@ -181,6 +184,7 @@ async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clie
             t.rounding_cents AS "roundingCents",
             (SELECT coalesce(sum(change_cents), 0)::int FROM payments WHERE ticket_id = t.id) AS "changeCents",
             CASE WHEN t.discount_id IS NOT NULL THEN json_build_object('id', t.discount_id, 'name', t.discount_name, 'cents', t.discount_cents) END AS discount,
+            (SELECT json_build_object('id', c.id, 'name', c.full_name) FROM customers c WHERE c.id = t.customer_id) AS customer,
             (SELECT json_agg(json_build_object('productId', product_id, 'quantity', quantity, 'name', name,
                                                'unitPriceCents', unit_price_cents, 'discountCents', discount_cents, 'lineTotalCents', line_total_cents) ORDER BY product_id)
              FROM ticket_items WHERE ticket_id = t.id) AS items,
@@ -216,6 +220,7 @@ function assertSameSale(ticket: Ticket, body: SaleBody): Ticket {
       .sort()
       .join(',')
   if (
+    (body.customerId !== undefined && body.customerId !== ticket.customer?.id) ||
     (ticket.discount?.id ?? null) !== (body.discountId ?? null) ||
     itemsKey(ticket.items) !== itemsKey(body.items) ||
     paid(ticket.payments) !== paid(body.payments)
@@ -302,6 +307,11 @@ ticketsRouter.post('/tickets', async (req, res) => {
         warnings.push({ productId: product.id, name: product.name, available: product.stock })
       }
     }
+    const customerId = body.customerId ?? tap?.customerId ?? null
+    if (body.customerId) {
+      const known = await db.query('SELECT 1 FROM customers WHERE id = $1 AND business_id = $2', [body.customerId, businessId])
+      if (!known.rowCount) throw customerNotFound()
+    }
     const discount = body.discountId ? await findDiscount(db, me, body.discountId) : null
     const offCents = discount ? discountCents(grossCents, discount) : 0
     if (offCents > 0 && offCents >= grossCents) throw new HttpError(422, 'discount_too_big', 'La remise dépasse le total de la vente')
@@ -339,9 +349,21 @@ ticketsRouter.post('/tickets', async (req, res) => {
     )
 
     const { rows } = await db.query<{ id: number }>(
-      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, shift_id, discount_id, discount_name, discount_cents)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-      [clientId, newCode(), storeId, employeeId, totalCents, roundingCents, shiftId, discount?.id ?? null, discount?.name ?? null, offCents],
+      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, shift_id, discount_id, discount_name, discount_cents, customer_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      [
+        clientId,
+        newCode(),
+        storeId,
+        employeeId,
+        totalCents,
+        roundingCents,
+        shiftId,
+        discount?.id ?? null,
+        discount?.name ?? null,
+        offCents,
+        customerId,
+      ],
     )
     const created = rows[0]!
     for (const p of paymentRows) {
@@ -364,8 +386,9 @@ ticketsRouter.post('/tickets', async (req, res) => {
       )
     }
     const ticket = (await findByClientId(db, storeId, clientId))!
-    // ponytail: warnings are only in the first answer; a replay returns the ticket without them.
-    return [201, warnings.length ? { ...ticket, warnings } : ticket] as const
+    const cardEarned = customerId !== null && (await markEarned(db, businessId, customerId)) > 0
+    // ponytail: these two are only in the first answer; a replay returns the ticket without them.
+    return [201, { ...ticket, ...(warnings.length && { warnings }), ...(cardEarned && { cardEarned }) }] as const
   }).catch(async (error) => {
     // Two copies sent at the same moment: both passed the check above, the UNIQUE constraint let one through.
     // Backstop for the lock above: the UNIQUE constraint never lets one mobile payment pay two tickets.
@@ -463,8 +486,8 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
 
   const [status, ticket] = await withTransaction(async (db) => {
     // Locking the sale makes two refunds of it wait for each other, so together they never exceed it.
-    const { rows } = await db.query<{ status: string; kind: string; shift_id: number | null }>(
-      'SELECT status, kind, shift_id FROM tickets WHERE id = $1 AND store_id = $2 FOR UPDATE',
+    const { rows } = await db.query<{ status: string; kind: string; shift_id: number | null; customer_id: number | null }>(
+      'SELECT status, kind, shift_id, customer_id FROM tickets WHERE id = $1 AND store_id = $2 FOR UPDATE',
       [saleId, storeId],
     )
     const sale = rows[0]
@@ -555,9 +578,9 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
 
     const shiftId = await returningShift(db, storeId, employeeId, sale.shift_id)
     const { rows: created } = await db.query<{ id: number }>(
-      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, kind, refund_of, shift_id)
-       VALUES ($1, $2, $3, $4, $5, $6, 'refund', $7, $8) RETURNING id`,
-      [body.clientId, newCode(), storeId, employeeId, totalCents, roundingCents, saleId, shiftId],
+      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, kind, refund_of, shift_id, customer_id)
+       VALUES ($1, $2, $3, $4, $5, $6, 'refund', $7, $8, $9) RETURNING id`,
+      [body.clientId, newCode(), storeId, employeeId, totalCents, roundingCents, saleId, shiftId, sale.customer_id],
     )
     const refundId = created[0]!.id
     for (const p of paidBack) {

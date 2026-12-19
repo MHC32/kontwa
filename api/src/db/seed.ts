@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import bcrypt from 'bcryptjs'
+import { markEarned } from '../customers.js'
 import { TIMEZONE } from '../period.js'
 import { pinHmac } from '../pin.js'
 import { setImage } from '../routes/images.js'
@@ -66,7 +67,7 @@ const PRODUCTS: SeedProduct[] = [
 
 export async function seed(): Promise<void> {
   await pool.query(
-    'TRUNCATE shift_movements, shifts, discounts, purchase_receipt_items, purchase_receipts, purchase_order_items, purchase_orders, suppliers, stock_movements, stock_transfer_items, stock_transfers, stock_count_items, stock_counts, store_card_events, store_card_movements, store_cards, images, sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employee_stores, store_products, employees, stores, businesses RESTART IDENTITY CASCADE',
+    'TRUNCATE shift_movements, shifts, discounts, purchase_receipt_items, purchase_receipts, purchase_order_items, purchase_orders, suppliers, stock_movements, stock_transfer_items, stock_transfers, stock_count_items, stock_counts, store_card_events, store_card_movements, store_cards, customers, images, sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employee_stores, store_products, employees, stores, businesses RESTART IDENTITY CASCADE',
   )
   const business = await pool.query<{ id: number }>(`INSERT INTO businesses (name) VALUES ('Boutik Solèy') RETURNING id`)
   const businessId = business.rows[0]!.id
@@ -222,12 +223,29 @@ export async function addDemoShifts(): Promise<void> {
   )
 }
 
+/** A few regulars, some of whom have earned a card by now. */
+export async function addDemoCustomers(): Promise<void> {
+  await pool.query(
+    `INSERT INTO customers (business_id, number, full_name, phone, note, created_by, created_at)
+     SELECT 1, n, name, phone, note, 1, now() - interval '35 days' FROM (VALUES
+       (1, 'Marie-Ange Lafleur', '+50937000201', 'Commande le riz pour son restaurant'), (2, 'Wilner Beauvoir', '+50937000202', NULL),
+       (3, 'Nadège Saint-Clair', '+50937000203', NULL), (4, 'Ti Jo', NULL, 'Paie toujours en espèces'),
+       (5, 'Roseline Duvivier', '+50937000205', NULL), (6, 'Frantz Delorme', '+50937000206', NULL)) c (n, name, phone, note)`,
+  )
+  // Some come far more often than others. A refund follows the sale it pays back.
+  await pool.query(`UPDATE tickets SET customer_id = (ARRAY[1, 1, 1, 2, 2, 3, 3, 4, 5, 6])[1 + id % 23] WHERE kind = 'sale'`)
+  await pool.query('UPDATE tickets r SET customer_id = s.customer_id FROM tickets s WHERE s.id = r.refund_of')
+  await pool.query(`UPDATE businesses SET card_rule = 'purchases', card_rule_purchases = 25, card_rule_min_cents = 25000 WHERE id = 1`)
+  await markEarned(pool, 1)
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   await seed()
   await addSecondStore()
   await addDemoPurchases()
   const tickets = await addDemoHistory()
   await addDemoShifts()
+  await addDemoCustomers()
   console.log(`Seeded with ${tickets} fictional tickets over 30 days. Owner: ${DEMO_OWNER_EMAIL}, seller: ${DEMO_EMAIL}, password ${DEMO_PASSWORD}`)
   await pool.end()
 }

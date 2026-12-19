@@ -20,6 +20,7 @@ const CUTS: Array<{ id: Cut; label: string; head: string }> = [
   { id: 'item', label: 'Articles', head: 'Article' },
   { id: 'category', label: 'Catégories', head: 'Catégorie' },
   { id: 'employee', label: 'Vendeurs', head: 'Vendeur' },
+  { id: 'customer', label: 'Clients', head: 'Client' },
   { id: 'payment', label: 'Paiements', head: 'Moyen de paiement' },
   { id: 'day', label: 'Jours', head: 'Jour' },
   { id: 'hour', label: 'Heures', head: 'Heure' },

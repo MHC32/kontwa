@@ -13,6 +13,7 @@ import { Alert, Loading } from '../ui/messages'
 import { PageHeader } from '../ui/PageHeader'
 import { StoreLogo } from '../ui/pictures'
 import { WithReceipt } from '../ui/WithReceipt'
+import { CardRuleForm } from './CardRuleForm'
 import { CardRulesForm } from './CardRulesForm'
 import { Discounts, ShiftRule } from './Discounts'
 import { MethodDialog, NewMethodDialog, RULES } from './MethodDialogs'
@@ -124,6 +125,10 @@ function Settings({ store, savedFooter }: { store: Store; savedFooter: string })
 
       <Setting title="Tiroir-caisse" help="Compter l’argent au début et à la fin.">
         <ShiftRule />
+      </Setting>
+
+      <Setting title="Gagner une carte" help="À qui vous donnez une carte du magasin.">
+        <CardRuleForm />
       </Setting>
 
       <Setting title="Cartes des clients" help="Leur style, et quand le client doit taper son PIN.">

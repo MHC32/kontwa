@@ -27,6 +27,7 @@ const TICKET: Ticket = {
   ...ROW,
   roundingCents: 0,
   discount: null,
+  customer: null,
   cancelledAt: null,
   cancelReason: null,
   cancelledByName: null,

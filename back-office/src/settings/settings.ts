@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { DesignId } from '../cards/designs'
+import type { CardRule } from '../customers/customers'
 import { api } from '../lib/api'
 import type { RoundingRule } from '../lib/format'
 import { type ImageChange, saveImage } from '../lib/image'
@@ -30,6 +31,20 @@ export const useSaveReceipt = () => useSettingsChange('receipt', (footer: string
 export type CardRules = { design: DesignId; pinFromCents: number; pinlessMaxCents: number }
 export const useCardRules = () => useQuery({ queryKey: ['card-rules'], queryFn: () => api<CardRules>('/settings/cards') })
 export const useSaveCardRules = () => useSettingsChange('card-rules', (body: CardRules) => api('/settings/cards', { method: 'PUT', body }))
+
+export type SavedCardRule = {
+  rule: CardRule
+  productId: number | null
+  productName: string | null
+  purchases: number | null
+  minCents: number
+  amountCents: number | null
+}
+export const useCardRule = () => useQuery({ queryKey: ['card-rule'], queryFn: () => api<SavedCardRule>('/settings/card-rule') })
+export const useSaveCardRule = () =>
+  useSettingsChange(['card-rule', 'customer'], (body: { rule: CardRule } & Partial<SavedCardRule>) =>
+    api('/settings/card-rule', { method: 'PUT', body }),
+  )
 
 /** Read through /me, like everything the menu shows. */
 export const useSaveStore = () =>

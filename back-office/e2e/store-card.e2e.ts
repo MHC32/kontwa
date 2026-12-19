@@ -9,6 +9,7 @@ test('a customer gets a card, tops it up and pays with it', async ({ page }, { p
   await page.goto('/cartes/nouvelle')
   await page.getByLabel('Nom du client').fill(customer)
   await page.getByLabel(/PIN de la carte/).fill('4826')
+  await page.getByLabel(/Pourquoi offrir/).fill('Ouverture du magasin') // the demo shop gives cards to its regulars
   await page.getByText('Madras').click()
   await page.getByRole('button', { name: 'Créer la carte' }).click()
   await page.getByRole('button', { name: 'Poser une carte vierge' }).click()

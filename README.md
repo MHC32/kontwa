@@ -4,7 +4,7 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (288 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, shops, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost), the **reports** (by item, category, seller, payment, day, hour or shop, with profit and CSV), the **cash drawers** (float, count, what is missing), **discounts** and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The till app comes next.
+> Status: the **API is complete** (300 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, shops, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost), the **customers** (purchases, cards to give, the rule that earns one), the **reports** (by item, category, seller, customer, payment, day, hour or shop, with profit and CSV), the **cash drawers** (float, count, what is missing), **discounts** and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The till app comes next.
 
 ## Why it is not a generic POS
 
@@ -35,11 +35,12 @@ back-office (React) ──session cookie────┘        │
 - **A stock that explains itself**: one function changes a stock, and the same SQL statement writes the movement that says who, when and why. Movements are append-only (enforced by a trigger) and a test checks that they always add up to the stock. A shelf count applies the *gap*, not the counted value, so what the till sells during the count stays sold.
 - **Bought by the case, sold by the unit**: an order counts cases, the stock counts units, and the conversion happens once, on delivery. Each delivery updates a weighted average cost computed over every shop *and* the goods travelling between two of them.
 - **Several shops, one owner**: items, staff and customer cards belong to the *business*; stock, prices that differ, payment methods and tickets belong to the *shop*. The open shop is named on every request and checked against the person's shops in the database; a till stays in the shop where its PIN was typed.
+- **A card that stays earned**: the owner chooses who gets a store card (free, sold, after *n* purchases or after an amount). Cancelled and refunded sales do not count, but once reached the date is written down, so a later refund or a harder rule never takes back what a customer was promised. A gift is possible, with a reason that stays in the card's history.
 - **Roles re-read on every request**: the token only says *who* you are; role, status and shops come from the database, so a demotion or a deactivation applies at the next request.
 - **PIN codes** are stored as an HMAC (not bcrypt) so the database can enforce one PIN per person in the whole business; repeated failures lock the client out for 5 minutes.
 - **Store card payments** debit the card in the same transaction as the ticket, with one conditional `UPDATE`: two taps at once cannot spend the same money. The database keeps only a hash of the chip's code, and five wrong PINs block the card, even sent together.
 - **Every screen is checked for accessibility**: on each push, a real browser opens the main screens on a computer and on a phone, in light and dark, and fails on any WCAG AA error axe can detect or any sideways scroll. The same run creates a store card, tops it up and pays with it through the real API.
-- **Migrations are tested with data**: the migrations that rewrite existing rows (`0004`, `0006`, `0009`, `0021`, `0022`) each have a test that loads data in the old shape and checks the result.
+- **Migrations are tested with data**: the migrations that rewrite existing rows (`0004`, `0006`, `0009`, `0021`, `0022`, `0025`) each have a test that loads data in the old shape and checks the result.
 - **Refunds and costs keep history**: a ticket line copies the price and the cost of the day of the sale, so margins and refunds stay right when prices change.
 
 ## Run it locally
@@ -70,7 +71,7 @@ Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.a
 
 ```bash
 cd api
-npm test           # 288 tests, against the kontwa_test database
+npm test           # 300 tests, against the kontwa_test database
 npm run typecheck
 npm run lint       # Biome
 

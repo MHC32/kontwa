@@ -32,7 +32,7 @@ export function parseNewPin(body: unknown): string {
 export const cardNotFound = () => new HttpError(404, 'card_not_found', 'Cette carte n’est pas connue dans ce magasin')
 const cardBlocked = () => new HttpError(409, 'card_blocked', 'Cette carte est bloquée')
 
-export type Tap = { cardId: number; tokenHash: string; pinChecked: boolean }
+export type Tap = { cardId: number; customerId: number; tokenHash: string; pinChecked: boolean }
 
 /**
  * Finds the tapped card and checks the PIN if one was typed. Runs before the sale's transaction:
@@ -40,14 +40,14 @@ export type Tap = { cardId: number; tokenHash: string; pinChecked: boolean }
  */
 export async function readTap(businessId: number, token: string, pin: string | undefined): Promise<Tap> {
   const tokenHash = hashCardToken(token)
-  const { rows } = await pool.query<{ id: number; pin_hmac: string; status: string }>(
-    'SELECT id, pin_hmac, status FROM store_cards WHERE business_id = $1 AND token_hash = $2',
+  const { rows } = await pool.query<{ id: number; customer_id: number; pin_hmac: string; status: string }>(
+    'SELECT id, customer_id, pin_hmac, status FROM store_cards WHERE business_id = $1 AND token_hash = $2',
     [businessId, tokenHash],
   )
   const card = rows[0]
   if (!card) throw cardNotFound()
   if (card.status === 'blocked') throw cardBlocked()
-  if (pin === undefined) return { cardId: card.id, tokenHash, pinChecked: false }
+  if (pin === undefined) return { cardId: card.id, customerId: card.customer_id, tokenHash, pinChecked: false }
 
   // Each try is counted before it is checked, so tries sent together cannot share one count.
   const counted = await pool.query<{ pin_failures: number }>(
@@ -57,7 +57,7 @@ export async function readTap(businessId: number, token: string, pin: string | u
   if (!counted.rows[0]) throw cardBlocked()
   if (timingSafeEqual(Buffer.from(card.pin_hmac, 'hex'), Buffer.from(cardPinHmac(tokenHash, pin), 'hex'))) {
     await pool.query('UPDATE store_cards SET pin_failures = 0 WHERE id = $1 AND token_hash = $2', [card.id, tokenHash])
-    return { cardId: card.id, tokenHash, pinChecked: true }
+    return { cardId: card.id, customerId: card.customer_id, tokenHash, pinChecked: true }
   }
   if (counted.rows[0].pin_failures < MAX_PIN_FAILURES) throw new HttpError(401, 'card_pin_invalid', 'PIN de la carte incorrect')
   await withTransaction(async (db) => {
