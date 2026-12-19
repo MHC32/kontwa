@@ -11,6 +11,7 @@ import { imagesRouter, publicImagesRouter } from './routes/images.js'
 import { reportsRouter } from './routes/reports.js'
 import { settingsRouter } from './routes/settings.js'
 import { storeRouter } from './routes/store.js'
+import { storeCardsRouter } from './routes/store-cards.js'
 import { storeTicketsRouter } from './routes/store-tickets.js'
 import { ticketsRouter } from './routes/tickets.js'
 
@@ -36,6 +37,7 @@ export function createApp() {
     catalogRouter,
     ticketsRouter,
     storeTicketsRouter,
+    storeCardsRouter,
     reportsRouter,
     intentsRouter,
   )

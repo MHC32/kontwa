@@ -2,10 +2,11 @@ import { randomInt } from 'node:crypto'
 import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
-import { authOf, requireRole } from '../auth.js'
+import { authOf, pinSchema, requireRole } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
 import { lineTotalCents, type RoundingRule, roundCash } from '../money.js'
+import { authorizeCard, cardTokenSchema, moveBalance } from '../payments/store-card.js'
 import { TIMEZONE } from '../period.js'
 import { computeReport } from '../report.js'
 
@@ -16,6 +17,15 @@ const paymentInput = z.union([
   z.object({ methodId: z.number().int().positive(), amountCents: z.number().int().positive() }).strict(),
   // Mobile money: an already accepted payment intent (see payments/mobile.ts), never a typed amount.
   z.object({ methodId: z.number().int().positive(), intentId: z.number().int().positive() }).strict(),
+  // Store card: the code read from the chip, and the PIN above a set amount (see payments/store-card.ts).
+  z
+    .object({
+      methodId: z.number().int().positive(),
+      amountCents: z.number().int().positive(),
+      cardToken: cardTokenSchema,
+      pin: pinSchema.optional(),
+    })
+    .strict(),
 ])
 
 const createBody = z.object({
@@ -35,7 +45,11 @@ const createBody = z.object({
     )
     .min(1)
     .refine((items) => new Set(items.map((i) => i.productId)).size === items.length, 'Duplicate product'),
-  payments: z.array(paymentInput).min(1).max(5),
+  payments: z
+    .array(paymentInput)
+    .min(1)
+    .max(5)
+    .refine((payments) => payments.filter((p) => 'cardToken' in p).length <= 1, 'One store card per ticket'),
 })
 
 const listQuery = z.object({
@@ -75,25 +89,39 @@ type Ticket = {
     changeCents: number
     status: string
     intentId: number | null
+    card: { id: number; balanceCents: number } | null // what the receipt shows: the card and what is left on it
   }>
 }
 
 type Method = {
   id: number
   name: string
-  kind: 'cash' | 'mobile' | 'card' | 'other'
+  kind: 'cash' | 'mobile' | 'card' | 'store_card' | 'other'
   rounding_step_cents: number | null
   rounding_rule: RoundingRule
 }
-type PaymentRow = { method: Method; amountCents: number; tenderedCents: number | null; changeCents: number; intentId: number | null }
+type PaymentRow = {
+  method: Method
+  amountCents: number
+  tenderedCents: number | null
+  changeCents: number
+  intentId: number | null
+  cardId: number | null
+}
 type Intent = { id: number; method_id: number; status: string; amount_cents: number; used: boolean }
-const FIELD_BY_KIND = { cash: 'tenderedCents', mobile: 'intentId', card: 'amountCents', other: 'amountCents' } as const
+const FIELD_BY_KIND = { cash: 'tenderedCents', mobile: 'intentId', card: 'amountCents', store_card: 'cardToken', other: 'amountCents' } as const
 
 /**
  * Splits the bill between methods. Non-cash amounts are taken as given; cash pays what is left,
  * rounded to the coins in circulation. Returns the rows to store and the rounding difference.
  */
-function settle(totalCents: number, input: SaleBody['payments'], methods: Map<number, Method>, intents: Map<number, Intent>) {
+function settle(
+  totalCents: number,
+  input: SaleBody['payments'],
+  methods: Map<number, Method>,
+  intents: Map<number, Intent>,
+  storeCardId: number | null,
+) {
   const rows: PaymentRow[] = []
   let cash: { method: Method; tenderedCents: number } | undefined
   let nonCashCents = 0
@@ -101,7 +129,8 @@ function settle(totalCents: number, input: SaleBody['payments'], methods: Map<nu
     const method = methods.get(p.methodId)
     if (!method) throw new HttpError(404, 'payment_method_not_found', `Moyen de paiement ${p.methodId} introuvable`)
     const field = FIELD_BY_KIND[method.kind]
-    if (!(field in p)) throw new HttpError(400, 'invalid_payment', `${method.name} : envoyer ${field}`)
+    const isStoreCard = method.kind === 'store_card'
+    if (!(field in p) || 'cardToken' in p !== isStoreCard) throw new HttpError(400, 'invalid_payment', `${method.name} : envoyer ${field}`)
     if ('tenderedCents' in p) {
       if (cash) throw new HttpError(400, 'invalid_payment', 'Un seul paiement en espèces par ticket')
       cash = { method, tenderedCents: p.tenderedCents }
@@ -111,10 +140,10 @@ function settle(totalCents: number, input: SaleBody['payments'], methods: Map<nu
       if (intent.status !== 'accepted') throw new HttpError(409, 'payment_not_accepted', `Paiement mobile ${intent.status}`)
       if (intent.used) throw new HttpError(409, 'payment_already_used', 'Ce paiement a déjà servi pour un autre ticket')
       nonCashCents += intent.amount_cents
-      rows.push({ method, amountCents: intent.amount_cents, tenderedCents: null, changeCents: 0, intentId: intent.id })
+      rows.push({ method, amountCents: intent.amount_cents, tenderedCents: null, changeCents: 0, intentId: intent.id, cardId: null })
     } else {
       nonCashCents += p.amountCents
-      rows.push({ method, amountCents: p.amountCents, tenderedCents: null, changeCents: 0, intentId: null })
+      rows.push({ method, amountCents: p.amountCents, tenderedCents: null, changeCents: 0, intentId: null, cardId: isStoreCard ? storeCardId : null })
     }
   }
 
@@ -135,6 +164,7 @@ function settle(totalCents: number, input: SaleBody['payments'], methods: Map<nu
       tenderedCents: cash.tenderedCents,
       changeCents: cash.tenderedCents - dueCents,
       intentId: null,
+      cardId: null,
     })
   }
   return { rows, roundingCents: dueCents - leftCents }
@@ -151,7 +181,10 @@ async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clie
              FROM ticket_items WHERE ticket_id = t.id) AS items,
             (SELECT json_agg(json_build_object('methodId', method_id, 'name', method_name, 'kind', kind,
                                                'amountCents', amount_cents, 'tenderedCents', tendered_cents,
-                                               'changeCents', change_cents, 'status', status, 'intentId', intent_id) ORDER BY id)
+                                               'changeCents', change_cents, 'status', status, 'intentId', intent_id,
+                                               'card', (SELECT json_build_object('id', m.card_id, 'balanceCents', m.balance_after_cents)
+                                                        FROM store_card_movements m
+                                                        WHERE m.ticket_id = t.id AND m.card_id = payments.card_id AND m.kind <> 'cancel')) ORDER BY id)
              FROM payments WHERE ticket_id = t.id) AS payments
      FROM tickets t
      WHERE t.store_id = $1 AND t.client_id = $2`,
@@ -232,6 +265,9 @@ ticketsRouter.post('/tickets', async (req, res) => {
     return
   }
 
+  const cardPayment = body.payments.find((p) => 'cardToken' in p)
+  const storeCardId = cardPayment ? await authorizeCard(storeId, cardPayment.cardToken, cardPayment.amountCents, cardPayment.pin) : null
+
   const [status, ticket] = await withTransaction(async (db) => {
     // FOR UPDATE locks the rows: two sales at once read the right stock, so each warning is accurate.
     const { rows: products } = await db.query<SaleProduct>(
@@ -280,6 +316,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
       body.payments,
       new Map(methodRows.map((m) => [m.id, m])),
       new Map(intentRows.map((i) => [i.id, i])),
+      storeCardId,
     )
 
     const { rows } = await db.query<{ id: number }>(
@@ -290,10 +327,12 @@ ticketsRouter.post('/tickets', async (req, res) => {
     const created = rows[0]!
     for (const p of paymentRows) {
       await db.query(
-        `INSERT INTO payments (ticket_id, method_id, method_name, kind, amount_cents, tendered_cents, change_cents, intent_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [created.id, p.method.id, p.method.name, p.method.kind, p.amountCents, p.tenderedCents, p.changeCents, p.intentId],
+        `INSERT INTO payments (ticket_id, method_id, method_name, kind, amount_cents, tendered_cents, change_cents, intent_id, card_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [created.id, p.method.id, p.method.name, p.method.kind, p.amountCents, p.tenderedCents, p.changeCents, p.intentId, p.cardId],
       )
+      // Same transaction as the ticket: the card is never charged without a sale, nor the reverse.
+      if (p.cardId) await moveBalance(db, { kind: 'payment', cardId: p.cardId, amountCents: -p.amountCents, employeeId, ticketId: created.id })
     }
     for (const item of items) {
       const product = byId.get(item.productId)!
@@ -354,7 +393,13 @@ ticketsRouter.post('/tickets/:id/cancel', requireRole('manager'), async (req, re
     // its stock back twice: in both cases the right move is another refund, not a cancel.
     if (ticket.kind === 'refund') throw new HttpError(409, 'not_cancellable', 'Un remboursement ne s’annule pas')
     if (ticket.has_refunds) throw new HttpError(409, 'has_refunds', 'Cette vente a déjà un remboursement : remboursez le reste')
-    // ponytail: cancelling returns no money by itself; money already taken is given back by hand or by a refund.
+    // Money on a store card is ours to give back, so it returns at once.
+    const { rows: charged } = await db.query<{ card_id: number; amount_cents: number }>(
+      'SELECT card_id, amount_cents FROM payments WHERE ticket_id = $1 AND card_id IS NOT NULL',
+      [id],
+    )
+    for (const p of charged) await moveBalance(db, { kind: 'cancel', cardId: p.card_id, amountCents: p.amount_cents, employeeId, ticketId: id })
+    // ponytail: other methods return no money by themselves; it is given back by hand or by a refund.
     await db.query(
       `UPDATE products p SET stock = p.stock + ti.quantity FROM ticket_items ti WHERE ti.ticket_id = $1 AND ti.product_id = p.id AND p.track_stock`,
       [id],
@@ -444,6 +489,15 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
     if (method.kind === 'mobile') {
       throw new HttpError(422, 'refund_method_unsupported', 'Le remboursement par paiement mobile n’existe pas encore : rendez en espèces')
     }
+    // Back to the card that paid the sale, even blocked: the customer finds the money on the replacement card.
+    let cardId: number | null = null
+    if (method.kind === 'store_card') {
+      const { rows: cards } = await db.query<{ card_id: number }>('SELECT card_id FROM payments WHERE ticket_id = $1 AND card_id IS NOT NULL', [
+        saleId,
+      ])
+      if (!cards[0]) throw new HttpError(422, 'refund_method_unsupported', 'Cette vente n’a pas été payée avec une carte du magasin')
+      cardId = cards[0].card_id
+    }
     // Cash goes back rounded to the coins in circulation, like a sale.
     const amountCents = method.kind === 'cash' ? roundCash(totalCents, method.rounding_step_cents, method.rounding_rule) : totalCents
 
@@ -453,13 +507,15 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
       [body.clientId, newCode(), storeId, employeeId, totalCents, amountCents - totalCents, saleId],
     )
     const refundId = created[0]!.id
-    await db.query(`INSERT INTO payments (ticket_id, method_id, method_name, kind, amount_cents) VALUES ($1, $2, $3, $4, $5)`, [
+    await db.query(`INSERT INTO payments (ticket_id, method_id, method_name, kind, amount_cents, card_id) VALUES ($1, $2, $3, $4, $5, $6)`, [
       refundId,
       method.id,
       method.name,
       method.kind,
       amountCents,
+      cardId,
     ])
+    if (cardId) await moveBalance(db, { kind: 'refund', cardId, amountCents, employeeId, ticketId: refundId })
     for (const item of body.items) {
       const line = byProduct.get(item.productId)!
       await db.query(

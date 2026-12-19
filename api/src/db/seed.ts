@@ -64,7 +64,7 @@ const PRODUCTS: SeedProduct[] = [
 
 export async function seed(): Promise<void> {
   await pool.query(
-    'TRUNCATE images, sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employees, stores RESTART IDENTITY CASCADE',
+    'TRUNCATE store_card_movements, store_cards, images, sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employees, stores RESTART IDENTITY CASCADE',
   )
   const store = await pool.query<{ id: number }>(`INSERT INTO stores (name, address, receipt_footer) VALUES ($1, $2, $3) RETURNING id`, [
     'Boutik Solèy',
@@ -87,7 +87,7 @@ export async function seed(): Promise<void> {
   }
   // Every demo price is a multiple of 5 HTG; cash is rounded to 5 HTG for odd totals (weighed goods, later).
   await pool.query(
-    `INSERT INTO payment_methods (store_id, name, kind, rounding_step_cents) VALUES ($1, 'Espèces', 'cash', 500), ($1, 'Carte', 'card', NULL), ($1, 'MonCash (simulé)', 'mobile', NULL)`,
+    `INSERT INTO payment_methods (store_id, name, kind, rounding_step_cents) VALUES ($1, 'Espèces', 'cash', 500), ($1, 'Carte', 'card', NULL), ($1, 'MonCash (simulé)', 'mobile', NULL), ($1, 'Carte du magasin', 'store_card', NULL)`,
     [storeId],
   )
   const categoryIds = new Map<string, number>()

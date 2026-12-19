@@ -90,5 +90,5 @@ it('never reaches another store', async () => {
      INSERT INTO payment_methods (store_id, name, kind) SELECT id, 'Carte', 'card' FROM s RETURNING id`,
   )
   expect((await update(rows[0]!.id, {})).status).toBe(404)
-  expect(await list()).toHaveLength(3)
+  expect(await list()).toHaveLength(4)
 })
