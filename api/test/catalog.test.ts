@@ -113,6 +113,7 @@ describe('items', () => {
       stock: 24,
       archived: false,
       low: false,
+      idealStock: null,
       photoId: null,
       familyId: null, // a single version
       familyName: null,
@@ -126,7 +127,7 @@ describe('items', () => {
       sold: false,
       available: true,
       basePriceCents: ITEM.priceCents,
-      stores: [{ storeId: 1, name: 'Boutik Solèy', stock: 24, lowStockAt: 6, priceCents: null, available: true }],
+      stores: [{ storeId: 1, name: 'Boutik Solèy', stock: 24, lowStockAt: 6, idealStock: null, priceCents: null, available: true }],
     })
     const till = (await request(app).get('/products?search=BIERE').set(as(seller))).body.products
     expect(till).toMatchObject([{ id: res.body.id, priceCents: 15_000 }])
