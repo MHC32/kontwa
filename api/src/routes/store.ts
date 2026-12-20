@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { authOf } from '../auth.js'
 import { pool } from '../db/pool.js'
+import { MODIFIER_IDS } from '../modifiers.js'
 import { MY_STORES } from './stores.js'
 
 const productsQuery = z.object({
@@ -41,7 +42,7 @@ storeRouter.get('/products', async (req, res) => {
   const { rows } = await pool.query(
     `SELECT p.id, p.name, p.category_id AS "categoryId", p.sku, p.barcode, p.sold_by AS "soldBy", coalesce(sp.price_cents, p.price_cents) AS "priceCents",
             sp.stock::float AS stock, p.track_stock AS "trackStock", p.photo_id AS "photoId",
-            p.family_id AS "familyId", f.name AS "familyName", p.option_values AS "optionValues"
+            p.family_id AS "familyId", f.name AS "familyName", p.option_values AS "optionValues", ${MODIFIER_IDS} AS "modifierIds"
      FROM products p JOIN store_products sp ON sp.product_id = p.id LEFT JOIN product_families f ON f.id = p.family_id
      WHERE sp.store_id = $1 AND sp.available AND p.archived_at IS NULL
        AND ($2::text IS NULL OR p.name ILIKE $2 OR lower(p.sku) = lower($3) OR p.barcode = $3)

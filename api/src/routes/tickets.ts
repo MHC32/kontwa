@@ -7,6 +7,7 @@ import { type Component, recipesOf, times } from '../components.js'
 import { customerNotFound, markEarned } from '../customers.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
+import { LINE_OPTIONS, readOptions } from '../modifiers.js'
 import { discountCents, lineTotalCents, type RoundingRule, refundLineCents, roundCash, spreadDiscount } from '../money.js'
 import { cardTokenSchema, chargeCard, moveBalance, readTap } from '../payments/store-card.js'
 import { TIMEZONE } from '../period.js'
@@ -32,23 +33,29 @@ const paymentInput = z.union([
     .strict(),
 ])
 
+/** The same item with the same extras is one line; with other extras, another line. */
+const lineKey = (line: { productId: number; optionIds: number[] }) => `${line.productId}:${[...line.optionIds].sort((a, b) => a - b).join('+')}`
+
+// Kilograms to the gram for items sold by weight; whole units otherwise (checked per item).
+const lineQuantity = z
+  .number()
+  .positive()
+  .max(10_000)
+  .refine((q) => Math.abs(q * 1000 - Math.round(q * 1000)) < 1e-6, 'At most 3 decimals')
+
 const createBody = z.object({
   clientId: z.uuid(), // created by the till, one per sale: resending it never sells twice
   items: z
     .array(
       z.object({
         productId: z.number().int().positive(),
-        // Kilograms to the gram for items sold by weight; whole units otherwise (checked per item).
-        quantity: z
-          .number()
-          .positive()
-          .max(10_000)
-          .refine((q) => Math.abs(q * 1000 - Math.round(q * 1000)) < 1e-6, 'At most 3 decimals'),
+        quantity: lineQuantity,
         unitPriceCents: z.number().int().positive().max(100_000_000).optional(), // only for items without a price
+        optionIds: z.array(z.number().int().positive()).max(50).default([]), // extras and choices, see modifiers.ts
       }),
     )
     .min(1)
-    .refine((items) => new Set(items.map((i) => i.productId)).size === items.length, 'Duplicate product'),
+    .refine((items) => new Set(items.map(lineKey)).size === items.length, 'Duplicate line'),
   customerId: z.number().int().positive().optional(), // otherwise the owner of the store card that pays
   discountId: z.number().int().positive().optional(), // ponytail: one discount per sale; a list if shops want to add them up
   payments: z
@@ -87,7 +94,17 @@ type Ticket = {
   changeCents: number
   discount: { id: number; name: string; cents: number } | null
   customer: { id: number; name: string } | null
-  items: Array<{ productId: number; quantity: number; name: string; unitPriceCents: number; discountCents: number; lineTotalCents: number }>
+  items: Array<{
+    lineId: number
+    saleLineId: number | null // on a refund: the line it pays back
+    productId: number
+    quantity: number
+    name: string
+    options: Array<{ id: number | null; name: string; priceCents: number }>
+    unitPriceCents: number // extras included
+    discountCents: number
+    lineTotalCents: number
+  }>
   payments: Array<{
     methodId: number
     name: string
@@ -186,9 +203,9 @@ async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clie
             (SELECT coalesce(sum(change_cents), 0)::int FROM payments WHERE ticket_id = t.id) AS "changeCents",
             CASE WHEN t.discount_id IS NOT NULL THEN json_build_object('id', t.discount_id, 'name', t.discount_name, 'cents', t.discount_cents) END AS discount,
             (SELECT json_build_object('id', c.id, 'name', c.full_name) FROM customers c WHERE c.id = t.customer_id) AS customer,
-            (SELECT json_agg(json_build_object('productId', product_id, 'quantity', quantity, 'name', name,
-                                               'unitPriceCents', unit_price_cents, 'discountCents', discount_cents, 'lineTotalCents', line_total_cents) ORDER BY product_id)
-             FROM ticket_items WHERE ticket_id = t.id) AS items,
+            (SELECT json_agg(json_build_object('lineId', i.id, 'saleLineId', i.sale_line_id, 'productId', product_id, 'quantity', quantity, 'name', name, 'options', ${LINE_OPTIONS},
+                                               'unitPriceCents', unit_price_cents, 'discountCents', discount_cents, 'lineTotalCents', line_total_cents) ORDER BY product_id, i.id)
+             FROM ticket_items i WHERE ticket_id = t.id) AS items,
             (SELECT json_agg(json_build_object('methodId', method_id, 'name', method_name, 'kind', kind,
                                                'amountCents', amount_cents, 'tenderedCents', tendered_cents,
                                                'changeCents', change_cents, 'status', status, 'intentId', intent_id,
@@ -204,11 +221,13 @@ async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clie
 }
 
 /** A resent sale must be the same sale: a reused id with other content is a bug on the till, not a retry. */
-const itemsKey = (items: Array<{ productId: number; quantity: number }>) =>
+const itemsKey = (items: Array<{ productId: number; quantity: number; optionIds: number[] }>) =>
   items
-    .map((i) => `${i.productId}x${i.quantity}`)
+    .map((i) => `${lineKey(i)}x${i.quantity}`)
     .sort()
     .join(',')
+// ponytail: an option erased between the sale and its resend has lost its id, so that resend is refused; the ticket is safe.
+const asSent = (items: Ticket['items']) => items.map((i) => ({ ...i, optionIds: i.options.map((o) => o.id ?? 0) }))
 const clientIdReused = () => new HttpError(422, 'client_id_reused', 'Cet identifiant a déjà servi pour une autre opération')
 
 // ponytail: a typed price is not compared, so a resent sale with another typed price returns the first ticket.
@@ -223,7 +242,7 @@ function assertSameSale(ticket: Ticket, body: SaleBody): Ticket {
   if (
     (body.customerId !== undefined && body.customerId !== ticket.customer?.id) ||
     (ticket.discount?.id ?? null) !== (body.discountId ?? null) ||
-    itemsKey(ticket.items) !== itemsKey(body.items) ||
+    itemsKey(asSent(ticket.items)) !== itemsKey(body.items) ||
     paid(ticket.payments) !== paid(body.payments)
   ) {
     throw clientIdReused()
@@ -233,7 +252,10 @@ function assertSameSale(ticket: Ticket, body: SaleBody): Ticket {
 
 /** Same rule for refunds: the same id must mean the same refund of the same sale. */
 function assertSameRefund(ticket: Ticket, saleId: number, body: RefundBody): Ticket {
-  if (ticket.kind !== 'refund' || ticket.refundOf !== saleId || itemsKey(ticket.items) !== itemsKey(body.items)) throw clientIdReused()
+  const same = body.items.every((i) =>
+    ticket.items.some((t) => t.productId === i.productId && t.quantity === i.quantity && (i.lineId === undefined || i.lineId === t.saleLineId)),
+  )
+  if (ticket.kind !== 'refund' || ticket.refundOf !== saleId || ticket.items.length !== body.items.length || !same) throw clientIdReused()
   return ticket
 }
 
@@ -277,8 +299,8 @@ async function lockSold(db: pg.PoolClient, shelf: Shelf, productIds: number[]) {
 }
 
 /** What one line takes off the shelves: the item itself, or its components. */
-const takenBy = ({ productId, quantity }: { productId: number; quantity: number }, recipes: Map<number, Component[]>) =>
-  recipes.get(productId)?.map((c) => ({ productId: c.componentId, quantity: times(c.quantity, quantity) })) ?? [{ productId, quantity }]
+const takenBy = ({ productId, quantity }: { productId: number; quantity: number }, recipe: Component[] | undefined) =>
+  recipe?.map((c) => ({ productId: c.componentId, quantity: times(c.quantity, quantity) })) ?? [{ productId, quantity }]
 
 /** What one composite item costs today; unknown as soon as one component is. */
 function recipeCost(recipe: Component[], byId: Map<number, LockedProduct>): number | null {
@@ -320,19 +342,20 @@ ticketsRouter.post('/tickets', async (req, res) => {
 
     let grossCents = 0
     const leaving = new Map<number, number>() // what each shelf loses, an item sold alone and inside another added up
-    const lines = new Map<number, { unitPriceCents: number; discountCents: number; lineTotalCents: number }>()
-    for (const item of items) {
+    const options = await readOptions(db, items, (productId) => byId.get(productId)?.name ?? 'Article')
+    const lines: Array<{ unitPriceCents: number; discountCents: number; lineTotalCents: number }> = []
+    for (const [i, item] of items.entries()) {
       const product = byId.get(item.productId)
       if (!product) throw new HttpError(404, 'product_not_found', `Produit ${item.productId} introuvable`)
       if (product.archived || !product.available) throw new HttpError(422, 'product_archived', `${product.name} n’est plus en vente`)
       if (product.soldBy === 'unit' && !Number.isInteger(item.quantity)) {
         throw new HttpError(422, 'quantity_not_whole', `${product.name} se vend à l’unité`)
       }
-      const unitPriceCents = priceOf(product, item.unitPriceCents)
+      const unitPriceCents = priceOf(product, item.unitPriceCents) + options[i]!.reduce((sum, o) => sum + o.priceCents, 0)
       const line = { unitPriceCents, discountCents: 0, lineTotalCents: lineTotalCents(unitPriceCents, item.quantity) }
-      lines.set(product.id, line)
+      lines.push(line)
       grossCents += line.lineTotalCents // the sum of lines already rounded, so the receipt always adds up
-      for (const out of takenBy(item, recipes)) leaving.set(out.productId, (leaving.get(out.productId) ?? 0) + out.quantity)
+      for (const out of takenBy(item, recipes.get(item.productId))) leaving.set(out.productId, (leaving.get(out.productId) ?? 0) + out.quantity)
     }
     // Never block: the customer already holds the goods. The till shows the warning, the stock goes negative.
     const warnings = [...leaving].flatMap(([productId, quantity]) => {
@@ -348,13 +371,12 @@ ticketsRouter.post('/tickets', async (req, res) => {
     const offCents = discount ? discountCents(grossCents, discount) : 0
     if (offCents > 0 && offCents >= grossCents) throw new HttpError(422, 'discount_too_big', 'La remise dépasse le total de la vente')
     // Written on each line, so reports by item and partial refunds stay exact.
-    const sold = [...lines.values()]
     spreadDiscount(
-      sold.map((l) => l.lineTotalCents),
+      lines.map((l) => l.lineTotalCents),
       offCents,
     ).forEach((share, i) => {
-      sold[i]!.discountCents = share
-      sold[i]!.lineTotalCents -= share
+      lines[i]!.discountCents = share
+      lines[i]!.lineTotalCents -= share
     })
     const totalCents = grossCents - offCents
     // Mobile money even when switched off: it only counts with an accepted payment, so the customer has already paid.
@@ -407,9 +429,9 @@ ticketsRouter.post('/tickets', async (req, res) => {
       // Same transaction as the ticket: the card is never charged without a sale, nor the reverse.
       if (tap && p.cardId) await chargeCard(db, tap, { amountCents: p.amountCents, employeeId, storeId, ticketId: created.id })
     }
-    for (const item of items) {
+    for (const [i, item] of items.entries()) {
       const product = byId.get(item.productId)!
-      const line = lines.get(product.id)!
+      const line = lines[i]!
       const recipe = recipes.get(product.id) ?? []
       const { rows: written } = await db.query<{ id: number }>(
         `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity, cost_cents, line_total_cents, discount_cents)
@@ -425,6 +447,15 @@ ticketsRouter.post('/tickets', async (req, res) => {
           line.discountCents,
         ],
       )
+      for (const o of options[i]!) {
+        await db.query('INSERT INTO ticket_item_options (line_id, option_id, group_name, name, price_cents) VALUES ($1, $2, $3, $4, $5)', [
+          written[0]!.id,
+          o.id,
+          o.groupName,
+          o.name,
+          o.priceCents,
+        ])
+      }
       for (const c of recipe) {
         await db.query('INSERT INTO ticket_item_components (line_id, component_id, quantity) VALUES ($1, $2, $3)', [
           written[0]!.id,
@@ -432,7 +463,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
           c.quantity,
         ])
       }
-      for (const out of takenBy(item, recipes)) {
+      for (const out of takenBy(item, recipes.get(item.productId))) {
         await moveStock(db, { storeId, productId: out.productId, quantity: -out.quantity, reason: 'sale', employeeId, ticketId: created.id })
       }
     }
@@ -520,7 +551,11 @@ ticketsRouter.post('/tickets/:id/cancel', requireRole('manager'), async (req, re
 
 const refundBody = z.object({
   clientId: z.uuid(), // created by the till, so a resent refund never pays out twice
-  items: createBody.shape.items,
+  // `lineId` tells apart two lines of the same item (with and without cheese); not needed when there is only one.
+  items: z
+    .array(z.object({ productId: z.number().int().positive(), lineId: z.number().int().positive().optional(), quantity: lineQuantity }))
+    .min(1)
+    .refine((items) => new Set(items.map((i) => `${i.productId}:${i.lineId ?? ''}`)).size === items.length, 'Duplicate line'),
   methodId: z.number().int().positive().optional(), // for what a store card did not pay; the store's cash by default
 })
 type RefundBody = z.infer<typeof refundBody>
@@ -549,8 +584,9 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
       throw new HttpError(409, 'not_refundable', 'Seule une vente non annulée se rembourse')
     }
 
-    // What is still refundable per product: sold, minus what earlier refunds already paid back.
+    // What is still refundable on each line: sold, minus what earlier refunds already paid back.
     const { rows: lines } = await db.query<{
+      id: number
       product_id: number
       name: string
       unit_price_cents: number
@@ -561,20 +597,22 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
       refundedQuantity: number
       refundedCents: number
     }>(
-      `SELECT ti.product_id, ti.name, ti.unit_price_cents, ti.cost_cents, p.sold_by, ti.quantity::float AS quantity, ti.line_total_cents AS "paidCents",
+      `SELECT ti.id, ti.product_id, ti.name, ti.unit_price_cents, ti.cost_cents, p.sold_by, ti.quantity::float AS quantity, ti.line_total_cents AS "paidCents",
               back.quantity AS "refundedQuantity", back.cents AS "refundedCents"
        FROM ticket_items ti JOIN products p ON p.id = ti.product_id,
             LATERAL (SELECT coalesce(sum(ri.quantity), 0)::float AS quantity, coalesce(sum(ri.line_total_cents), 0)::int AS cents
                      FROM ticket_items ri JOIN tickets r ON r.id = ri.ticket_id
-                     WHERE r.refund_of = $1 AND r.status = 'completed' AND ri.product_id = ti.product_id) back
+                     WHERE r.refund_of = $1 AND r.status = 'completed' AND ri.sale_line_id = ti.id) back
        WHERE ti.ticket_id = $1`,
       [saleId],
     )
-    const byProduct = new Map(lines.map((l) => [l.product_id, l]))
     let totalCents = 0
-    const back = new Map<number, number>()
+    const back = new Map<number, { line: (typeof lines)[number]; quantity: number; cents: number }>()
     for (const item of body.items) {
-      const line = byProduct.get(item.productId)
+      const matching = lines.filter((l) => l.product_id === item.productId && (item.lineId === undefined || l.id === item.lineId))
+      if (matching.length > 1) throw new HttpError(422, 'line_required', `${matching[0]!.name} est sur plusieurs lignes : dire laquelle`)
+      const line = matching[0]
+      if (line && back.has(line.id)) throw new HttpError(400, 'invalid_input', 'La même ligne est demandée deux fois')
       const left = line ? line.quantity - line.refundedQuantity : 0
       // Compared in grams (whole thousandths): 0,75 − 0,25 − 0,5 is exactly 0, not 1e-17.
       if (!line || Math.round(item.quantity * 1000) > Math.round(left * 1000)) {
@@ -588,7 +626,7 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
         throw new HttpError(422, 'quantity_not_whole', `${line.name} se rembourse à l’unité`)
       }
       const cents = refundLineCents(line, item.quantity)
-      back.set(item.productId, cents)
+      back.set(line.id, { line, quantity: item.quantity, cents })
       totalCents += cents
     }
     if (totalCents === 0) throw new HttpError(422, 'nothing_to_refund', 'Le client n’a rien payé pour ces articles')
@@ -647,35 +685,37 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
       ])
       if (p.cardId) await moveBalance(db, { kind: 'refund', cardId: p.cardId, amountCents: p.amountCents, employeeId, storeId, ticketId: refundId })
     }
-    const { rows: made } = await db.query<{ product_id: number } & Component>(
-      `SELECT i.product_id, c.component_id AS "componentId", c.quantity::float AS quantity
-       FROM ticket_items i JOIN ticket_item_components c ON c.line_id = i.id WHERE i.ticket_id = $1 ORDER BY i.product_id, c.component_id`,
+    const { rows: made } = await db.query<{ line_id: number } & Component>(
+      `SELECT c.line_id, c.component_id AS "componentId", c.quantity::float AS quantity
+       FROM ticket_items i JOIN ticket_item_components c ON c.line_id = i.id WHERE i.ticket_id = $1 ORDER BY c.line_id, c.component_id`,
       [saleId],
     )
-    const asSold = new Map<number, Component[]>() // the recipes of that day
-    for (const c of made) asSold.set(c.product_id, [...(asSold.get(c.product_id) ?? []), c])
-    const returned = body.items.flatMap((i) => takenBy(i, asSold))
+    const asSold = Map.groupBy(made, (c) => c.line_id) // the recipes of that day
+    const returned = [...back.values()].flatMap(({ line, quantity }) => takenBy({ productId: line.product_id, quantity }, asSold.get(line.id)))
     await lockProducts(
       db,
       { businessId, storeId },
       returned.map((r) => r.productId),
     )
     for (const r of returned) await moveStock(db, { storeId, ...r, reason: 'refund', employeeId, ticketId: refundId })
-    for (const item of body.items) {
-      const line = byProduct.get(item.productId)!
-      const cents = back.get(item.productId)!
+    for (const { line, quantity, cents } of back.values()) {
       await db.query(
-        `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity, cost_cents, line_total_cents, discount_cents)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        `WITH i AS (
+           INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity, cost_cents, line_total_cents, discount_cents, sale_line_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, sale_line_id
+         )
+         INSERT INTO ticket_item_options (line_id, option_id, group_name, name, price_cents)
+         SELECT i.id, o.option_id, o.group_name, o.name, o.price_cents FROM i JOIN ticket_item_options o ON o.line_id = i.sale_line_id ORDER BY o.id`,
         [
           refundId,
-          item.productId,
+          line.product_id,
           line.name,
           line.unit_price_cents,
-          item.quantity,
+          quantity,
           line.cost_cents,
           cents,
-          Math.max(0, lineTotalCents(line.unit_price_cents, item.quantity) - cents), // the share of the discount taken back
+          Math.max(0, lineTotalCents(line.unit_price_cents, quantity) - cents), // the share of the discount taken back
+          line.id,
         ],
       )
     }

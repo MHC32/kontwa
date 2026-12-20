@@ -158,6 +158,8 @@ describe('ticket detail', () => {
     expect(res.body).toMatchObject({ code, totalCents: 150_000, refundedCents: 75_000, employeeName: 'Vendeur Démo', cancelledAt: null })
     expect(res.body.items).toEqual([
       {
+        lineId: expect.any(Number),
+        options: [],
         productId: 1,
         name: 'Riz 5 lb',
         quantity: 2,

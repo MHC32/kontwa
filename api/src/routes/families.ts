@@ -178,7 +178,13 @@ familiesRouter.post('/store/families/:id/variants', requireRole('manager'), asyn
     if (twice) throw new HttpError(409, 'variant_exists', `${label(name, twice.optionValues)} existe déjà, peut-être archivé`)
     if (versions.length + list.length > MAX_VARIANTS) throw new HttpError(422, 'too_many_variants', `${MAX_VARIANTS} variantes au plus`)
     const { categoryId, soldBy, trackStock } = versions[0]!
-    return addItems(db, me, asItems({ name, categoryId, soldBy, trackStock }, options, list), familyId)
+    const ids = await addItems(db, me, asItems({ name, categoryId, soldBy, trackStock }, options, list), familyId)
+    // A new size takes the same extras as the others.
+    await db.query(
+      'INSERT INTO product_modifiers (product_id, group_id) SELECT p, group_id FROM unnest($1::int[]) p, product_modifiers WHERE product_id = $2',
+      [ids, versions[0]!.id],
+    )
+    return ids
   }).catch(catalogConflict)
   res.status(201).json({ ids })
 })

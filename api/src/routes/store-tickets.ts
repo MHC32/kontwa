@@ -4,6 +4,7 @@ import { authOf, requireRole } from '../auth.js'
 import { cell, money, sendCsv } from '../csv.js'
 import { pool } from '../db/pool.js'
 import { HttpError } from '../http.js'
+import { LINE_OPTIONS } from '../modifiers.js'
 import { periodDays, TIMEZONE } from '../period.js'
 
 // The back-office view of tickets: the whole store. The till's own list stays in tickets.ts.
@@ -123,14 +124,14 @@ storeTicketsRouter.get('/tickets/:id', requireRole('manager'), async (req, res) 
              FROM tickets r WHERE r.refund_of = t.id) AS refunds,
             -- "refundable" guides the screen; POST /tickets/:id/refund checks it again under a lock.
             (SELECT coalesce(json_agg(json_build_object(
-                      'productId', i.product_id, 'name', i.name, 'quantity', i.quantity::float, 'unitPriceCents', i.unit_price_cents,
+                      'lineId', i.id, 'productId', i.product_id, 'name', i.name, 'options', ${LINE_OPTIONS}, 'quantity', i.quantity::float, 'unitPriceCents', i.unit_price_cents,
                       'lineTotalCents', i.line_total_cents, 'discountCents', i.discount_cents, 'soldBy', p.sold_by,
                       'refundedCents', coalesce((SELECT sum(ri.line_total_cents) FROM ticket_items ri JOIN tickets r ON r.id = ri.ticket_id
-                                                 WHERE r.refund_of = t.id AND r.status = 'completed' AND ri.product_id = i.product_id), 0)::int,
+                                                 WHERE r.refund_of = t.id AND r.status = 'completed' AND ri.sale_line_id = i.id), 0)::int,
                       'refundable', CASE WHEN t.kind = 'sale' AND t.status = 'completed' THEN
                         (i.quantity - coalesce((SELECT sum(ri.quantity) FROM ticket_items ri JOIN tickets r ON r.id = ri.ticket_id
-                                                WHERE r.refund_of = t.id AND r.status = 'completed' AND ri.product_id = i.product_id), 0))::float
-                        ELSE 0 END) ORDER BY i.product_id), '[]')
+                                                WHERE r.refund_of = t.id AND r.status = 'completed' AND ri.sale_line_id = i.id), 0))::float
+                        ELSE 0 END) ORDER BY i.product_id, i.id), '[]')
              FROM ticket_items i JOIN products p ON p.id = i.product_id WHERE i.ticket_id = t.id) AS items,
             (SELECT coalesce(json_agg(json_build_object('id', p.id, 'name', p.method_name, 'kind', p.kind, 'amountCents', p.amount_cents,
                                                         'tenderedCents', p.tendered_cents, 'changeCents', p.change_cents) ORDER BY p.id), '[]')

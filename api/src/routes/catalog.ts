@@ -5,6 +5,7 @@ import { type Auth, authOf, requireRole } from '../auth.js'
 import { COST, componentsSchema, setComponents } from '../components.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
+import { MODIFIER_IDS, modifierIdsSchema, setModifiers } from '../modifiers.js'
 import { TIMEZONE } from '../period.js'
 import { assertCountable, lockProducts, moveStock, noteSchema, quantitySchema } from '../stock.js'
 import { MY_STORES } from './stores.js'
@@ -33,16 +34,23 @@ const itemFields = z.object({
   trackStock: z.boolean(),
   lowStockAt: quantitySchema.nullable(),
   components: componentsSchema.default([]),
+  modifierIds: modifierIdsSchema.default([]),
 })
 /** Sold by the piece, and its stock is the one of its components. */
 const composite = (item: { components: unknown[]; soldBy: string; trackStock: boolean }) =>
   !item.components.length || (item.soldBy === 'unit' && !item.trackStock)
+/** ponytail: an extra costs so much per piece; by the kilo it would need a price of its own. */
+const byThePiece = (item: { modifierIds: unknown[]; soldBy: string }) => !item.modifierIds.length || item.soldBy === 'unit'
 const COMPOSITE = 'A composite item is sold by the unit, without a stock of its own'
 export const wholeUnits = (item: { soldBy: string; lowStockAt: number | null; stock?: number }) =>
   item.soldBy === 'weight' || (Number.isInteger(item.lowStockAt ?? 0) && Number.isInteger(item.stock ?? 0))
-const createBody = itemFields.extend({ stock: quantitySchema }).refine(wholeUnits, 'Whole units only').refine(composite, COMPOSITE)
+const createBody = itemFields
+  .extend({ stock: quantitySchema })
+  .refine(wholeUnits, 'Whole units only')
+  .refine(composite, COMPOSITE)
+  .refine(byThePiece, 'Extras by the piece')
 // ponytail: two managers editing the same item at once, the last one wins; add a version check if it ever hurts.
-const updateBody = itemFields.refine(wholeUnits, 'Whole units only').refine(composite, COMPOSITE)
+const updateBody = itemFields.refine(wholeUnits, 'Whole units only').refine(composite, COMPOSITE).refine(byThePiece, 'Extras by the piece')
 
 /** An item and its row in the open shop ($1). */
 const SHELF = `products p JOIN store_products sp ON sp.product_id = p.id AND sp.store_id = $1 LEFT JOIN categories c ON c.id = p.category_id
@@ -56,7 +64,7 @@ const ITEM = `p.id, p.name, p.category_id AS "categoryId", c.name AS "categoryNa
   sp.stock::float AS stock, sp.available, p.track_stock AS "trackStock", sp.low_stock_at::float AS "lowStockAt",
   p.photo_id AS "photoId", p.archived_at IS NOT NULL AS archived, (${LOW_STOCK}) AS low,
   p.family_id AS "familyId", f.name AS "familyName", p.option_values AS "optionValues",
-  EXISTS (SELECT 1 FROM product_components pc WHERE pc.product_id = p.id) AS composite`
+  EXISTS (SELECT 1 FROM product_components pc WHERE pc.product_id = p.id) AS composite, ${MODIFIER_IDS} AS "modifierIds"`
 
 export const catalogConflict = wordConflict({
   products_store_sku_key: ['sku_taken', 'Cette référence est déjà utilisée par un autre article, peut-être archivé'],
@@ -153,7 +161,7 @@ catalogRouter.put('/store/products/:id/stores/:storeId', requireRole('manager'),
   res.status(204).end()
 })
 
-type NewItem = Omit<z.infer<typeof createBody>, 'components'>
+type NewItem = Omit<z.infer<typeof createBody>, 'components' | 'modifierIds'>
 
 /** Puts new items on the shelves of every shop. The stock typed in the form is the one of the open shop. */
 export async function addItems(
@@ -202,6 +210,7 @@ catalogRouter.post('/store/products', requireRole('manager'), async (req, res) =
   const created = await withTransaction(async (db) => {
     const [productId] = (await addItems(db, me, [item])) as [number]
     await setComponents(db, me.businessId, productId, item.components)
+    await setModifiers(db, me.businessId, productId, item.modifierIds)
     return productId
   }).catch(catalogConflict)
   res.status(201).json({ id: created })
@@ -247,6 +256,7 @@ catalogRouter.put('/store/products/:id', requireRole('manager'), async (req, res
         [productId, item.name, item.categoryId, item.priceCents, item.costCents, item.soldBy, item.sku, item.barcode, item.trackStock],
       )
     }
+    await setModifiers(db, businessId, productId, item.modifierIds)
     await db.query('UPDATE store_products SET low_stock_at = $3 WHERE store_id = $1 AND product_id = $2', [storeId, productId, item.lowStockAt])
   }).catch(catalogConflict)
   res.json({ id: productId })

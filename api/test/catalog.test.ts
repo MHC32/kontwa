@@ -119,6 +119,7 @@ describe('items', () => {
       optionValues: null,
       composite: false, // not made of other items
       components: [],
+      modifierIds: [],
       sold: false,
       available: true,
       basePriceCents: ITEM.priceCents,
