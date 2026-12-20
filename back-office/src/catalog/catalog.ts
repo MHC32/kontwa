@@ -24,6 +24,10 @@ export type ItemRow = ItemFields & {
   archived: boolean
   low: boolean
   photoId: string | null
+  // One version of an item (a size, a colour); all null for an item with a single version.
+  familyId: number | null
+  familyName: string | null
+  optionValues: string[] | null
 }
 
 export type ListedItem = ItemRow & { soldThisWeek: number; categoryCount: number } // the whole shelf, even when a page cuts it
@@ -54,7 +58,7 @@ export function useCatalogChange<T, R>(call: (input: T) => Promise<R>) {
     // Also after an error: if only the answer was lost, the screen shows what was really saved.
     onSettled: () =>
       Promise.all(
-        ['items', 'item', 'categories', 'summary', 'stores', 'stock', 'orders', 'suppliers'].map((key) =>
+        ['items', 'item', 'family', 'categories', 'summary', 'stores', 'stock', 'orders', 'suppliers'].map((key) =>
           queryClient.invalidateQueries({ queryKey: [key] }),
         ),
       ),
@@ -74,6 +78,27 @@ export function useSaveItem(id: number | undefined) {
     if (photo !== undefined) await saveImage(`/store/products/${savedId.current}/photo`, photo)
   })
 }
+
+/** What every version of an item shares. `options` names what tells them apart: ["Taille", "Couleur"]. */
+export type FamilyFields = Pick<ItemFields, 'name' | 'categoryId' | 'soldBy' | 'trackStock'> & { options: string[] }
+export type NewVariant = Pick<ItemFields, 'priceCents' | 'costCents' | 'sku' | 'barcode' | 'lowStockAt'> & { optionValues: string[]; stock: number }
+export type Variant = Pick<ItemRow, 'id' | 'priceCents' | 'costCents' | 'stock' | 'photoId' | 'archived'> & { optionValues: string[] }
+export type Family = FamilyFields & { id: number; sold: boolean; variants: Variant[] }
+
+export const useFamily = (id: number | undefined) =>
+  useQuery({ queryKey: ['family', id], queryFn: () => api<Family>(`/store/families/${id}`), enabled: id !== undefined })
+export const useCreateFamily = () =>
+  useCatalogChange((body: FamilyFields & { variants: NewVariant[] }) => api<{ id: number }>('/store/families', { method: 'POST', body }))
+export const useSaveFamily = (id: number) => useCatalogChange((body: FamilyFields) => api(`/store/families/${id}`, { method: 'PUT', body }))
+export const useAddVariant = (familyId: number) =>
+  useCatalogChange((variant: NewVariant) => api(`/store/families/${familyId}/variants`, { method: 'POST', body: { variants: [variant] } }))
+export const useArchiveFamily = (id: number) =>
+  useCatalogChange((archived: boolean) => api(`/store/families/${id}/archived`, { method: 'PUT', body: { archived } }))
+/** An item already in sale becomes the first version of a family. */
+export const useStartFamily = (itemId: number) =>
+  useCatalogChange((body: { options: string[]; optionValues: string[] }) =>
+    api<{ id: number }>(`/store/products/${itemId}/family`, { method: 'POST', body }),
+  )
 
 export const useSaveShelf = (id: number, storeId: number) =>
   useCatalogChange((body: Pick<ItemInStore, 'priceCents' | 'lowStockAt' | 'available'>) =>

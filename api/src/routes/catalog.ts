@@ -1,6 +1,7 @@
 import { Router } from 'express'
+import type pg from 'pg'
 import { z } from 'zod'
-import { authOf, requireRole } from '../auth.js'
+import { type Auth, authOf, requireRole } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 import { TIMEZONE } from '../period.js'
@@ -11,9 +12,9 @@ import { MY_STORES } from './stores.js'
 export const catalogRouter = Router()
 
 const id = z.coerce.number().int().positive()
-const cents = z.number().int().max(100_000_000)
+export const cents = z.number().int().max(100_000_000)
 /** An empty box in the form means "none", and two items without a reference are not duplicates. */
-const reference = z
+export const reference = z
   .string()
   .trim()
   .max(40)
@@ -31,14 +32,15 @@ const itemFields = z.object({
   trackStock: z.boolean(),
   lowStockAt: quantitySchema.nullable(),
 })
-const wholeUnits = (item: { soldBy: string; lowStockAt: number | null; stock?: number }) =>
+export const wholeUnits = (item: { soldBy: string; lowStockAt: number | null; stock?: number }) =>
   item.soldBy === 'weight' || (Number.isInteger(item.lowStockAt ?? 0) && Number.isInteger(item.stock ?? 0))
 const createBody = itemFields.extend({ stock: quantitySchema }).refine(wholeUnits, 'Whole units only')
 // ponytail: two managers editing the same item at once, the last one wins; add a version check if it ever hurts.
 const updateBody = itemFields.refine(wholeUnits, 'Whole units only')
 
 /** An item and its row in the open shop ($1). */
-const SHELF = 'products p JOIN store_products sp ON sp.product_id = p.id AND sp.store_id = $1 LEFT JOIN categories c ON c.id = p.category_id'
+const SHELF = `products p JOIN store_products sp ON sp.product_id = p.id AND sp.store_id = $1 LEFT JOIN categories c ON c.id = p.category_id
+  LEFT JOIN product_families f ON f.id = p.family_id`
 
 /** Tracked items at or below their alert level; nothing left counts as an alert when no level is set. */
 export const LOW_STOCK = 'sp.available AND p.track_stock AND p.archived_at IS NULL AND sp.stock <= coalesce(sp.low_stock_at, 0)'
@@ -46,17 +48,19 @@ export const LOW_STOCK = 'sp.available AND p.track_stock AND p.archived_at IS NU
 const ITEM = `p.id, p.name, p.category_id AS "categoryId", c.name AS "categoryName", c.color AS "categoryColor",
   coalesce(sp.price_cents, p.price_cents) AS "priceCents", p.cost_cents AS "costCents", p.sold_by AS "soldBy", p.sku, p.barcode,
   sp.stock::float AS stock, sp.available, p.track_stock AS "trackStock", sp.low_stock_at::float AS "lowStockAt",
-  p.photo_id AS "photoId", p.archived_at IS NOT NULL AS archived, (${LOW_STOCK}) AS low`
+  p.photo_id AS "photoId", p.archived_at IS NOT NULL AS archived, (${LOW_STOCK}) AS low,
+  p.family_id AS "familyId", f.name AS "familyName", p.option_values AS "optionValues"`
 
-const conflict = wordConflict({
+export const catalogConflict = wordConflict({
   products_store_sku_key: ['sku_taken', 'Cette référence est déjà utilisée par un autre article, peut-être archivé'],
   products_store_barcode_key: ['barcode_taken', 'Ce code-barres est déjà utilisé par un autre article, peut-être archivé'],
+  products_family_values_key: ['variant_exists', 'Cette variante existe déjà, peut-être archivée'],
   categories_store_name_key: ['category_exists', 'Une catégorie porte déjà ce nom'],
 })
 
-const itemNotFound = () => new HttpError(404, 'product_not_found', 'Article introuvable')
+export const itemNotFound = () => new HttpError(404, 'product_not_found', 'Article introuvable')
 
-async function assertCategory(businessId: number, categoryId: number | null) {
+export async function assertCategory(businessId: number, categoryId: number | null) {
   if (categoryId === null) return
   const { rowCount } = await pool.query('SELECT 1 FROM categories WHERE id = $1 AND business_id = $2', [categoryId, businessId])
   if (!rowCount) throw new HttpError(422, 'category_not_found', 'Cette catégorie n’existe plus')
@@ -79,7 +83,7 @@ catalogRouter.get('/store/products', requireRole('manager'), async (req, res) =>
        AND ($4::int IS NULL OR p.category_id = $4)`
   const params = [storeId, search ? `%${search.replace(/[\\%_]/g, '\\$&')}%` : null, search ?? null, categoryId ?? null]
   const [products, total, counts] = await Promise.all([
-    // Shelf by shelf, in the order the categories were created. categoryCount is the whole shelf, even when a page cuts it.
+    // Shelf by shelf, in the order the categories were created; the versions of an item together, in the order they were added (S, M, L). categoryCount is the whole shelf, even when a page cuts it.
     pool.query(
       `WITH week AS (
          SELECT i.product_id, sum(CASE WHEN t.kind = 'sale' THEN i.quantity ELSE -i.quantity END)::float AS sold
@@ -90,7 +94,7 @@ catalogRouter.get('/store/products', requireRole('manager'), async (req, res) =>
        )
        SELECT ${ITEM}, coalesce(week.sold, 0) AS "soldThisWeek", (count(*) OVER (PARTITION BY p.category_id))::int AS "categoryCount"
        FROM ${SHELF} LEFT JOIN week ON week.product_id = p.id
-       WHERE ${where} ORDER BY p.category_id NULLS LAST, lower(p.name), p.id LIMIT $5 OFFSET $6`,
+       WHERE ${where} ORDER BY p.category_id NULLS LAST, lower(coalesce(f.name, p.name)), p.family_id, p.id LIMIT $5 OFFSET $6`,
       [...params, limit, (page - 1) * limit, TIMEZONE],
     ),
     pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${SHELF} WHERE ${where}`, params),
@@ -137,30 +141,62 @@ catalogRouter.put('/store/products/:id/stores/:storeId', requireRole('manager'),
   res.status(204).end()
 })
 
-catalogRouter.post('/store/products', requireRole('manager'), async (req, res) => {
-  const { businessId, storeId, employeeId } = authOf(res.locals)
-  const item = createBody.parse(req.body)
-  await assertCategory(businessId, item.categoryId)
-  const created = await withTransaction(async (db) => {
-    // A shop opened at the same moment waits here (see POST /stores): it will find this item.
-    await db.query('SELECT 1 FROM businesses WHERE id = $1 FOR SHARE', [businessId])
+type NewItem = z.infer<typeof createBody>
+
+/** Puts new items on the shelves of every shop. The stock typed in the form is the one of the open shop. */
+export async function addItems(
+  db: pg.PoolClient,
+  { businessId, storeId, employeeId }: Auth,
+  items: Array<NewItem & { optionValues?: string[] }>,
+  familyId: number | null = null,
+): Promise<number[]> {
+  // A shop opened at the same moment waits here (see POST /stores): it will find these items.
+  await db.query('SELECT 1 FROM businesses WHERE id = $1 FOR SHARE', [businessId])
+  const ids: number[] = []
+  for (const item of items) {
     const { rows } = await db.query<{ id: number }>(
-      `INSERT INTO products (business_id, name, category_id, price_cents, cost_cents, sold_by, sku, barcode, track_stock)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-      [businessId, item.name, item.categoryId, item.priceCents, item.costCents, item.soldBy, item.sku, item.barcode, item.trackStock],
+      `INSERT INTO products (business_id, name, category_id, price_cents, cost_cents, sold_by, sku, barcode, track_stock, family_id, option_values)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      [
+        businessId,
+        item.name,
+        item.categoryId,
+        item.priceCents,
+        item.costCents,
+        item.soldBy,
+        item.sku,
+        item.barcode,
+        item.trackStock,
+        familyId,
+        item.optionValues ?? null,
+      ],
     )
     const productId = rows[0]!.id
-    // Every shop gets the item; the stock typed in the form is the one of the open shop.
     await db.query('INSERT INTO store_products (store_id, product_id, low_stock_at) SELECT id, $2, $3 FROM stores WHERE business_id = $1', [
       businessId,
       productId,
       item.lowStockAt,
     ])
     if (item.stock > 0) await moveStock(db, { storeId, productId, quantity: item.stock, reason: 'initial', employeeId })
-    return productId
-  }).catch(conflict)
+    ids.push(productId)
+  }
+  return ids
+}
+
+catalogRouter.post('/store/products', requireRole('manager'), async (req, res) => {
+  const me = authOf(res.locals)
+  const item = createBody.parse(req.body)
+  await assertCategory(me.businessId, item.categoryId)
+  const [created] = await withTransaction((db) => addItems(db, me, [item])).catch(catalogConflict)
   res.status(201).json({ id: created })
 })
+
+/** Kilos cannot become units once sold: past quantities would change meaning. The items must be locked FOR UPDATE by the caller. */
+export async function assertNeverSold(db: pg.PoolClient, productIds: number[]) {
+  // A query of its own on purpose: it sees a sale that was committed while we waited for the lock.
+  const { rowCount } = await db.query('SELECT 1 FROM ticket_items WHERE product_id = ANY($1::int[]) LIMIT 1', [productIds])
+  if (rowCount) throw new HttpError(409, 'sold_by_locked', 'Article déjà vendu : créez-en un autre pour changer entre unité et poids')
+}
 
 // The stock is not part of the edit: saving a form opened an hour ago would erase the sales made since.
 catalogRouter.put('/store/products/:id', requireRole('manager'), async (req, res) => {
@@ -170,23 +206,32 @@ catalogRouter.put('/store/products/:id', requireRole('manager'), async (req, res
   await assertCategory(businessId, item.categoryId)
   await withTransaction(async (db) => {
     // FOR UPDATE: a sale of this item waits, so it cannot slip in between the check and the change of unit.
-    const { rows: locked } = await db.query<{ sold_by: string }>('SELECT sold_by FROM products WHERE id = $1 AND business_id = $2 FOR UPDATE', [
-      productId,
-      businessId,
-    ])
-    if (!locked[0]) throw itemNotFound()
-    if (locked[0].sold_by !== item.soldBy) {
-      // A second query on purpose: it sees a sale that was committed while we waited for the lock.
-      const { rowCount } = await db.query('SELECT 1 FROM ticket_items WHERE product_id = $1 LIMIT 1', [productId])
-      if (rowCount) throw new HttpError(409, 'sold_by_locked', 'Article déjà vendu : créez-en un autre pour changer entre unité et poids')
-    }
-    await db.query(
-      `UPDATE products SET name = $2, category_id = $3, price_cents = $4, cost_cents = $5, sold_by = $6, sku = $7, barcode = $8,
-              track_stock = $9 WHERE id = $1`,
-      [productId, item.name, item.categoryId, item.priceCents, item.costCents, item.soldBy, item.sku, item.barcode, item.trackStock],
+    const { rows: locked } = await db.query<{ soldBy: 'unit' | 'weight'; familyId: number | null }>(
+      'SELECT sold_by AS "soldBy", family_id AS "familyId" FROM products WHERE id = $1 AND business_id = $2 FOR UPDATE',
+      [productId, businessId],
     )
+    const before = locked[0]
+    if (!before) throw itemNotFound()
+    if (before.familyId !== null) {
+      // The name, the shelf, the unit and the tracking of a version are its family's: what this form says of them is left aside.
+      if (!wholeUnits({ ...item, soldBy: before.soldBy })) throw new HttpError(422, 'quantity_not_whole', 'Cet article se compte à l’unité')
+      await db.query('UPDATE products SET price_cents = $2, cost_cents = $3, sku = $4, barcode = $5 WHERE id = $1', [
+        productId,
+        item.priceCents,
+        item.costCents,
+        item.sku,
+        item.barcode,
+      ])
+    } else {
+      if (before.soldBy !== item.soldBy) await assertNeverSold(db, [productId])
+      await db.query(
+        `UPDATE products SET name = $2, category_id = $3, price_cents = $4, cost_cents = $5, sold_by = $6, sku = $7, barcode = $8,
+                track_stock = $9 WHERE id = $1`,
+        [productId, item.name, item.categoryId, item.priceCents, item.costCents, item.soldBy, item.sku, item.barcode, item.trackStock],
+      )
+    }
     await db.query('UPDATE store_products SET low_stock_at = $3 WHERE store_id = $1 AND product_id = $2', [storeId, productId, item.lowStockAt])
-  }).catch(conflict)
+  }).catch(catalogConflict)
   res.json({ id: productId })
 })
 
@@ -247,7 +292,7 @@ catalogRouter.post('/categories', requireRole('manager'), async (req, res) => {
   const { name, color } = categoryBody.parse(req.body)
   const { rows } = await pool
     .query('INSERT INTO categories (business_id, name, color) VALUES ($1, $2, $3) RETURNING id, name, color', [businessId, name, color])
-    .catch(conflict)
+    .catch(catalogConflict)
   res.status(201).json(rows[0])
 })
 
@@ -261,7 +306,7 @@ catalogRouter.put('/categories/:id', requireRole('manager'), async (req, res) =>
       name,
       color,
     ])
-    .catch(conflict)
+    .catch(catalogConflict)
   if (!rows[0]) throw categoryNotFound()
   res.json(rows[0])
 })

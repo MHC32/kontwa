@@ -18,10 +18,11 @@ import { ItemDialog } from './ItemDialog'
 import { PaySheet } from './PaySheet'
 import { SaleDone } from './SaleDone'
 import { canScan, Scanner } from './Scanner'
-import { type Basket, EMPTY, findByCode, type Product, type Sale, totals, useCategories, useProducts, withItem } from './till'
+import { type Basket, EMPTY, findByCode, type Product, type Sale, tiles, totals, useCategories, useProducts, withItem } from './till'
+import { VersionSheet } from './VersionSheet'
 
 type SellProps = { store: TillStore; seller: Seller; basket: Basket; onBasket: (basket: Basket) => void; onLock: () => void }
-type Open = 'basket' | 'pay' | 'drawer' | 'scan' | { ask: Product } | { done: Sale } | null
+type Open = 'basket' | 'pay' | 'drawer' | 'scan' | { ask: Product } | { family: Product } | { done: Sale } | null
 
 const headerButton = 'grid size-11 place-items-center rounded-[10px] hover:bg-wall-deep'
 
@@ -137,11 +138,19 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
             <Empty title="Aucun article">{search ? 'Essayez un autre mot.' : 'Ajoutez vos articles dans le back-office.'}</Empty>
           )}
           <ul className="mt-1 grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-3">
-            {products.data?.products.map((p) => (
-              <li key={p.id}>
-                <Tile item={p} inBasket={basket.lines.find((l) => l.item.id === p.id)?.quantity} onChoose={() => choose(p)} />
-              </li>
-            ))}
+            {tiles(products.data?.products ?? []).map((versions) => {
+              const [first] = versions as [Product]
+              const ids = new Set(versions.map((v) => v.id))
+              return (
+                <li key={first.id}>
+                  <Tile
+                    versions={versions}
+                    inBasket={basket.lines.filter((l) => ids.has(l.item.id)).reduce((sum, l) => sum + l.quantity, 0)}
+                    onChoose={() => (versions.length > 1 ? setOpen({ family: first }) : choose(first))}
+                  />
+                </li>
+              )
+            })}
           </ul>
         </main>
         {wide && (
@@ -190,6 +199,17 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
       )}
       {open === 'drawer' && <Drawer seller={seller} onClose={() => setOpen(null)} />}
       {open === 'scan' && <Scanner status={heard} onCode={scanned} onClose={() => setOpen(null)} />}
+      {typeof open === 'object' && open && 'family' in open && (
+        <VersionSheet
+          of={open.family}
+          lines={basket.lines}
+          onClose={() => setOpen(null)}
+          onChoose={(version) => {
+            setOpen(null)
+            choose(version)
+          }}
+        />
+      )}
       {typeof open === 'object' && open && 'ask' in open && (
         <ItemDialog
           item={open.ask}
@@ -207,8 +227,13 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
   )
 }
 
-function Tile({ item, inBasket, onChoose }: { item: Product; inBasket: number | undefined; onChoose: () => void }) {
-  const out = item.trackStock && item.stock <= 0
+function Tile({ versions, inBasket, onChoose }: { versions: Product[]; inBasket: number; onChoose: () => void }) {
+  const [item] = versions as [Product]
+  const several = versions.length > 1
+  const out = versions.every((v) => v.trackStock && v.stock <= 0)
+  const prices = versions.map((v) => v.priceCents)
+  const lowest = prices.includes(null) ? null : Math.min(...(prices as number[]))
+  const photoId = versions.find((v) => v.photoId)?.photoId ?? null
   return (
     <button
       type="button"
@@ -217,14 +242,22 @@ function Tile({ item, inBasket, onChoose }: { item: Product; inBasket: number | 
         inBasket ? 'border-strong' : 'border-border'
       }`}
     >
-      <ProductPhoto src={imageUrl(item.photoId)} size="wide" />
-      <span className="font-semibold leading-tight">{item.name}</span>
+      <ProductPhoto src={imageUrl(photoId)} size="wide" />
+      <span className="font-semibold leading-tight">{several ? item.familyName : item.name}</span>
       <span className="mt-auto flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
-        <strong className="font-display text-base tabular-nums">{item.priceCents === null ? 'Prix libre' : formatHtg(item.priceCents)}</strong>
+        <strong className="font-display text-base tabular-nums">
+          {lowest === null ? 'Prix libre' : `${prices.some((p) => p !== lowest) ? 'dès ' : ''}${formatHtg(lowest)}`}
+        </strong>
         {/* A count can be wrong: the seller is warned, never stopped. */}
-        {out ? <span className="font-semibold text-danger">Épuisé ?</span> : item.soldBy === 'weight' && <span className="text-muted">le kg</span>}
+        {out ? (
+          <span className="font-semibold text-danger">Épuisé ?</span>
+        ) : several ? (
+          <span className="text-muted">{versions.length} choix</span>
+        ) : (
+          item.soldBy === 'weight' && <span className="text-muted">le kg</span>
+        )}
       </span>
-      {inBasket && (
+      {inBasket > 0 && (
         <span className="absolute top-1 right-1 min-w-8 rounded-full bg-strong px-2 py-1 text-center font-bold text-on-strong text-sm tabular-nums">
           {formatQuantity(inBasket)}
           <span className="sr-only"> dans le panier</span>

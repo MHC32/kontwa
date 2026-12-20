@@ -13,6 +13,7 @@ import { Segmented } from '../ui/Segmented'
 import { useExistingPage, useFilters } from '../ui/useFilters'
 import { CategoryDialog } from './CategoryDialog'
 import { type Category, type ListedItem, useCategories, useItems } from './catalog'
+import { FamilySheet } from './FamilySheet'
 import { ItemSheet } from './ItemSheet'
 import { PriceTag } from './PriceTag'
 
@@ -40,6 +41,7 @@ export function ItemsPage() {
   useExistingPage(filters, data?.products.length, data?.total)
 
   const address = params.toString()
+  const close = () => navigate({ pathname: '/articles', search: address }, { replace: true })
   const lastPage = data !== undefined && page >= Math.ceil(data.total / size)
   // A new category shows at once, as a shelf to fill.
   const empty = !search && !status && lastPage ? (categories.data?.categories.filter((c) => c.itemCount === 0) ?? []) : []
@@ -146,10 +148,17 @@ export function ItemsPage() {
         />
       </div>
 
-      {id && <ItemSheet key={id} id={id} onClose={() => navigate({ pathname: '/articles', search: address }, { replace: true })} />}
+      {id && <OpenSheet key={id} id={id} onClose={close} />}
       {category && <CategoryDialog category={category === 'new' ? undefined : category} onClose={() => setCategory(null)} />}
     </section>
   )
+}
+
+/** /articles/12 is an item, /articles/famille-3 all the versions of one, /articles/variantes a new one with versions. */
+function OpenSheet({ id, onClose }: { id: string; onClose: () => void }) {
+  if (id === 'variantes') return <FamilySheet id={undefined} onClose={onClose} />
+  if (id.startsWith('famille-')) return <FamilySheet id={Number(id.slice('famille-'.length))} onClose={onClose} />
+  return <ItemSheet id={id} onClose={onClose} />
 }
 
 function LowSentence({ count }: { count: number }) {

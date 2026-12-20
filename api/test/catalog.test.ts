@@ -114,6 +114,9 @@ describe('items', () => {
       archived: false,
       low: false,
       photoId: null,
+      familyId: null, // a single version
+      familyName: null,
+      optionValues: null,
       sold: false,
       available: true,
       basePriceCents: ITEM.priceCents,

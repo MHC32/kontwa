@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { useMe } from '../auth/session'
 import { centsToText, formatAmount, formatQuantity, parseDecimal } from '../lib/format'
 import { useImageDraft } from '../lib/image'
@@ -14,6 +14,7 @@ import { Sheet, SheetForm } from '../ui/Sheet'
 import { type Category, type Item, type ItemInStore, useAdjustStock, useArchiveItem, useCategories, useItem, useSaveItem } from './catalog'
 import { AMOUNT, KILOS, toQuantity, UNITS } from './inputs'
 import { PriceTag } from './PriceTag'
+import { StartFamily } from './StartFamily'
 import { ShelfDialog, StoreShelves } from './StoreShelves'
 
 /** `id` is "nouveau" to create one. */
@@ -50,6 +51,9 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
   const archive = useArchiveItem(item?.id ?? 0)
 
   const [shelf, setShelf] = useState<ItemInStore | null>(null)
+  const [splitting, setSplitting] = useState(false)
+  const { search } = useLocation()
+  const isVersion = item?.familyId != null // its name, its shelf, its unit and its tracking are the family's
   const openStoreId = useMe().data?.store.id
   const several = item !== undefined && item.stores.length > 1
   const ownPrice = item?.stores.find((s) => s.storeId === openStoreId)?.priceCents ?? null
@@ -131,6 +135,25 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
         }
       >
         {(save.error ?? archive.error) && <Alert>{(save.error ?? archive.error)?.message}</Alert>}
+        {isVersion ? (
+          <p className="rounded-[10px] bg-bg p-4">
+            Une variante de <strong>{item.familyName}</strong>. Le nom, la catégorie et le suivi du stock se changent pour toutes à la fois.{' '}
+            <Link to={{ pathname: `/articles/famille-${item.familyId}`, search }} className={linkClass}>
+              Voir toutes les variantes
+            </Link>
+          </p>
+        ) : item ? (
+          <Button onClick={() => setSplitting(true)} className="w-fit">
+            Ajouter des variantes
+          </Button>
+        ) : (
+          <p className="text-muted">
+            Plusieurs tailles ou couleurs ?{' '}
+            <Link to={{ pathname: '/articles/variantes', search }} className={linkClass}>
+              Créer un article avec variantes
+            </Link>
+          </p>
+        )}
         <ImagePicker
           picture={<ProductPhoto src={photo.src} size="big" />}
           chosen={photo.src !== null}
@@ -140,11 +163,18 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
           onChange={photo.setChange}
         />
         <Field label="Nom">
-          <input required maxLength={80} value={form.name} onChange={(e) => set({ name: e.target.value })} className={fieldClass} />
+          <input
+            required
+            maxLength={80}
+            disabled={isVersion}
+            value={form.name}
+            onChange={(e) => set({ name: e.target.value })}
+            className={fieldClass}
+          />
         </Field>
         <div className="grid grid-cols-2 gap-5">
           <Field label="Catégorie">
-            <select value={form.categoryId} onChange={(e) => set({ categoryId: e.target.value })} className={fieldClass}>
+            <select value={form.categoryId} disabled={isVersion} onChange={(e) => set({ categoryId: e.target.value })} className={fieldClass}>
               <option value="">Sans catégorie</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -153,11 +183,11 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
               ))}
             </select>
           </Field>
-          <Field label="Vendu" hint={item?.sold ? 'Déjà vendu : ce choix ne change plus.' : undefined}>
+          <Field label="Vendu" hint={item?.sold && !isVersion ? 'Déjà vendu : ce choix ne change plus.' : undefined}>
             <select
               value={form.soldBy}
               onChange={(e) => set({ soldBy: e.target.value === 'weight' ? 'weight' : 'unit' })}
-              disabled={item?.sold}
+              disabled={item?.sold || isVersion}
               className={fieldClass}
             >
               <option value="unit">À l’unité</option>
@@ -189,7 +219,7 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
         <Check label="Prix saisi à la caisse (recharge, service)" checked={form.priceAtTill} onChange={(priceAtTill) => set({ priceAtTill })} />
 
         <hr className="border-border" />
-        <Check label="Suivre le stock" checked={form.trackStock} onChange={(trackStock) => set({ trackStock })} />
+        {!isVersion && <Check label="Suivre le stock" checked={form.trackStock} onChange={(trackStock) => set({ trackStock })} />}
         {form.trackStock && (
           <>
             {item?.trackStock && <StockMove item={item} />}
@@ -223,6 +253,7 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
       </SheetForm>
 
       {/* Outside the form: saving one shop must not also save the sheet behind it. */}
+      {item && splitting && <StartFamily item={item} onClose={() => setSplitting(false)} />}
       {item && shelf && (
         <ShelfDialog
           item={item}

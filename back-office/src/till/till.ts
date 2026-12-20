@@ -13,6 +13,9 @@ export type Product = {
   stock: number
   trackStock: boolean
   photoId: string | null
+  familyId: number | null // a version of an item sold in several sizes or colours
+  familyName: string | null
+  optionValues: string[] | null
 }
 export type Line = { item: Product; quantity: number; unitPriceCents: number }
 export type Buyer = { id: number; number: number; fullName: string; phone: string | null; cardId: number | null }
@@ -78,6 +81,24 @@ export const useProducts = (search: string, categoryId: number | null) =>
         `/products?${new URLSearchParams({ limit: '100', search, ...(categoryId && { categoryId: String(categoryId) }) })}`,
       ),
     placeholderData: (previous) => previous,
+  })
+
+/** One tile per item: the versions of a family, which the API sends side by side, stand behind a single one. */
+export function tiles(products: Product[]): Product[][] {
+  const result: Product[][] = []
+  for (const p of products) {
+    const last = result.at(-1)
+    if (last && p.familyId !== null && last[0]?.familyId === p.familyId) last.push(p)
+    else result.push([p])
+  }
+  return result
+}
+
+/** Every version, even those a search or the first hundred left out. */
+export const useVersions = (familyId: number) =>
+  useQuery({
+    queryKey: ['till', 'products', 'family', familyId],
+    queryFn: () => api<{ products: Product[] }>(`/products?${new URLSearchParams({ familyId: String(familyId), limit: '200' })}`),
   })
 
 /** The item of a scanned code, or null. Never a near match: a wrong item would be sold. */

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { saveSession, saveStore } from './device'
 import { TillApp } from './TillApp'
-import { type Method, type Product, quickCash, totals, withItem } from './till'
+import { type Method, type Product, quickCash, tiles, totals, withItem } from './till'
 
 const item = (change: Partial<Product>): Product => ({
   id: 1,
@@ -16,6 +16,9 @@ const item = (change: Partial<Product>): Product => ({
   stock: 5,
   trackStock: true,
   photoId: null,
+  familyId: null,
+  familyName: null,
+  optionValues: null,
   ...change,
 })
 const RICE = item({})
@@ -193,4 +196,9 @@ it('goes back to the PIN when the day is over, without losing the basket', async
   window.dispatchEvent(new Event('till-locked'))
   for (const digit of '2222') await user.click(await screen.findByRole('button', { name: digit }))
   expect(await screen.findByRole('button', { name: /1 article/ })).toBeInTheDocument()
+})
+
+it('shows the versions of an item as one tile', () => {
+  const shirt = (id: number, size: string) => item({ id, name: `T-shirt (${size})`, familyId: 4, familyName: 'T-shirt', optionValues: [size] })
+  expect(tiles([RICE, LOOSE, shirt(5, 'S'), shirt(6, 'M'), SOAP]).map((t) => t.map((p) => p.id))).toEqual([[1], [2], [5, 6], [3]])
 })
