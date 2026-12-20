@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../lib/api'
 
-export type Cut = 'item' | 'category' | 'employee' | 'customer' | 'store' | 'day' | 'hour' | 'payment'
+export type Cut = 'item' | 'category' | 'employee' | 'customer' | 'store' | 'day' | 'hour' | 'payment' | 'discount' | 'tax' | 'option'
 export type Figures = {
   saleCount: number
   netCents: number
@@ -11,9 +11,16 @@ export type Figures = {
   discountCents: number
   quantity: number
 }
-/** Payments have no cost: a method is not bought. */
+/** Payments, discounts, taxes and extras have no profit. `baseCents`: the sales a tax was counted on. */
 export type ReportRow = Pick<Figures, 'saleCount' | 'netCents'> &
-  Partial<Figures> & { key: string | number | null; name: string; soldBy?: 'unit' | 'weight'; photoId?: string | null; commissionCents?: number }
+  Partial<Figures> & {
+    key: string | number | null
+    name: string
+    soldBy?: 'unit' | 'weight'
+    photoId?: string | null
+    commissionCents?: number
+    baseCents?: number
+  }
 
 export const useSalesReport = (query: string) =>
   useQuery({

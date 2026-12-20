@@ -13,7 +13,7 @@ export const recipeText = (parts: Line[]) =>
 
 type RecipeSheetProps = { itemId: number | undefined; parts: Line[]; onSave: (parts: Line[]) => void; onClose: () => void }
 
-/** What goes in one basket, one dish. Selling it takes these items from the stock. */
+/** What goes in one basket, one dish. Selling it, or making it ahead, takes these items from the stock. */
 export function RecipeSheet({ itemId, parts, onSave, onClose }: RecipeSheetProps) {
   const [lines, setLines] = useState(parts)
   const cost = recipeCost(lines)
@@ -28,7 +28,7 @@ export function RecipeSheet({ itemId, parts, onSave, onClose }: RecipeSheetProps
         }
       >
         <p className="text-muted">
-          Indiquez ce qu’il faut pour <strong className="text-text">un seul</strong>. À chaque vente, ces quantités sortent du stock.
+          Indiquez ce qu’il faut pour <strong className="text-text">un seul</strong>. Ces quantités sortent du stock.
           {lines.length > 0 && cost !== null && ` Coût : ${formatHtg(cost)}.`}
         </p>
         <ItemPicker lines={lines} fractions accepts={(item) => item.id !== itemId && !item.composite} onChange={setLines} />

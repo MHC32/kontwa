@@ -7,6 +7,7 @@ import { useSendOnce } from '../lib/send-once'
 import { toast } from '../lib/toast'
 import { formatRate } from '../receipt/paper'
 import { useTaxes } from '../settings/settings'
+import { useProduce } from '../stock/stock'
 import { Button, linkClass } from '../ui/Button'
 import { ColorPicker } from '../ui/ColorPicker'
 import { Check, Field, fieldClass } from '../ui/fields'
@@ -15,7 +16,7 @@ import { Alert, Loading } from '../ui/messages'
 import { ProductPhoto } from '../ui/pictures'
 import { Sheet, SheetForm } from '../ui/Sheet'
 import { type Category, type Item, type ItemInStore, useAdjustStock, useArchiveItem, useCategories, useItem, useSaveItem } from './catalog'
-import { AMOUNT, KILOS, toQuantity, UNITS } from './inputs'
+import { AMOUNT, KILOS, quantityText, toQuantity, UNITS } from './inputs'
 import { ModifiersSheet } from './ModifiersSheet'
 import { useModifiers } from './modifiers'
 import { PriceTag } from './PriceTag'
@@ -48,7 +49,8 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
     sku: item?.sku ?? '',
     barcode: item?.barcode ?? '',
     trackStock: item?.trackStock ?? true,
-    lowStockAt: item?.lowStockAt == null ? '' : String(item.lowStockAt).replace('.', ','),
+    lowStockAt: quantityText(item?.lowStockAt),
+    idealStock: quantityText(item?.idealStock),
     stock: '0',
     description: item?.description ?? '',
     color: item?.color ?? null,
@@ -75,10 +77,11 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
   const ownPrice = item?.stores.find((s) => s.storeId === openStoreId)?.priceCents ?? null
 
   const priceCents = form.priceAtTill ? null : parseDecimal(form.price, 2)
-  const composite = form.parts.length > 0 // sold by the unit; its cost and its stock are the ones of its parts
+  const composite = form.parts.length > 0 // sold by the unit; its cost is the one of its parts
   const costCents = composite ? recipeCost(form.parts) : parseDecimal(form.cost, 2)
-  const trackStock = form.trackStock && !composite
+  const { trackStock } = form
   const lowStockAt = trackStock ? toQuantity(form.lowStockAt) : null
+  const idealStock = trackStock ? toQuantity(form.idealStock) : null
   const stock = item ? item.stock : (toQuantity(form.stock) ?? 0)
   const weight = form.soldBy === 'weight' && !composite
   const quantityInput = weight ? KILOS : UNITS
@@ -102,6 +105,7 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
           barcode: form.barcode.trim() || null,
           trackStock,
           lowStockAt,
+          idealStock,
           description: form.description.trim() || null,
           color: form.color,
           modifierIds: weight ? [] : form.modifierIds,
@@ -281,12 +285,22 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
             <h3 className="font-semibold">Fait d’autres articles</h3>
             <p className="text-muted">
               {composite
-                ? `${recipeText(form.parts)}.${costCents === null ? '' : ` Coût : ${formatAmount(costCents)} HTG.`} Le stock est celui de ces articles.`
-                : 'Pour un panier ou un plat : chaque vente sort du stock ce qu’il contient.'}
+                ? `${recipeText(form.parts)}.${costCents === null ? '' : ` Coût : ${formatAmount(costCents)} HTG.`}`
+                : 'Pour un panier ou un plat : Kontwa sort du stock ce qu’il contient.'}
             </p>
             <Button onClick={() => setComposing(true)} className="w-fit">
               {composite ? 'Changer la composition' : 'Composer cet article'}
             </Button>
+            {composite && (
+              <>
+                <Check label="Préparé d’avance" checked={trackStock} onChange={(trackStock) => set({ trackStock })} />
+                <p className="text-muted text-sm">
+                  {trackStock
+                    ? 'Vous dites combien vous en préparez : les ingrédients sortent du stock à ce moment-là.'
+                    : 'Les ingrédients sortent du stock à chaque vente.'}
+                </p>
+              </>
+            )}
           </section>
         )}
         {!weight && (
@@ -317,9 +331,15 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
                 <input {...quantityInput} required value={form.stock} onChange={(e) => set({ stock: e.target.value })} className={fieldClass} />
               </Field>
             )}
-            <Field label={`M’alerter à partir de${weight ? ' (kg)' : ''}`}>
-              <input {...quantityInput} value={form.lowStockAt} onChange={(e) => set({ lowStockAt: e.target.value })} className={fieldClass} />
-            </Field>
+            <div className="grid grid-cols-2 items-end gap-5">
+              <Field label={`M’alerter à partir de${weight ? ' (kg)' : ''}`}>
+                <input {...quantityInput} value={form.lowStockAt} onChange={(e) => set({ lowStockAt: e.target.value })} className={fieldClass} />
+              </Field>
+              <Field label={`Quantité idéale${weight ? ' (kg)' : ''}`}>
+                <input {...quantityInput} value={form.idealStock} onChange={(e) => set({ idealStock: e.target.value })} className={fieldClass} />
+              </Field>
+            </div>
+            <p className="text-muted text-sm">Une commande propose de quoi revenir à la quantité idéale.</p>
           </>
         )}
 
@@ -349,7 +369,8 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
           parts={form.parts}
           onClose={() => setComposing(false)}
           onSave={(parts) => {
-            set({ parts })
+            // Composed for the first time: put together at the sale, unless the box is ticked.
+            set({ parts, ...(composite !== parts.length > 0 && { trackStock: parts.length === 0 }) })
             setComposing(false)
           }}
         />
@@ -362,8 +383,8 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
           onClose={() => setShelf(null)}
           onSaved={(saved) => {
             setShelf(null)
-            // The alert of the open shop is also a field of this form: both must say the same.
-            if (saved.storeId === openStoreId) set({ lowStockAt: saved.lowStockAt === null ? '' : String(saved.lowStockAt).replace('.', ',') })
+            // The alert and the ideal of the open shop are also fields of this form: both must say the same.
+            if (saved.storeId === openStoreId) set({ lowStockAt: quantityText(saved.lowStockAt), idealStock: quantityText(saved.idealStock) })
           }}
         />
       )}
@@ -372,33 +393,39 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
 }
 
 const REASONS = { receipt: 'Livraison', loss: 'Perte', breakage: 'Casse', count: 'Comptage' }
+/** Nobody delivers what the shop makes itself. */
+const MADE_REASONS = { make: 'Préparé', undo: 'Défait', loss: 'Perte', breakage: 'Casse', count: 'Comptage' }
 
 /** Saved at once, apart from the form. Sends the movement, not the result: the till may sell while this sheet is open. */
 function StockMove({ item }: { item: Item }) {
-  const [reason, setReason] = useState<keyof typeof REASONS>('receipt')
+  const [reason, setReason] = useState<keyof typeof REASONS | keyof typeof MADE_REASONS>(item.composite ? 'make' : 'receipt')
   const [text, setText] = useState('')
   const [note, setNote] = useState('')
   const once = useSendOnce()
   const adjust = useAdjustStock(item.id)
+  const produce = useProduce()
+  const pending = adjust.isPending || produce.isPending
+  const error = adjust.error ?? produce.error
 
   const weight = item.soldBy === 'weight'
   const thousandths = parseDecimal(text, weight ? 3 : 0)
   const quantity = thousandths === null ? null : weight ? thousandths / 1000 : thousandths
   const ready = quantity !== null && quantity <= 999_999 && (reason === 'count' || quantity > 0)
   const apply = () => {
-    if (!ready || adjust.isPending) return
+    if (!ready || pending) return
+    const onSuccess = () => {
+      setText('')
+      setNote('')
+      once.renew() // the same delivery entered again is a second one
+      toast('Stock mis à jour')
+    }
+    if (reason === 'make' || reason === 'undo') {
+      const batch = { productId: item.id, quantity, undo: reason === 'undo' }
+      produce.mutate({ ...batch, clientId: once.idFor(batch) }, { onSuccess })
+      return
+    }
     const move = { reason, quantity, ...(note.trim() && { note: note.trim() }) }
-    adjust.mutate(
-      { ...move, clientId: once.idFor(move) },
-      {
-        onSuccess: () => {
-          setText('')
-          setNote('')
-          once.renew() // the same delivery entered again is a second one
-          toast('Stock mis à jour')
-        },
-      },
-    )
+    adjust.mutate({ ...move, clientId: once.idFor(move) }, { onSuccess })
   }
   return (
     <div>
@@ -414,11 +441,11 @@ function StockMove({ item }: { item: Item }) {
           aria-label="Raison"
           value={reason}
           onChange={(e) => {
-            setReason(e.target.value as keyof typeof REASONS)
+            setReason(e.target.value as typeof reason)
           }}
           className={`${fieldClass} px-2.5!`}
         >
-          {Object.entries(REASONS).map(([value, label]) => (
+          {Object.entries(item.composite ? MADE_REASONS : REASONS).map(([value, label]) => (
             <option key={value} value={value}>
               {label}
             </option>
@@ -439,7 +466,7 @@ function StockMove({ item }: { item: Item }) {
           }}
           className={`${fieldClass} px-2.5!`}
         />
-        <Button onClick={apply} disabled={!ready} pending={adjust.isPending}>
+        <Button onClick={apply} disabled={!ready} pending={pending}>
           Appliquer
         </Button>
       </div>
@@ -457,7 +484,7 @@ function StockMove({ item }: { item: Item }) {
       <Link to={`/stock?productId=${item.id}`} className={`${linkClass} mt-3 inline-block`}>
         Voir les mouvements
       </Link>
-      {adjust.isError && <Alert className="mt-3">{adjust.error.message}</Alert>}
+      {error && <Alert className="mt-3">{error.message}</Alert>}
     </div>
   )
 }

@@ -6,6 +6,7 @@ import { toQuantity } from '../catalog/inputs'
 import { formatDateTime, formatQuantity, formatWhole, plural } from '../lib/format'
 import { imageUrl } from '../lib/image'
 import { toast } from '../lib/toast'
+import { useSuppliers } from '../purchases/purchases'
 import { Button } from '../ui/Button'
 import { Badge, Field, fieldClass } from '../ui/fields'
 import { Modal } from '../ui/Modal'
@@ -16,9 +17,11 @@ import { type Count, type CountItem, useCloseCount, useCount, useCountLine, useC
 
 export function StartCount() {
   const [open, setOpen] = useState(false)
-  const [categoryId, setCategoryId] = useState('')
+  const [what, setWhat] = useState('') // "categoryId:3" or "supplierId:1"; nothing is the whole shop
   const navigate = useNavigate()
   const categories = useCategories()
+  const suppliers = useSuppliers().data?.suppliers.filter((s) => !s.archived) ?? []
+  const [field, chosen] = what.split(':')
   const start = useStartCount()
   return (
     <>
@@ -35,7 +38,7 @@ export function StartCount() {
           error={start.error}
           onClose={() => setOpen(false)}
           onSubmit={() =>
-            start.mutate(categoryId ? Number(categoryId) : null, {
+            start.mutate(field ? { [field]: Number(chosen) } : {}, {
               onSuccess: ({ id }) => {
                 setOpen(false)
                 navigate(`/stock/inventaires/${id}`)
@@ -46,13 +49,24 @@ export function StartCount() {
           <p className="mt-2 text-muted">La caisse peut continuer à vendre : ce qui part pendant le comptage est pris en compte.</p>
           <div className="mt-5">
             <Field label="Quels rayons ?">
-              <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className={fieldClass}>
+              <select value={what} onChange={(e) => setWhat(e.target.value)} className={fieldClass}>
                 <option value="">Tout le magasin</option>
-                {categories.data?.categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
+                <optgroup label="Une catégorie">
+                  {categories.data?.categories.map((c) => (
+                    <option key={c.id} value={`categoryId:${c.id}`}>
+                      {c.name}
+                    </option>
+                  ))}
+                </optgroup>
+                {suppliers.length > 0 && (
+                  <optgroup label="Ce que livre un fournisseur">
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={`supplierId:${s.id}`}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </Field>
           </div>

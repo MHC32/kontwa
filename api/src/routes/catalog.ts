@@ -2,7 +2,7 @@ import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
 import { type Auth, authOf, requireRole } from '../auth.js'
-import { COST, componentsSchema, setComponents } from '../components.js'
+import { COST, componentsSchema, setComponents, startCost } from '../components.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 import { linkIdsSchema, setLinks } from '../links.js'
@@ -35,6 +35,7 @@ export const itemFields = z.object({
   barcode: reference,
   trackStock: z.boolean(),
   lowStockAt: quantitySchema.nullable(),
+  idealStock: quantitySchema.nullable().default(null),
   description: z
     .string()
     .trim()
@@ -52,14 +53,13 @@ export const itemFields = z.object({
   modifierIds: linkIdsSchema.default([]),
   taxIds: linkIdsSchema.optional(), // left out: the usual taxes for a new item, no change for an old one
 })
-/** Sold by the piece, and its stock is the one of its components. */
-const composite = (item: { components: unknown[]; soldBy: string; trackStock: boolean }) =>
-  !item.components.length || (item.soldBy === 'unit' && !item.trackStock)
+/** Sold by the piece. With a stock of its own it is made ahead; without, a sale takes its components. */
+const composite = (item: { components: unknown[]; soldBy: string }) => !item.components.length || item.soldBy === 'unit'
 /** ponytail: an extra costs so much per piece; by the kilo it would need a price of its own. */
 const byThePiece = (item: { modifierIds: unknown[]; soldBy: string }) => !item.modifierIds.length || item.soldBy === 'unit'
-const COMPOSITE = 'A composite item is sold by the unit, without a stock of its own'
-export const wholeUnits = (item: { soldBy: string; lowStockAt: number | null; stock?: number }) =>
-  item.soldBy === 'weight' || (Number.isInteger(item.lowStockAt ?? 0) && Number.isInteger(item.stock ?? 0))
+const COMPOSITE = 'A composite item is sold by the unit'
+export const wholeUnits = (item: { soldBy: string; lowStockAt: number | null; idealStock?: number | null; stock?: number }) =>
+  item.soldBy === 'weight' || [item.lowStockAt, item.idealStock, item.stock].every((n) => Number.isInteger(n ?? 0))
 const createBody = itemFields
   .extend({ stock: quantitySchema })
   .refine(wholeUnits, 'Whole units only')
@@ -77,7 +77,7 @@ export const LOW_STOCK = 'sp.available AND p.track_stock AND p.archived_at IS NU
 
 const ITEM = `p.id, p.name, p.category_id AS "categoryId", c.name AS "categoryName", c.color AS "categoryColor",
   coalesce(sp.price_cents, p.price_cents) AS "priceCents", ${COST} AS "costCents", p.sold_by AS "soldBy", p.sku, p.barcode,
-  sp.stock::float AS stock, sp.available, p.track_stock AS "trackStock", sp.low_stock_at::float AS "lowStockAt",
+  sp.stock::float AS stock, sp.available, p.track_stock AS "trackStock", sp.low_stock_at::float AS "lowStockAt", sp.ideal_stock::float AS "idealStock",
   p.photo_id AS "photoId", p.description, p.color, p.archived_at IS NOT NULL AS archived, (${LOW_STOCK}) AS low,
   p.family_id AS "familyId", f.name AS "familyName", p.option_values AS "optionValues",
   EXISTS (SELECT 1 FROM product_components pc WHERE pc.product_id = p.id) AS composite, ${MODIFIER_IDS} AS "modifierIds", ${TAX_IDS} AS "taxIds"`
@@ -155,23 +155,38 @@ catalogRouter.get('/store/products/:id', requireRole('manager'), async (req, res
   )
   if (!rows[0]) throw itemNotFound()
   const { rows: stores } = await pool.query(
-    `SELECT s.id AS "storeId", s.name, o.stock::float AS stock, o.low_stock_at::float AS "lowStockAt", o.price_cents AS "priceCents", o.available
+    `SELECT s.id AS "storeId", s.name, o.stock::float AS stock, o.low_stock_at::float AS "lowStockAt", o.ideal_stock::float AS "idealStock", o.price_cents AS "priceCents", o.available
      FROM stores s JOIN store_products o ON o.store_id = s.id AND o.product_id = $4 WHERE ${MY_STORES} ORDER BY s.id`,
     [businessId, employeeId, role, rows[0].id],
   )
   res.json({ ...rows[0], stores })
 })
 
-const shelfBody = z.object({ priceCents: cents.positive().nullable(), lowStockAt: quantitySchema.nullable(), available: z.boolean() })
+const shelfBody = z.object({
+  priceCents: cents.positive().nullable(),
+  lowStockAt: quantitySchema.nullable(),
+  idealStock: quantitySchema.nullable().default(null),
+  available: z.boolean(),
+})
 
 // What differs in one shop: its own price, its alert level, or not sold there at all.
 catalogRouter.put('/store/products/:id/stores/:storeId', requireRole('manager'), async (req, res) => {
   const { businessId, employeeId, role } = authOf(res.locals)
   const body = shelfBody.parse(req.body)
   const { rowCount } = await pool.query(
-    `UPDATE store_products sp SET price_cents = $6, low_stock_at = $7, available = $8 FROM stores s
+    `UPDATE store_products sp SET price_cents = $6, low_stock_at = $7, available = $8, ideal_stock = $9 FROM stores s
      WHERE s.id = sp.store_id AND ${MY_STORES} AND sp.store_id = $4 AND sp.product_id = $5`,
-    [businessId, employeeId, role, id.parse(req.params.storeId), id.parse(req.params.id), body.priceCents, body.lowStockAt, body.available],
+    [
+      businessId,
+      employeeId,
+      role,
+      id.parse(req.params.storeId),
+      id.parse(req.params.id),
+      body.priceCents,
+      body.lowStockAt,
+      body.available,
+      body.idealStock,
+    ],
   )
   if (!rowCount) throw itemNotFound()
   res.status(204).end()
@@ -179,7 +194,7 @@ catalogRouter.put('/store/products/:id/stores/:storeId', requireRole('manager'),
 
 type NewItem = Omit<z.infer<typeof createBody>, 'components' | 'modifierIds' | 'taxIds'>
 
-type Details = 'description' | 'color'
+type Details = 'description' | 'color' | 'idealStock'
 
 /** Puts new items on the shelves of every shop. The stock typed in the form is the one of the open shop. */
 export async function addItems(
@@ -212,11 +227,10 @@ export async function addItems(
       ],
     )
     const productId = rows[0]!.id
-    await db.query('INSERT INTO store_products (store_id, product_id, low_stock_at) SELECT id, $2, $3 FROM stores WHERE business_id = $1', [
-      businessId,
-      productId,
-      item.lowStockAt,
-    ])
+    await db.query(
+      'INSERT INTO store_products (store_id, product_id, low_stock_at, ideal_stock) SELECT id, $2, $3, $4 FROM stores WHERE business_id = $1',
+      [businessId, productId, item.lowStockAt, item.idealStock ?? null],
+    )
     await db.query(
       'INSERT INTO product_taxes (product_id, tax_id) SELECT $1, id FROM taxes WHERE business_id = $2 AND by_default AND archived_at IS NULL',
       [productId, businessId],
@@ -234,6 +248,7 @@ catalogRouter.post('/store/products', requireRole('manager'), async (req, res) =
   const created = await withTransaction(async (db) => {
     const [productId] = (await addItems(db, me, [item])) as [number]
     await setComponents(db, me.businessId, productId, item.components)
+    await startCost(db, productId)
     await setLinks(db, 'modifier', me.businessId, productId, item.modifierIds)
     if (item.taxIds) await setLinks(db, 'tax', me.businessId, productId, item.taxIds)
     return productId
@@ -257,8 +272,8 @@ catalogRouter.put('/store/products/:id', requireRole('manager'), async (req, res
   await withTransaction(async (db) => {
     await setComponents(db, businessId, productId, item.components) // first: it locks the item and its components in order
     // FOR UPDATE: a sale of this item waits, so it cannot slip in between the check and the change of unit.
-    const { rows: locked } = await db.query<{ soldBy: 'unit' | 'weight'; familyId: number | null }>(
-      'SELECT sold_by AS "soldBy", family_id AS "familyId" FROM products WHERE id = $1 AND business_id = $2 FOR UPDATE',
+    const { rows: locked } = await db.query<{ soldBy: 'unit' | 'weight'; familyId: number | null; costCents: number | null }>(
+      'SELECT sold_by AS "soldBy", family_id AS "familyId", cost_cents AS "costCents" FROM products WHERE id = $1 AND business_id = $2 FOR UPDATE',
       [productId, businessId],
     )
     const before = locked[0]
@@ -275,16 +290,33 @@ catalogRouter.put('/store/products/:id', requireRole('manager'), async (req, res
       ])
     } else {
       if (before.soldBy !== item.soldBy) await assertNeverSold(db, [productId])
+      const madeAhead = item.components.length > 0 && item.trackStock // its cost comes from the batches, not from the form
       await db.query(
         `UPDATE products SET name = $2, category_id = $3, price_cents = $4, cost_cents = $5, sold_by = $6, sku = $7, barcode = $8,
                 track_stock = $9 WHERE id = $1`,
-        [productId, item.name, item.categoryId, item.priceCents, item.costCents, item.soldBy, item.sku, item.barcode, item.trackStock],
+        [
+          productId,
+          item.name,
+          item.categoryId,
+          item.priceCents,
+          madeAhead ? before.costCents : item.costCents,
+          item.soldBy,
+          item.sku,
+          item.barcode,
+          item.trackStock,
+        ],
       )
+      if (madeAhead) await startCost(db, productId)
     }
     await db.query('UPDATE products SET description = $2, color = $3 WHERE id = $1', [productId, item.description, item.color])
     await setLinks(db, 'modifier', businessId, productId, item.modifierIds)
     if (item.taxIds) await setLinks(db, 'tax', businessId, productId, item.taxIds)
-    await db.query('UPDATE store_products SET low_stock_at = $3 WHERE store_id = $1 AND product_id = $2', [storeId, productId, item.lowStockAt])
+    await db.query('UPDATE store_products SET low_stock_at = $3, ideal_stock = $4 WHERE store_id = $1 AND product_id = $2', [
+      storeId,
+      productId,
+      item.lowStockAt,
+      item.idealStock,
+    ])
   }).catch(catalogConflict)
   res.json({ id: productId })
 })

@@ -50,3 +50,16 @@ it('sorts by what is asked: the best seller is not what earns most', async () =>
   await user.click(screen.getByRole('button', { name: 'Bénéfice' }))
   expect(names()).toEqual(['Huile', 'Riz'])
 })
+
+it('keeps some hours of the day, and shows taxes without any profit', async () => {
+  const { asked, user } = setup('/rapports')
+  await user.selectOptions(await screen.findByLabelText('Moment de la journée'), 'Soir, 18 h à 24 h')
+  await vi.waitFor(() => expect(Object.fromEntries(asked.at(-1)!)).toMatchObject({ fromHour: '18', toHour: '24' }))
+  await user.selectOptions(screen.getByLabelText('Moment de la journée'), 'Choisir les heures')
+  await user.selectOptions(screen.getByLabelText('De'), '22')
+  await user.selectOptions(screen.getByLabelText('À'), '2')
+  await user.click(screen.getByRole('radio', { name: 'Taxes' }))
+  await vi.waitFor(() => expect(Object.fromEntries(asked.at(-1)!)).toMatchObject({ by: 'tax', fromHour: '22', toHour: '2' }))
+  expect(await screen.findByRole('columnheader', { name: 'Ventes hors taxe' })).toBeInTheDocument()
+  expect(screen.queryByRole('columnheader', { name: 'Bénéfice' })).not.toBeInTheDocument()
+})

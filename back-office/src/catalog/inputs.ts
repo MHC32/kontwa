@@ -13,3 +13,6 @@ export const toQuantity = (text: string) => {
   const thousandths = parseDecimal(text, 3)
   return thousandths === null ? null : thousandths / 1000
 }
+
+/** 2.5 → "2,5", as it goes back in the box; nothing set is an empty box. */
+export const quantityText = (quantity: number | null | undefined) => (quantity == null ? '' : String(quantity).replace('.', ','))

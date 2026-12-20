@@ -119,3 +119,68 @@ it('exports what the screen shows', async () => {
     'ventes-par-categorie-',
   )
 })
+
+it('keeps the sales of some hours, even over midnight', async () => {
+  const at = (hour: number) =>
+    pool.query(`UPDATE tickets SET created_at = ($1::date + make_interval(hours => $2, mins => 30)) AT TIME ZONE 'America/Port-au-Prince'`, [
+      today,
+      hour,
+    ])
+  const during = async (fromHour: number, toHour: number) => (await report({ by: 'item', fromHour, toHour })).total.netCents
+  await at(11)
+  expect([await during(11, 12), await during(12, 24), await during(22, 2), await during(8, 11)]).toEqual([165_000, 0, 0, 0])
+  await at(1)
+  expect([await during(22, 2), await during(2, 22)]).toEqual([165_000, 0])
+  expect((await call('get', '/reports/sales').query({ by: 'item', from: today, to: today, fromHour: 8 })).status).toBe(400)
+})
+
+it('tells the discounts given, the taxes collected and the extras sold, refunds taken away', async () => {
+  const post = async (path: string, body: object) => (await call('post', path).send(body)).body
+  await post('/taxes', { name: 'TCA', rate: 1000, included: false, byDefault: true, storeIds: [1], everyItem: true })
+  const discount = await post('/discounts', { name: 'Ami', kind: 'percent', value: 1_000 })
+  const extras = await post('/modifiers', {
+    name: 'Cuisson',
+    required: false,
+    multiple: true,
+    options: [{ name: 'Épicé', priceCents: 5_000 }],
+  })
+  await pool.query('INSERT INTO product_modifiers (product_id, group_id) VALUES ($1, $2)', [OIL, extras.id])
+  const { rows: options } = await pool.query('SELECT id FROM modifier_options')
+  // 2 × (450 + 50) = 1 000, minus 10 % = 900, plus 10 % of tax = 990.
+  const sale = await post('/tickets', {
+    clientId: randomUUID(),
+    items: [{ productId: OIL, quantity: 2, optionIds: [options[0].id] }],
+    discountId: discount.id,
+    payments: [{ methodId: 1, tenderedCents: 200_000 }],
+  })
+  expect(sale.totalCents).toBe(99_000)
+  const all = async () => ({
+    discount: (await report({ by: 'discount' })).rows,
+    tax: (await report({ by: 'tax' })).rows,
+    option: (await report({ by: 'option' })).rows,
+  })
+  expect(await all()).toEqual({
+    discount: [{ key: 'Ami', name: 'Ami', saleCount: 1, netCents: 10_000 }],
+    tax: [{ key: 'TCA:1000', name: 'TCA 10 %', saleCount: 1, netCents: 9_000, baseCents: 90_000 }],
+    option: [{ key: 'Cuisson:Épicé', name: 'Épicé (Cuisson)', saleCount: 1, quantity: 2, netCents: 10_000 }],
+  })
+  expect((await post(`/tickets/${sale.id}/refund`, { clientId: randomUUID(), items: [{ productId: OIL, quantity: 1 }] })).kind).toBe('refund')
+  expect(await all()).toMatchObject({ discount: [{ netCents: 5_000 }], tax: [{ netCents: 4_500, baseCents: 45_000 }], option: [{ netCents: 5_000 }] })
+  const csv = await call('get', '/reports/sales.csv').query({ by: 'tax', from: today, to: today })
+  expect(csv.text).toContain('Taxe;Ventes;Ventes taxées hors taxe HTG;Taxe HTG\r\nTCA 10 %;1;450,00;45,00')
+})
+
+it('gives the home screen for all the shops or for one seller', async () => {
+  const summary = async (query: object) => (await call('get', '/reports/summary').query({ from: today, to: today, ...query })).body
+  const sellerId = (await pool.query(`SELECT id FROM employees WHERE role = 'seller'`)).rows[0].id
+  const all = await summary({ store: 'all' })
+  expect(all.current).toMatchObject({ netCents: 240_000, saleCount: 3 })
+  expect(all.payments).toMatchObject([{ name: 'Espèces', amountCents: 240_000, count: 3 }]) // one line for the two shops
+  expect(all.series.points.reduce((sum: number, p: { netCents: number }) => sum + p.netCents, 0)).toBe(240_000)
+  expect(new Set(all.stockAlerts.map((a: { storeName: string }) => a.storeName)).size).toBe(2)
+  const mine = await summary({ employeeId: sellerId })
+  expect(mine.current).toMatchObject({ netCents: 120_000, refundCount: 1 }) // paid back by the owner, taken from the seller
+  expect(mine.topProducts).toHaveLength(2)
+  const other = await strangerShop()
+  expect((await call('get', '/reports/summary').query({ from: today, to: today, store: other.storeId })).status).toBe(403)
+})

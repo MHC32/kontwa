@@ -9,7 +9,7 @@ const dayMonth = new Intl.DateTimeFormat('fr-HT', { day: 'numeric', month: 'shor
 const day = (iso: string) => dayMonth.format(new Date(`${iso}T00:00:00Z`))
 
 /** The figures of the period, printed like the end of a day at the till. */
-export function SummaryReceipt({ data }: { data: Summary }) {
+export function SummaryReceipt({ data, shop }: { data: Summary; shop: string | undefined }) {
   const { current: c, previous, payments } = data
   const store = useMe().data?.store
   const change = percentChange(c.netCents, previous.netCents)
@@ -20,8 +20,8 @@ export function SummaryReceipt({ data }: { data: Summary }) {
   return (
     <ReceiptPrinter key={`${c.from}/${c.to}`}>
       <Receipt
-        store={store?.name ?? ''}
-        logo={imageUrl(store?.logoId ?? null)}
+        store={shop ?? store?.name ?? ''}
+        logo={shop ? null : imageUrl(store?.logoId ?? null)}
         detail={c.from === c.to ? day(c.from) : `du ${day(c.from)} au ${day(c.to)}`}
       >
         <ReceiptRule />

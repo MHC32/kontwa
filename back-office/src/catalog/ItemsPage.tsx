@@ -1,8 +1,10 @@
-import { Plus } from 'lucide-react'
+import { MessageCircle, Plus } from 'lucide-react'
 import { type ReactNode, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
+import { useMe } from '../auth/session'
 import { formatAmount, formatQuantity, plural } from '../lib/format'
 import { imageUrl } from '../lib/image'
+import { whatsappUrl } from '../receipt/paper'
 import { Button, buttonClass, linkClass } from '../ui/Button'
 import { Badge, SearchBox } from '../ui/fields'
 import { Alert, Empty, Loading } from '../ui/messages'
@@ -106,6 +108,7 @@ export function ItemsPage() {
         />
       </div>
 
+      {status === 'low' && !!data?.counts.low && <SendLowList />}
       <div ref={list} className="scroll-mt-4">
         {items.isPending && <Loading className="mt-8">Chargement des articles…</Loading>}
         {items.isError && <Alert className="mt-8">{items.error.message}</Alert>}
@@ -178,6 +181,29 @@ function OpenSheet({ id, onClose }: { id: string; onClose: () => void }) {
   if (id === 'variantes') return <FamilySheet id={undefined} onClose={onClose} />
   if (id.startsWith('famille-')) return <FamilySheet id={Number(id.slice('famille-'.length))} onClose={onClose} />
   return <ItemSheet id={id} onClose={onClose} />
+}
+
+/** The list of what is missing, as a message for whoever does the shopping. ponytail: the first hundred; nobody reads more on a phone. */
+function SendLowList() {
+  const items = useItems('status=low&limit=100').data?.products
+  const store = useMe().data?.store.name ?? ''
+  if (!items) return null
+  const lines = items.map((i) => {
+    const missing = (i.idealStock ?? 2 * (i.lowStockAt ?? 0)) - i.stock
+    const unit = i.soldBy === 'weight' ? ' kg' : ''
+    return `- ${i.name} : reste ${formatQuantity(i.stock)}${unit}${missing > 0 ? `, en prendre ${formatQuantity(missing)}${unit}` : ''}`
+  })
+  return (
+    <a
+      href={whatsappUrl(null, [`À commander pour ${store} :`, ...lines].join('\n'))}
+      target="_blank"
+      rel="noreferrer"
+      className={`${buttonClass('line')} mt-4 w-fit`}
+    >
+      <MessageCircle className="size-5" aria-hidden="true" />
+      Envoyer cette liste sur WhatsApp
+    </a>
+  )
 }
 
 function LowSentence({ count }: { count: number }) {

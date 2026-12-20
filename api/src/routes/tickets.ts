@@ -3,7 +3,7 @@ import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
 import { type Auth, authOf, pinSchema, requireRole } from '../auth.js'
-import { type Component, recipesOf, times } from '../components.js'
+import { type Component, lockWithParts, recipeCost, times } from '../components.js'
 import { customerNotFound, markEarned } from '../customers.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
@@ -287,34 +287,9 @@ async function findDiscount(db: pg.PoolClient, me: Auth, discountId: number) {
   return discount
 }
 
-type Shelf = { businessId: number; storeId: number }
-
-/** The items of a sale and everything they are made of, locked in one go: two calls could block two sales for good. */
-async function lockSold(db: pg.PoolClient, shelf: Shelf, productIds: number[]) {
-  const partsOf = (recipes: Map<number, Component[]>) => [...recipes.values()].flat().map((c) => c.componentId)
-  const byId = await lockProducts(db, shelf, [...productIds, ...partsOf(await recipesOf(db, productIds))])
-  // Read again now that nobody can change it. Changed in between: rare enough to ask the till to send the sale again.
-  const recipes = await recipesOf(db, productIds)
-  if ([...recipes].some(([id, parts]) => byId.has(id) && parts.some((c) => !byId.has(c.componentId)))) {
-    throw new HttpError(409, 'recipe_changed', 'La composition d’un article vient de changer : recommencez')
-  }
-  return { byId, recipes }
-}
-
 /** What one line takes off the shelves: the item itself, or its components. */
 const takenBy = ({ productId, quantity }: { productId: number; quantity: number }, recipe: Component[] | undefined) =>
   recipe?.map((c) => ({ productId: c.componentId, quantity: times(c.quantity, quantity) })) ?? [{ productId, quantity }]
-
-/** What one composite item costs today; unknown as soon as one component is. */
-function recipeCost(recipe: Component[], byId: Map<number, LockedProduct>): number | null {
-  let cost = 0
-  for (const c of recipe) {
-    const { costCents } = byId.get(c.componentId)!
-    if (costCents === null) return null
-    cost += costCents * c.quantity
-  }
-  return Math.round(cost)
-}
 
 export const ticketsRouter = Router()
 
@@ -337,7 +312,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
   const [status, ticket] = await withTransaction(async (db) => {
     const shiftId = await sellingShift(db, storeId, employeeId)
     // Locked: two sales at once read the right stock, so each warning is accurate.
-    const { byId, recipes } = await lockSold(
+    const { byId, recipes } = await lockWithParts(
       db,
       { businessId, storeId },
       items.map((i) => i.productId),

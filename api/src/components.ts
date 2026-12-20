@@ -1,7 +1,7 @@
 import type pg from 'pg'
 import { z } from 'zod'
 import { HttpError } from './http.js'
-import { quantitySchema } from './stock.js'
+import { type LockedProduct, lockProducts, quantitySchema } from './stock.js'
 
 export type Component = { componentId: number; quantity: number }
 
@@ -11,22 +11,60 @@ export const componentsSchema = z
   .max(30)
   .refine((list) => new Set(list.map((c) => c.productId)).size === list.length, 'Duplicate component')
 
-/** The cost of one composite item ("p"): the sum of its components, unknown as soon as one of them is. Its own cost for the others. */
-export const COST = `CASE WHEN EXISTS (SELECT 1 FROM product_components WHERE product_id = p.id) THEN
-    (SELECT CASE WHEN bool_and(x.cost_cents IS NOT NULL) THEN round(sum(pc.quantity * x.cost_cents))::int END
-     FROM product_components pc JOIN products x ON x.id = pc.component_id WHERE pc.product_id = p.id)
+/** What the components of "p" cost together, unknown as soon as one of them is. */
+const PARTS_COST = `(SELECT CASE WHEN bool_and(x.cost_cents IS NOT NULL) THEN round(sum(pc.quantity * x.cost_cents))::int END
+     FROM product_components pc JOIN products x ON x.id = pc.component_id WHERE pc.product_id = p.id)`
+/** The cost of one item "p": of its components when it is put together at the sale, its own for the others, made ahead or bought. */
+export const COST = `CASE WHEN NOT p.track_stock AND EXISTS (SELECT 1 FROM product_components WHERE product_id = p.id) THEN ${PARTS_COST}
   ELSE p.cost_cents END`
 
-/** The recipes of these items, by item. An ordinary item is not in the map. */
-export async function recipesOf(db: pg.PoolClient, productIds: number[]): Promise<Map<number, Component[]>> {
+/** An item made ahead costs what it took to make it. Until the first batch, what its components cost today. */
+export async function startCost(db: pg.PoolClient, productId: number): Promise<void> {
+  await db.query(`UPDATE products p SET cost_cents = ${PARTS_COST} WHERE id = $1 AND track_stock AND cost_cents IS NULL`, [productId])
+}
+
+/**
+ * The recipes of these items, by item. An ordinary item is not in the map. An item is either put together at the sale,
+ * which takes its components, or made ahead, with a stock of its own: `madeAhead` says which of the two are wanted.
+ */
+async function recipesOf(db: pg.PoolClient, productIds: number[], madeAhead: boolean): Promise<Map<number, Component[]>> {
   const { rows } = await db.query<{ product_id: number } & Component>(
-    `SELECT product_id, component_id AS "componentId", quantity::float AS quantity FROM product_components
-     WHERE product_id = ANY($1::int[]) ORDER BY product_id, component_id`,
-    [productIds],
+    `SELECT product_id, component_id AS "componentId", quantity::float AS quantity
+     FROM product_components JOIN products p ON p.id = product_id AND p.track_stock = $2 WHERE product_id = ANY($1::int[]) ORDER BY product_id, component_id`,
+    [productIds, madeAhead],
   )
   const recipes = new Map<number, Component[]>()
   for (const { product_id, ...component } of rows) recipes.set(product_id, [...(recipes.get(product_id) ?? []), component])
   return recipes
+}
+
+/** The items and everything they are made of, locked in one go: two calls could block two sales for good. */
+export async function lockWithParts(
+  db: pg.PoolClient,
+  shelf: { businessId: number; storeId: number },
+  productIds: number[],
+  madeAhead = false,
+): Promise<{ byId: Map<number, LockedProduct>; recipes: Map<number, Component[]> }> {
+  const partsOf = (recipes: Map<number, Component[]>) => [...recipes.values()].flat().map((c) => c.componentId)
+  const ids = [...productIds, ...partsOf(await recipesOf(db, productIds, madeAhead))]
+  const byId = await lockProducts(db, shelf, ids, madeAhead ? 'update' : 'share') // a batch changes the cost of what it makes
+  // Read again now that nobody can change it. Changed in between: rare enough to ask the screen to send it again.
+  const recipes = await recipesOf(db, productIds, madeAhead)
+  if ([...recipes].some(([id, parts]) => byId.has(id) && parts.some((c) => !byId.has(c.componentId)))) {
+    throw new HttpError(409, 'recipe_changed', 'La composition d’un article vient de changer : recommencez')
+  }
+  return { byId, recipes }
+}
+
+/** What one composite item costs today; unknown as soon as one component is. */
+export function recipeCost(recipe: Component[], byId: Map<number, LockedProduct>): number | null {
+  let cost = 0
+  for (const c of recipe) {
+    const { costCents } = byId.get(c.componentId)!
+    if (costCents === null) return null
+    cost += costCents * c.quantity
+  }
+  return Math.round(cost)
 }
 
 /**

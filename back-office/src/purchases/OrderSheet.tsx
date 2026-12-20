@@ -1,6 +1,9 @@
-import { useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
+import { Download, X } from 'lucide-react'
+import { Fragment, useState } from 'react'
 import { useMe } from '../auth/session'
 import { AMOUNT, UNITS } from '../catalog/inputs'
+import { download } from '../lib/api'
 import { centsToText, formatAmount, formatDateTime, formatDay, formatHtg, formatQuantity, parseDecimal } from '../lib/format'
 import { imageUrl } from '../lib/image'
 import { useSendOnce } from '../lib/send-once'
@@ -9,10 +12,12 @@ import { Receipt, ReceiptLine, ReceiptRule } from '../receipt/Receipt'
 import { Button, buttonClass } from '../ui/Button'
 import { fieldClass } from '../ui/fields'
 import { Alert, Loading } from '../ui/messages'
+import { PrintButton } from '../ui/PrintButton'
 import { Sheet, SheetForm } from '../ui/Sheet'
 import { OrderForm } from './OrderForm'
+import { OrderOnPaper } from './OrderOnPaper'
 import { OrderBadge } from './PurchasesPage'
-import { type Order, type OrderLine, packsText, useOrder, useOrderAction, useReceive, whatsappLink } from './purchases'
+import { type ExtraCost, type Order, type OrderLine, packsText, useOrder, useOrderAction, useReceive, whatsappLink } from './purchases'
 
 export function OrderSheet({ id, onClose }: { id: string; onClose: () => void }) {
   const { data: order, error } = useOrder(id)
@@ -31,12 +36,13 @@ export function OrderSheet({ id, onClose }: { id: string; onClose: () => void })
 function OrderPaper({ order: o, onClose, onMode }: { order: Order; onClose: () => void; onMode: (mode: 'edit' | 'receive') => void }) {
   const store = useMe().data?.store
   const act = useOrderAction(o.id)
+  const csv = useMutation({ mutationFn: () => download(`/purchase-orders/${o.id}/export`) })
   const run = (action: 'order' | 'close', message: string) => act.mutate(action, { onSuccess: () => toast(message) })
   const open = o.status === 'draft' || o.status === 'ordered'
   return (
     <Sheet title={`Commande n° ${o.id}`} onClose={onClose} wall>
       <div className="flex flex-1 flex-col gap-4 px-7 pb-7">
-        {act.error && <Alert>{act.error.message}</Alert>}
+        {(act.error ?? csv.error) && <Alert>{(act.error ?? csv.error)?.message}</Alert>}
         <Receipt store={store?.name ?? ''} logo={imageUrl(store?.logoId ?? null)} detail={`Commande à ${o.supplierName}`}>
           <p className="mt-3 text-center">
             <OrderBadge order={o} />
@@ -61,7 +67,13 @@ function OrderPaper({ order: o, onClose, onMode }: { order: Order; onClose: () =
           <dl>
             <ReceiptLine label="Total prévu" value={formatAmount(o.totalCents)} kind="due" />
             {o.receipts.map((r) => (
-              <ReceiptLine key={r.id} label={`Reçu ${formatDateTime(r.createdAt)}`} value={formatAmount(r.totalCents)} />
+              <Fragment key={r.id}>
+                <ReceiptLine label={`Reçu ${formatDateTime(r.createdAt)}`} value={formatAmount(r.totalCents)} />
+                {r.costs.map((c, i) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: two costs may carry the same name, and the list never changes
+                  <ReceiptLine key={i} label={`+ ${c.label}`} value={formatAmount(c.amountCents)} kind="small" />
+                ))}
+              </Fragment>
             ))}
           </dl>
           {o.note && <p className="mt-4 text-center">« {o.note} »</p>}
@@ -84,6 +96,15 @@ function OrderPaper({ order: o, onClose, onMode }: { order: Order; onClose: () =
             Écrire au fournisseur sur WhatsApp
           </a>
         )}
+        <div className="flex flex-wrap gap-3 *:flex-1">
+          <PrintButton page="size: A4; margin: 16mm">
+            <OrderOnPaper order={o} store={store} />
+          </PrintButton>
+          <Button pending={csv.isPending} onClick={() => csv.mutate()}>
+            <Download className="size-5" aria-hidden="true" />
+            Exporter en CSV
+          </Button>
+        </div>
         {open && (
           <Button
             variant="danger-line"
@@ -99,6 +120,7 @@ function OrderPaper({ order: o, onClose, onMode }: { order: Order; onClose: () =
 }
 
 type Arrived = { packs: string; cost: string }
+type CostDraft = { key: number; label: string; amount: string }
 
 /** The delivery note in hand: how many cases really came, at what price. Filled in with what was ordered. */
 function ReceiveSheet({ order, onClose }: { order: Order; onClose: () => void }) {
@@ -106,8 +128,13 @@ function ReceiveSheet({ order, onClose }: { order: Order; onClose: () => void })
   const [arrived, setArrived] = useState<Record<number, Arrived>>(() =>
     Object.fromEntries(waiting.map((i) => [i.productId, { packs: String(i.packs - i.receivedPacks), cost: centsToText(i.packCostCents) }])),
   )
+  const [extras, setExtras] = useState<CostDraft[]>([])
   const once = useSendOnce()
   const receive = useReceive(order.id)
+  const costs: ExtraCost[] = extras
+    .map((c) => ({ label: c.label.trim(), amountCents: parseDecimal(c.amount, 2) ?? 0 }))
+    .filter((c) => c.label && c.amountCents > 0)
+  const extraTotal = costs.reduce((sum, c) => sum + c.amountCents, 0)
   const items = waiting
     .map((i) => ({
       productId: i.productId,
@@ -126,7 +153,7 @@ function ReceiveSheet({ order, onClose }: { order: Order; onClose: () => void })
           !receive.isPending &&
           items.length &&
           receive.mutate(
-            { clientId: once.idFor(items), items },
+            { clientId: once.idFor({ items, costs }), items, costs },
             {
               onSuccess: () => {
                 toast('Marchandise reçue, le stock est à jour')
@@ -148,6 +175,7 @@ function ReceiveSheet({ order, onClose }: { order: Order; onClose: () => void })
         <p className="text-muted">
           Comptez les cartons et regardez la facture. Ce qui n’est pas arrivé reste attendu.
           <strong className="mt-2 block text-text">Total de la facture : {formatHtg(total)}</strong>
+          {extraTotal > 0 && <span className="block">Avec les frais, la marchandise vous revient à {formatHtg(total + extraTotal)}.</span>}
         </p>
         <ul>
           {waiting.map((i) => (
@@ -159,8 +187,55 @@ function ReceiveSheet({ order, onClose }: { order: Order; onClose: () => void })
             />
           ))}
         </ul>
+        <ExtraCosts value={extras} onChange={setExtras} />
       </SheetForm>
     </Sheet>
+  )
+}
+
+/** The truck, the customs, the porter. Shared between the items, so that the margin shown later is the real one. */
+function ExtraCosts({ value, onChange }: { value: CostDraft[]; onChange: (value: CostDraft[]) => void }) {
+  const edit = (key: number, change: Partial<CostDraft>) => onChange(value.map((c) => (c.key === key ? { ...c, ...change } : c)))
+  const add = () => onChange([...value, { key: (value.at(-1)?.key ?? 0) + 1, label: value.length ? '' : 'Transport', amount: '' }])
+  return (
+    <fieldset>
+      <legend className="font-semibold">Frais en plus de la facture</legend>
+      <p className="mt-1 text-muted text-sm">Transport, douane : ils s’ajoutent au coût des articles, selon la valeur de chacun.</p>
+      {value.map((c) => (
+        <div key={c.key} className="mt-3 grid grid-cols-[1fr_1fr_auto] items-center gap-2.5">
+          <input
+            aria-label="Nom des frais"
+            required
+            maxLength={40}
+            value={c.label}
+            onChange={(e) => edit(c.key, { label: e.target.value })}
+            className={`${fieldClass} px-2.5!`}
+          />
+          <input
+            {...AMOUNT}
+            required
+            aria-label={`Montant de ${c.label || 'ces frais'}`}
+            placeholder="HTG"
+            value={c.amount}
+            onChange={(e) => edit(c.key, { amount: e.target.value })}
+            className={`${fieldClass} px-2.5! font-bold`}
+          />
+          <button
+            type="button"
+            onClick={() => onChange(value.filter((other) => other.key !== c.key))}
+            aria-label={`Retirer ${c.label || 'ces frais'}`}
+            className="grid size-11 place-items-center rounded-[10px] hover:bg-border"
+          >
+            <X className="size-5" aria-hidden="true" />
+          </button>
+        </div>
+      ))}
+      {value.length < 10 && (
+        <Button onClick={add} className="mt-3">
+          Ajouter des frais
+        </Button>
+      )}
+    </fieldset>
   )
 }
 

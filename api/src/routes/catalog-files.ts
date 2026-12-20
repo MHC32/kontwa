@@ -23,6 +23,7 @@ const COLUMNS = {
   trackStock: 'Suivre le stock',
   stock: 'Stock',
   lowStockAt: 'Alerte',
+  idealStock: 'Quantité idéale',
   description: 'Description',
 }
 type Column = keyof typeof COLUMNS
@@ -33,7 +34,7 @@ catalogFilesRouter.get('/store/products/export', requireRole('manager'), async (
   const { storeId } = authOf(res.locals)
   const { rows } = await pool.query(
     `SELECT p.id, p.name, c.name AS category, p.sku, p.barcode, p.sold_by, p.price_cents, ${COST} AS cost_cents, p.track_stock,
-            sp.stock::float AS stock, sp.low_stock_at::float AS low, p.description
+            sp.stock::float AS stock, sp.low_stock_at::float AS low, sp.ideal_stock::float AS ideal, p.description
      FROM products p JOIN store_products sp ON sp.product_id = p.id AND sp.store_id = $1 LEFT JOIN categories c ON c.id = p.category_id
      WHERE p.archived_at IS NULL ORDER BY c.name NULLS LAST, lower(p.name), p.id`,
     [storeId],
@@ -55,6 +56,7 @@ catalogFilesRouter.get('/store/products/export', requireRole('manager'), async (
       r.track_stock ? 'oui' : 'non',
       r.track_stock ? quantity(r.stock) : '',
       quantity(r.low),
+      quantity(r.ideal),
       cell(r.description ?? ''),
     ]),
   )
@@ -96,6 +98,7 @@ type Known = {
   barcode: string | null
   trackStock: boolean
   lowStockAt: number | null
+  idealStock: number | null
   description: string | null
   familyId: number | null
   composite: boolean
@@ -130,13 +133,13 @@ async function writeRow(db: pg.PoolClient, me: Auth, read: (column: Column) => s
     categories.set(text.toLowerCase(), rows[0]!.id)
     return rows[0]!.id
   }
-  // The name, the shelf and the unit of a version are its family's, and a composite item has no stock nor cost of its own.
+  // The name, the shelf and the unit of a version are its family's, and what a composite item costs comes from its components.
   const fixed = before?.familyId != null
   const parsed = itemFields.safeParse({
     name: fixed ? before.name : value('name', (t) => t, before?.name ?? ''),
     categoryId: fixed ? before.categoryId : await value('category', categoryId, Promise.resolve(before?.categoryId ?? null)),
     priceCents: value('price', cents(COLUMNS.price), before?.priceCents ?? null),
-    costCents: before?.composite ? null : value('cost', cents(COLUMNS.cost), before?.costCents ?? null),
+    costCents: before?.composite ? before.costCents : value('cost', cents(COLUMNS.cost), before?.costCents ?? null),
     soldBy: fixed || before?.composite ? before!.soldBy : value('soldBy', unit, before?.soldBy ?? 'unit'),
     sku: value('sku', (t) => t, before?.sku ?? null),
     barcode: value('barcode', (t) => t, before?.barcode ?? null),
@@ -145,6 +148,7 @@ async function writeRow(db: pg.PoolClient, me: Auth, read: (column: Column) => s
         ? before!.trackStock
         : value('trackStock', (t) => t === '' || yesOrNo(t, COLUMNS.trackStock), before?.trackStock ?? true),
     lowStockAt: value('lowStockAt', (t) => number(t, COLUMNS.lowStockAt), before?.lowStockAt ?? null),
+    idealStock: value('idealStock', (t) => number(t, COLUMNS.idealStock), before?.idealStock ?? null),
     description: value('description', (t) => t, before?.description ?? null),
   })
   if (!parsed.success) {
@@ -165,7 +169,12 @@ async function writeRow(db: pg.PoolClient, me: Auth, read: (column: Column) => s
             description = $10 WHERE id = $1`,
     [before.id, item.name, item.categoryId, item.priceCents, item.costCents, item.soldBy, item.sku, item.barcode, item.trackStock, item.description],
   )
-  await db.query('UPDATE store_products SET low_stock_at = $3 WHERE store_id = $1 AND product_id = $2', [me.storeId, before.id, item.lowStockAt])
+  await db.query('UPDATE store_products SET low_stock_at = $3, ideal_stock = $4 WHERE store_id = $1 AND product_id = $2', [
+    me.storeId,
+    before.id,
+    item.lowStockAt,
+    item.idealStock,
+  ])
   return 'updated'
 }
 
@@ -219,7 +228,7 @@ catalogFilesRouter.post('/store/products/import', requireRole('manager'), async 
     // ponytail: the whole catalog is held while the file is read; by lots of a hundred if a big shop feels it at the till.
     const { rows: known } = await db.query<Known>(
       `SELECT p.id, p.name, p.category_id AS "categoryId", p.price_cents AS "priceCents", p.cost_cents AS "costCents", p.sold_by AS "soldBy",
-              p.sku, p.barcode, p.track_stock AS "trackStock", sp.low_stock_at::float AS "lowStockAt", p.description, p.family_id AS "familyId",
+              p.sku, p.barcode, p.track_stock AS "trackStock", sp.low_stock_at::float AS "lowStockAt", sp.ideal_stock::float AS "idealStock", p.description, p.family_id AS "familyId",
               EXISTS (SELECT 1 FROM product_components pc WHERE pc.product_id = p.id) AS composite
        FROM products p JOIN store_products sp ON sp.product_id = p.id AND sp.store_id = $2 WHERE p.business_id = $1 ORDER BY p.id FOR UPDATE OF p`,
       [me.businessId, me.storeId],

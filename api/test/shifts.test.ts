@@ -156,3 +156,19 @@ describe('closing', () => {
     expect((await close(boss, 0)).status).toBe(403)
   })
 })
+
+it('lists the drawers of some days, and exports them', async () => {
+  await sell() // no drawer: not in any
+  const id = await open()
+  await sell()
+  await close(id, 170_000)
+  const day = (await pool.query(`SELECT to_char(now() AT TIME ZONE 'America/Port-au-Prince', 'YYYY-MM-DD') AS d`)).rows[0].d
+  const list = async (query: object) => (await call('get', '/store/shifts', owner).query(query)).body.total
+  expect([await list({ from: day, to: day }), await list({ from: '2020-01-01', to: '2020-01-02' }), await list({})]).toEqual([1, 0, 1])
+  expect((await call('get', '/store/shifts', owner).query({ from: day })).status).toBe(400)
+  const { text } = await call('get', '/store/shifts.csv', owner).query({ from: day, to: day })
+  const [header, line] = text.replace('\uFEFF', '').split('\r\n')
+  expect(header!.split(';')).toHaveLength(14)
+  expect(line).toMatch(/^Vendeur Démo;.*;1000,00;750,00;0,00;0,00;0,00;0,00;0,00;1750,00;1700,00;-50,00;$/)
+  expect((await call('get', '/store/shifts.csv')).status).toBe(403)
+})

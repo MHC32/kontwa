@@ -2,7 +2,6 @@ import { useMutation } from '@tanstack/react-query'
 import { ArrowDown, Download } from 'lucide-react'
 import { useState } from 'react'
 import { useMe } from '../auth/session'
-import { useEmployees } from '../employees/employees'
 import { download } from '../lib/api'
 import { formatDay, formatQuantity, formatWhole, plural } from '../lib/format'
 import { imageUrl } from '../lib/image'
@@ -15,6 +14,7 @@ import { ProductPhoto } from '../ui/pictures'
 import { Segmented } from '../ui/Segmented'
 import { useFilters } from '../ui/useFilters'
 import { type Cut, type Figures, type ReportRow, useSalesReport } from './reports'
+import { ScopeFilters, scopeOf } from './ScopeFilters'
 
 const CUTS: Array<{ id: Cut; label: string; head: string }> = [
   { id: 'item', label: 'Articles', head: 'Article' },
@@ -25,6 +25,9 @@ const CUTS: Array<{ id: Cut; label: string; head: string }> = [
   { id: 'day', label: 'Jours', head: 'Jour' },
   { id: 'hour', label: 'Heures', head: 'Heure' },
   { id: 'store', label: 'Magasins', head: 'Magasin' },
+  { id: 'discount', label: 'Remises', head: 'Remise' },
+  { id: 'tax', label: 'Taxes', head: 'Taxe' },
+  { id: 'option', label: 'Suppléments', head: 'Supplément' },
 ]
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 const FIRST_ROWS = 50
@@ -42,15 +45,17 @@ function usePeriod(params: URLSearchParams) {
 export function ReportsPage() {
   const { params, set } = useFilters()
   const me = useMe().data
-  const employees = useEmployees()
   const { period, from, to } = usePeriod(params)
   const several = (me?.stores.length ?? 1) > 1
   const cuts = several ? CUTS : CUTS.filter((c) => c.id !== 'store')
   const cut = cuts.find((c) => c.id === params.get('by')) ?? cuts[0]!
-  const query = new URLSearchParams({ by: cut.id, from, to })
-  for (const name of ['store', 'employeeId']) {
-    const value = params.get(name)
-    if (value) query.set(name, value)
+  const hours = /^\d{1,2}-\d{1,2}$/.test(params.get('hours') ?? '') ? (params.get('hours') ?? '') : ''
+  const query = scopeOf(params)
+  for (const [name, value] of Object.entries({ by: cut.id, from, to })) query.set(name, value)
+  if (hours) {
+    const [fromHour = '', toHour = ''] = hours.split('-')
+    query.set('fromHour', fromHour)
+    query.set('toHour', toHour)
   }
   const report = useSalesReport(query.toString())
   const csv = useMutation({ mutationFn: () => download(`/reports/sales.csv?${query}`) })
@@ -71,7 +76,7 @@ export function ReportsPage() {
         {data && <Sentence total={data.total} />}
       </PageHeader>
 
-      <div className="mt-7 grid gap-3 sm:grid-cols-3">
+      <div className="mt-7 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Filter
           label="Période"
           value={period}
@@ -85,27 +90,8 @@ export function ReportsPage() {
           <option value="month">Ce mois-ci</option>
           <option value="custom">Choisir les dates</option>
         </Filter>
-        {several && (
-          <Filter label="Magasin" value={params.get('store') ?? ''} onChange={(store) => set({ store })}>
-            <option value="">{me?.store.name}</option>
-            <option value="all">Tous mes magasins</option>
-            {me?.stores
-              .filter((s) => s.id !== me.store.id)
-              .map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-          </Filter>
-        )}
-        <Filter label="Vendeur" value={params.get('employeeId') ?? ''} onChange={(employeeId) => set({ employeeId })}>
-          <option value="">Tous les vendeurs</option>
-          {employees.data?.employees.map((e) => (
-            <option key={e.id} value={e.id}>
-              {e.fullName}
-            </option>
-          ))}
-        </Filter>
+        <HourFilter value={hours} onChange={(next) => set({ hours: next })} />
+        <ScopeFilters params={params} set={set} />
         {period === 'custom' && (
           <div className="col-span-full grid max-w-md grid-cols-2 gap-3">
             <Field label="Du">
@@ -131,9 +117,61 @@ export function ReportsPage() {
       <div className="mt-9">
         <Segmented legend="Découper par" options={cuts} value={cut.id} onChange={(by) => set({ by })} />
       </div>
-      {data?.rows.length === 0 && <Empty title="Aucune vente">Rien n’a été vendu avec ces filtres. Essayez une période plus longue.</Empty>}
+      {data?.rows.length === 0 && <Nothing cut={cut.id} />}
       {data && data.rows.length > 0 && <Table key={cut.id} cut={cut} rows={data.rows} />}
     </section>
+  )
+}
+
+const HOURS = [
+  { value: '', label: 'Toute la journée' },
+  { value: '6-12', label: 'Matin, 6 h à 12 h' },
+  { value: '12-18', label: 'Après-midi, 12 h à 18 h' },
+  { value: '18-24', label: 'Soir, 18 h à 24 h' },
+]
+const DAY = Array.from({ length: 25 }, (_, hour) => hour)
+
+/** Ready-made parts of the day, or two hours. The end may be before the start: a bar's evening goes over midnight. */
+function HourFilter({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const custom = !HOURS.some((h) => h.value === value)
+  const [from = '', to = ''] = value.split('-')
+  const pick = (next: { from?: string; to?: string }) => {
+    const [a, b] = [next.from ?? from, next.to ?? to]
+    onChange(a === b ? `${a}-${Number(a) + 1}` : `${a}-${b}`)
+  }
+  return (
+    <>
+      <Filter label="Moment de la journée" value={custom ? 'custom' : value} onChange={(next) => onChange(next === 'custom' ? '8-17' : next)}>
+        {HOURS.map((h) => (
+          <option key={h.value} value={h.value}>
+            {h.label}
+          </option>
+        ))}
+        <option value="custom">Choisir les heures</option>
+      </Filter>
+      {custom && (
+        <div className="order-last col-span-full grid max-w-md grid-cols-2 gap-3">
+          <Field label="De">
+            <select value={from} onChange={(e) => pick({ from: e.target.value })} className={fieldClass}>
+              {DAY.slice(0, -1).map((h) => (
+                <option key={h} value={h}>
+                  {h} h
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="À">
+            <select value={to} onChange={(e) => pick({ to: e.target.value })} className={fieldClass}>
+              {DAY.slice(1).map((h) => (
+                <option key={h} value={h}>
+                  {h} h
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+      )}
+    </>
   )
 }
 
@@ -182,7 +220,19 @@ function Balance({ total: t }: { total: Figures }) {
   )
 }
 
-type SortKey = 'netCents' | 'profitCents' | 'saleCount' | 'quantity' | 'commissionCents'
+const NOTHING: Partial<Record<Cut, [title: string, help: string]>> = {
+  discount: ['Aucune remise', 'Personne n’a donné de remise avec ces filtres.'],
+  tax: ['Aucune taxe', 'Les taxes se créent dans les réglages, puis se comptent à chaque vente.'],
+  option: ['Aucun supplément', 'Les suppléments se créent dans les articles. Ceux que les clients choisissent apparaîtront ici.'],
+}
+function Nothing({ cut }: { cut: Cut }) {
+  const [title, help] = NOTHING[cut] ?? ['Aucune vente', 'Rien n’a été vendu avec ces filtres. Essayez une période plus longue.']
+  return <Empty title={title}>{help}</Empty>
+}
+
+type SortKey = 'baseCents' | 'netCents' | 'profitCents' | 'saleCount' | 'quantity' | 'commissionCents'
+/** These say what was given, collected or added: money beside the sales, so they have no profit. */
+const SIDES: Partial<Record<Cut, string>> = { payment: 'Encaissé', discount: 'Donné', tax: 'Taxe', option: 'Avant remise' }
 const label = (cut: Cut, name: string) => (cut === 'day' ? formatDay(name) : cut === 'hour' ? `${name} h` : name)
 
 function Table({ cut, rows }: { cut: (typeof CUTS)[number]; rows: ReportRow[] }) {
@@ -191,9 +241,12 @@ function Table({ cut, rows }: { cut: (typeof CUTS)[number]; rows: ReportRow[] })
   const sorted = sort ? rows.toSorted((a, b) => (b[sort] ?? 0) - (a[sort] ?? 0)) : rows
   const best = Math.max(1, ...rows.map((r) => r.netCents))
   const columns: Array<{ key: SortKey; head: string; narrow?: boolean }> = [
-    ...(cut.id === 'item' ? [{ key: 'quantity' as const, head: 'Quantité' }] : [{ key: 'saleCount' as const, head: 'Ventes' }]),
-    { key: 'netCents', head: cut.id === 'payment' ? 'Encaissé' : 'Total', narrow: true },
-    ...(cut.id === 'payment' ? [] : [{ key: 'profitCents' as const, head: 'Bénéfice', narrow: true }]),
+    ...(cut.id === 'item' || cut.id === 'option'
+      ? [{ key: 'quantity' as const, head: 'Quantité' }]
+      : [{ key: 'saleCount' as const, head: 'Ventes' }]),
+    ...(cut.id === 'tax' ? [{ key: 'baseCents' as const, head: 'Ventes hors taxe' }] : []),
+    { key: 'netCents', head: SIDES[cut.id] ?? 'Total', narrow: true },
+    ...(cut.id in SIDES ? [] : [{ key: 'profitCents' as const, head: 'Bénéfice', narrow: true }]),
     ...(cut.id === 'employee' ? [{ key: 'commissionCents' as const, head: 'Commission' }] : []),
   ]
   const text = (row: ReportRow, key: SortKey) => {

@@ -1,8 +1,11 @@
-import { X } from 'lucide-react'
+import { useMutation } from '@tanstack/react-query'
+import { Download, X } from 'lucide-react'
 import { useRef } from 'react'
 import { Link } from 'react-router'
+import { download } from '../lib/api'
 import { formatDay, formatQuantity, formatTime } from '../lib/format'
 import { imageUrl } from '../lib/image'
+import { PERIODS, periodRange } from '../lib/period'
 import { Button, linkClass } from '../ui/Button'
 import { Filter } from '../ui/fields'
 import { Alert, Empty, Loading } from '../ui/messages'
@@ -18,17 +21,28 @@ export function Movements() {
   const filters = useFilters()
   const { params, set, page } = filters
   const top = useRef<HTMLDivElement>(null)
-  const query = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) })
+  const period = PERIODS.find((p) => p.id === params.get('period'))?.id
+  const chosen = new URLSearchParams(period && periodRange(period))
   for (const name of ['productId', 'reason']) {
     const value = params.get(name)
-    if (value) query.set(name, value)
+    if (value) chosen.set(name, value)
   }
+  const query = new URLSearchParams([...chosen, ['page', String(page)], ['limit', String(PAGE_SIZE)]])
+  const csv = useMutation({ mutationFn: () => download(`/stock/movements.csv?${chosen}`) })
   const { data, error, isPending } = useMovements(query.toString())
   useExistingPage(filters, data?.movements.length, data?.total)
   const days = [...new Set(data?.movements.map((m) => m.day))]
   return (
     <div ref={top} className="scroll-mt-4">
       <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Filter label="Période" value={period ?? ''} onChange={(next) => set({ period: next })} className="sm:w-56!">
+          <option value="">Depuis le début</option>
+          {PERIODS.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.long}
+            </option>
+          ))}
+        </Filter>
         <Filter label="Raison" value={params.get('reason') ?? ''} onChange={(reason) => set({ reason })} className="sm:w-64!">
           <option value="">Toutes les raisons</option>
           <option value="sale">Ventes</option>
@@ -36,8 +50,13 @@ export function Movements() {
           <option value="receipt">Livraisons</option>
           <option value="loss">Pertes et casse</option>
           <option value="count">Inventaires</option>
+          <option value="production">Production</option>
           <option value="transfer">Transferts</option>
         </Filter>
+        <Button pending={csv.isPending} disabled={!data?.total} onClick={() => csv.mutate()}>
+          <Download className="size-5" aria-hidden="true" />
+          Exporter en CSV
+        </Button>
         {params.get('productId') && (
           <Button onClick={() => set({ productId: '' })} aria-label="Retirer le filtre de l’article">
             {data?.productName ?? 'Article'}
@@ -45,6 +64,7 @@ export function Movements() {
           </Button>
         )}
       </div>
+      {csv.error && <Alert className="mt-4">{csv.error.message}</Alert>}
       {isPending && <Loading className="mt-8">Chargement des mouvements…</Loading>}
       {error && <Alert className="mt-8">{error.message}</Alert>}
       {data?.total === 0 && <Empty title="Aucun mouvement">Chaque vente, livraison ou perte laissera une ligne ici.</Empty>}

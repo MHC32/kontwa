@@ -1,9 +1,10 @@
 import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
-import { useMe } from '../auth/session'
+import { type Me, useMe } from '../auth/session'
 import { formatAmount, formatQuantity, formatTime, formatWhole, plural } from '../lib/format'
 import { imageUrl } from '../lib/image'
 import { dayBefore, PERIODS, type PeriodId, periodRange } from '../lib/period'
+import { ScopeFilters, scopeOf } from '../reports/ScopeFilters'
 import { PaidOrStatus } from '../tickets/StatusBadge'
 import { itemsSummary, useTickets } from '../tickets/tickets'
 import { linkClass } from '../ui/Button'
@@ -12,6 +13,7 @@ import { PageHeader } from '../ui/PageHeader'
 import { ProductPhoto } from '../ui/pictures'
 import { Segmented } from '../ui/Segmented'
 import { StockGauge } from '../ui/StockGauge'
+import { useFilters } from '../ui/useFilters'
 import { WithReceipt } from '../ui/WithReceipt'
 import { SalesChart } from './SalesChart'
 import { SummaryReceipt } from './SummaryReceipt'
@@ -20,22 +22,32 @@ import { type Summary, useSummary } from './summary'
 export function DashboardPage() {
   const [period, setPeriod] = useState<PeriodId>('7d')
   const { from, to } = periodRange(period)
-  const summary = useSummary(from, to)
-  const firstName = useMe().data?.fullName.split(' ')[0]
+  const { params, set } = useFilters()
+  const summary = useSummary(from, to, scopeOf(params).toString())
+  const me = useMe().data
+  const firstName = me?.fullName.split(' ')[0]
+  // Tickets are read in the open shop: their list only makes sense beside its own figures.
+  const here = !params.get('store')
+  const employeeId = params.get('employeeId') ?? ''
   const { data } = summary
 
   return (
     <WithReceipt
       label="Résumé de la période"
       narrow="after-header"
-      receipt={data && <SummaryReceipt data={data} />}
-      header={<PageHeader title={`Bonjour ${firstName ?? ''}`}>{data && <Situation alerts={data.stockAlerts} />}</PageHeader>}
+      receipt={data && <SummaryReceipt data={data} shop={shopName(me, params.get('store'))} />}
+      header={
+        <PageHeader title={`Bonjour ${firstName ?? ''}`}>{data && <Situation alerts={data.stockAlerts} here={here && !employeeId} />}</PageHeader>
+      }
     >
       <div className="mt-9 flex flex-col gap-11">
         <section>
           <div className="flex flex-wrap items-center justify-between gap-4">
             <h2 className="text-[1.35rem]">{TITLES[period]}</h2>
             <Segmented<PeriodId> legend="Période" options={PERIODS} value={period} onChange={setPeriod} />
+          </div>
+          <div className="mt-4 grid gap-3 sm:max-w-xl sm:grid-cols-2">
+            <ScopeFilters params={params} set={set} />
           </div>
           {summary.isError && <Alert className="mt-5">{summary.error.message}</Alert>}
           {summary.isPending && <Loading className="mt-5">Chargement des chiffres…</Loading>}
@@ -45,13 +57,18 @@ export function DashboardPage() {
         {data && (
           <div className="grid gap-x-10 gap-y-9 sm:grid-cols-2">
             <BestSellers products={data.topProducts} />
-            <ToOrder alerts={data.stockAlerts} />
+            <ToOrder alerts={data.stockAlerts} several={params.get('store') === 'all'} />
           </div>
         )}
-        <LatestTickets from={from} to={to} />
+        {here && <LatestTickets from={from} to={to} employeeId={employeeId} />}
       </div>
     </WithReceipt>
   )
+}
+
+function shopName(me: Me | null | undefined, store: string | null) {
+  if (store === 'all') return 'Tous mes magasins'
+  return me?.stores.find((s) => String(s.id) === store)?.name
 }
 
 const TITLES: Record<PeriodId, string> = {
@@ -61,7 +78,7 @@ const TITLES: Record<PeriodId, string> = {
 }
 
 /** What to do first, then how yesterday went: the two questions of someone opening the shop. */
-function Situation({ alerts }: { alerts: Summary['stockAlerts'] }) {
+function Situation({ alerts, here }: { alerts: Summary['stockAlerts']; here: boolean }) {
   const day = dayBefore()
   const yesterday = useTickets(`from=${day}&to=${day}&limit=1`).data
   return (
@@ -69,7 +86,8 @@ function Situation({ alerts }: { alerts: Summary['stockAlerts'] }) {
       <strong>
         {alerts.length === 0 ? 'Rien à commander.' : `${plural(alerts.length, 'article')} ${alerts.length > 1 ? 'sont' : 'est'} à commander.`}
       </strong>{' '}
-      {yesterday &&
+      {here &&
+        yesterday &&
         (yesterday.counts.sale === 0
           ? 'Hier, la boutique n’a rien vendu.'
           : `Hier, la boutique a fait ${plural(yesterday.counts.sale, 'vente')}, pour ${formatWhole(yesterday.netCents)} HTG.`)}
@@ -112,13 +130,13 @@ function BestSellers({ products }: { products: Summary['topProducts'] }) {
   )
 }
 
-function ToOrder({ alerts }: { alerts: Summary['stockAlerts'] }) {
+function ToOrder({ alerts, several }: { alerts: Summary['stockAlerts']; several: boolean }) {
   return (
     <Block title="À commander">
       {alerts.length === 0 && <p className="text-muted">Rien pour le moment.</p>}
       <ul className="tabular-nums">
         {alerts.slice(0, SHOWN).map((a) => (
-          <li key={a.productId} className="flex items-center gap-3 py-2.5">
+          <li key={`${a.storeId}:${a.productId}`} className="flex items-center gap-3 py-2.5">
             <ProductPhoto src={imageUrl(a.photoId)} size="thumb" />
             <div className="min-w-0 flex-1">
               <p className="mb-2 flex justify-between gap-3">
@@ -128,6 +146,7 @@ function ToOrder({ alerts }: { alerts: Summary['stockAlerts'] }) {
                 <span className="whitespace-nowrap">reste {formatQuantity(a.stock)}</span>
               </p>
               <StockGauge stock={a.stock} lowStockAt={a.lowStockAt} />
+              {several && <p className="mt-1.5 text-muted text-sm">{a.storeName}</p>}
               {a.lowStockAt !== null && <p className="mt-1.5 text-muted text-sm">Seuil d’alerte : {formatQuantity(a.lowStockAt)}</p>}
             </div>
           </li>
@@ -142,8 +161,8 @@ function ToOrder({ alerts }: { alerts: Summary['stockAlerts'] }) {
   )
 }
 
-function LatestTickets({ from, to }: { from: string; to: string }) {
-  const tickets = useTickets(`from=${from}&to=${to}&limit=4`)
+function LatestTickets({ from, to, employeeId }: { from: string; to: string; employeeId: string }) {
+  const tickets = useTickets(`from=${from}&to=${to}&limit=4${employeeId && `&employeeId=${employeeId}`}`)
   const rows = tickets.data?.tickets ?? []
   return (
     <section>

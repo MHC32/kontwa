@@ -47,7 +47,18 @@ export async function lockProducts(
 }
 
 export type StockReason =
-  'initial' | 'sale' | 'refund' | 'cancel' | 'receipt' | 'loss' | 'breakage' | 'count' | 'transfer_out' | 'transfer_in' | 'transfer_cancel'
+  | 'initial'
+  | 'sale'
+  | 'refund'
+  | 'cancel'
+  | 'receipt'
+  | 'loss'
+  | 'breakage'
+  | 'count'
+  | 'production'
+  | 'transfer_out'
+  | 'transfer_in'
+  | 'transfer_cancel'
 
 type StockMove = {
   storeId: number
@@ -94,6 +105,17 @@ export async function moveStock(db: pg.PoolClient, move: StockMove): Promise<num
     ],
   )
   return rows[0]?.stock ?? null
+}
+
+/** How much of these items the business owns: every shop, and the goods travelling between two of them. */
+export async function ownedEverywhere(db: pg.PoolClient, productIds: number[]): Promise<Map<number, number>> {
+  const { rows } = await db.query<{ product_id: number; quantity: number }>(
+    `SELECT sp.product_id, (sum(sp.stock) + coalesce((SELECT sum(ti.quantity) FROM stock_transfer_items ti JOIN stock_transfers t ON t.id = ti.transfer_id
+                                                      WHERE t.status = 'sent' AND ti.product_id = sp.product_id), 0))::float AS quantity
+     FROM store_products sp WHERE sp.product_id = ANY($1::int[]) GROUP BY sp.product_id`,
+    [productIds],
+  )
+  return new Map(rows.map((r) => [r.product_id, r.quantity]))
 }
 
 const threeDecimals = (n: number) => Math.abs(n * 1000 - Math.round(n * 1000)) < 1e-6

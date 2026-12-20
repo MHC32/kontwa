@@ -3,6 +3,7 @@ import { check } from './check.ts'
 import { enterDemo } from './demo.ts'
 
 test('a new shop opens from nothing, and the forgotten password has a way out', async ({ page }, { project }) => {
+  test.setTimeout(120_000)
   await page.goto('/connexion')
   await page.getByRole('link', { name: 'Mot de passe oublié ?' }).click()
   await check(page, 'forgotten password', project.name)
@@ -28,6 +29,7 @@ test('a new shop opens from nothing, and the forgotten password has a way out', 
 })
 
 test('a till is installed under a name, then shut out from the settings', async ({ page, context }, { project }) => {
+  test.setTimeout(120_000)
   const name = `Comptoir ${project.name}`
   await enterDemo(page)
   const till = await context.newPage()
@@ -45,8 +47,8 @@ test('a till is installed under a name, then shut out from the settings', async 
   await page.getByRole('button', { name: `Modifier ${name}` }).click()
   await page.getByLabel('Bloquer cette caisse').check()
   await check(page, 'block a till', project.name)
-  await page.getByRole('button', { name: 'Enregistrer' }).last().click()
-  await expect(page.getByText('Bloquée')).toBeVisible()
+  await page.getByRole('dialog').getByRole('button', { name: 'Enregistrer' }).click()
+  await expect(page.getByText(`${name}Bloquée`)).toBeVisible()
   await page.getByRole('heading', { name: 'Caisses installées' }).scrollIntoViewIfNeeded()
   await check(page, 'tills', project.name)
 

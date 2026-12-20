@@ -20,6 +20,7 @@ const RICE: Item = {
   barcode: null,
   trackStock: true,
   lowStockAt: 10,
+  idealStock: null,
   stock: 40,
   archived: false,
   low: false,
@@ -35,7 +36,7 @@ const RICE: Item = {
   components: [],
   sold: true,
   available: true,
-  stores: [{ storeId: 1, name: 'Boutik', stock: 40, lowStockAt: 10, priceCents: null, available: true }],
+  stores: [{ storeId: 1, name: 'Boutik', stock: 40, lowStockAt: 10, idealStock: null, priceCents: null, available: true }],
 }
 const LIST = { products: [{ ...RICE, soldThisWeek: 72, categoryCount: 9 }], total: 1, counts: { selling: 13, low: 0, archived: 2 } }
 const MODIFIERS = [
@@ -126,6 +127,7 @@ it('creates an item in cents, after the browser refused an incomplete form', asy
         barcode: null,
         trackStock: true,
         lowStockAt: null,
+        idealStock: null,
         stock: 24,
         description: null,
         color: null,
@@ -302,7 +304,10 @@ it('creates a category, and warns before deleting one', async () => {
 })
 
 it('gives an item its own price in one shop, without touching the common one', async () => {
-  const stores = [RICE.stores[0]!, { storeId: 2, name: 'Solèy Jacmel', stock: 6, lowStockAt: null, priceCents: null, available: true }]
+  const stores = [
+    RICE.stores[0]!,
+    { storeId: 2, name: 'Solèy Jacmel', stock: 6, lowStockAt: null, idealStock: null, priceCents: null, available: true },
+  ]
   const { user, changes } = setup('/articles/1', () => reply(null, 204), { ...RICE, stores })
   await user.click(await screen.findByRole('button', { name: 'Modifier à Solèy Jacmel' }))
   const dialog = within(screen.getByRole('dialog', { name: 'Solèy Jacmel' }))
@@ -310,5 +315,29 @@ it('gives an item its own price in one shop, without touching the common one', a
   await user.type(dialog.getByLabelText(/Prix dans ce magasin/), '800')
   await user.click(dialog.getByRole('button', { name: 'Enregistrer' }))
   await vi.waitFor(() => expect(screen.queryByRole('dialog', { name: 'Solèy Jacmel' })).not.toBeInTheDocument())
-  expect(changes()).toEqual([{ call: 'PUT /api/store/products/1/stores/2', body: { priceCents: 80_000, lowStockAt: null, available: true } }])
+  expect(changes()).toEqual([
+    { call: 'PUT /api/store/products/1/stores/2', body: { priceCents: 80_000, lowStockAt: null, idealStock: null, available: true } },
+  ])
+})
+
+it('makes ten ahead: one form moves the dish and what goes in it', async () => {
+  const dish = { ...RICE, name: 'Pâté', composite: true, components: [{ quantity: 0.1, item: RICE }] }
+  const { user, changes } = setup('/articles/1', () => reply({ stock: 50 }), dish)
+  expect(await screen.findByRole('checkbox', { name: 'Préparé d’avance' })).toBeChecked()
+  expect(screen.getByRole('combobox', { name: 'Raison' })).toHaveDisplayValue('Préparé')
+  await user.type(screen.getByLabelText('Quantité'), '10')
+  await user.click(screen.getByRole('button', { name: 'Appliquer' }))
+  await vi.waitFor(() =>
+    expect(changes()).toEqual([
+      { call: 'POST /api/stock/productions', body: { clientId: expect.any(String), productId: 1, quantity: 10, undo: false } },
+    ]),
+  )
+})
+
+it('writes the shopping list as a message', async () => {
+  LIST.counts.low = 1
+  setup('/articles?status=low')
+  const link = await screen.findByRole('link', { name: 'Envoyer cette liste sur WhatsApp' })
+  LIST.counts.low = 0
+  expect(new URL(link.getAttribute('href') ?? '').searchParams.get('text')).toBe('À commander pour Boutik :\n- Riz 5 lb : reste 40')
 })

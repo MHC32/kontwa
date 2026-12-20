@@ -2,8 +2,10 @@ import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
 import { type Auth, authOf, outranks, requireRole } from '../auth.js'
+import { cell, money, sendCsv } from '../csv.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
+import { periodDays, TIMEZONE } from '../period.js'
 import { SHIFT_CASH, SHIFT_EXPECTED } from '../shift.js'
 
 export const shiftsRouter = Router()
@@ -22,11 +24,22 @@ const moveBody = z.object({
   reason: z.string().trim().min(1).max(200),
 })
 const closeBody = z.object({ countedCents: cents, note: z.string().trim().max(200).optional() })
-const listQuery = z.object({
-  employeeId: id.optional(),
+const filters = z
+  .object({ employeeId: id.optional(), from: z.iso.date().optional(), to: z.iso.date().optional() })
+  .refine((f) => (f.from === undefined) === (f.to === undefined), { message: 'Both days, or none', path: ['to'] })
+const pages = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
 })
+
+/** $1 = shop, then who, and the days the drawer was opened on. */
+const LISTED = `s.store_id = $1 AND ($2::int IS NULL OR s.employee_id = $2)
+  AND ($3::date IS NULL OR (s.opened_at AT TIME ZONE $5)::date BETWEEN $3 AND $4::date)`
+function listed(me: Auth, query: unknown) {
+  const { employeeId, from, to } = filters.parse(query)
+  if (from && to) periodDays(from, to)
+  return [me.storeId, employeeId ?? null, from ?? null, to ?? null, TIMEZONE]
+}
 
 const notFound = () => new HttpError(404, 'shift_not_found', 'Session de caisse introuvable')
 const reused = () => new HttpError(422, 'client_id_reused', 'Cet identifiant a déjà servi pour une autre opération')
@@ -173,20 +186,58 @@ shiftsRouter.get('/shifts/:id', async (req, res) => {
 
 // Every drawer of the shop, the open ones first.
 shiftsRouter.get('/store/shifts', requireRole('manager'), async (req, res) => {
-  const { storeId } = authOf(res.locals)
-  const { employeeId, page, limit } = listQuery.parse(req.query)
+  const params = listed(authOf(res.locals), req.query)
+  const { page, limit } = pages.parse(req.query)
   const [shifts, total] = await Promise.all([
     pool.query(
-      `SELECT ${SHIFT} ${FROM} WHERE s.store_id = $1 AND ($2::int IS NULL OR s.employee_id = $2)
-       ORDER BY s.closed_at DESC NULLS FIRST, s.id DESC LIMIT $3 OFFSET $4`,
-      [storeId, employeeId ?? null, limit, (page - 1) * limit],
+      `SELECT ${SHIFT} ${FROM} WHERE ${LISTED}
+       ORDER BY s.closed_at DESC NULLS FIRST, s.id DESC LIMIT $6 OFFSET $7`,
+      [...params, limit, (page - 1) * limit],
     ),
-    pool.query<{ total: number }>('SELECT count(*)::int AS total FROM shifts WHERE store_id = $1 AND ($2::int IS NULL OR employee_id = $2)', [
-      storeId,
-      employeeId ?? null,
-    ]),
+    pool.query<{ total: number }>(`SELECT count(*)::int AS total FROM shifts s WHERE ${LISTED}`, params),
   ])
   res.json({ shifts: shifts.rows, total: total.rows[0]!.total })
+})
+
+// ponytail: the whole list at once; a shop closes a few drawers a day, and the dates narrow it.
+shiftsRouter.get('/store/shifts.csv', requireRole('manager'), async (req, res) => {
+  type Row = {
+    employeeName: string
+    opened: string
+    closed: string | null
+    floatCents: number
+    expectedCents: number
+    countedCents: number | null
+    gapCents: number | null
+    note: string | null
+    sales: number
+    refunds: number
+    cancelled: number
+    cards: number
+    paid_in: number
+    paid_out: number
+  }
+  const { rows } = await pool.query<Row>(
+    `SELECT ${SHIFT}, c.*, to_char(s.opened_at AT TIME ZONE $5, 'YYYY-MM-DD HH24:MI') AS opened, to_char(s.closed_at AT TIME ZONE $5, 'YYYY-MM-DD HH24:MI') AS closed
+     ${FROM} WHERE ${LISTED} ORDER BY s.opened_at DESC, s.id DESC`,
+    listed(authOf(res.locals), req.query),
+  )
+  const amount = (value: number | null) => (value === null ? '' : money(value))
+  sendCsv(
+    res,
+    'caisses.csv',
+    [
+      ...['Employé', 'Ouverte', 'Fermée', 'Fond de caisse HTG', 'Ventes en espèces HTG', 'Remboursements HTG', 'Ventes annulées HTG'],
+      ...['Cartes du magasin HTG', 'Entrées HTG', 'Sorties HTG', 'Attendu HTG', 'Compté HTG', 'Écart HTG', 'Note'],
+    ],
+    rows.map((r) => [
+      cell(r.employeeName),
+      r.opened,
+      r.closed ?? '',
+      ...[r.floatCents, r.sales, r.refunds, r.cancelled, r.cards, r.paid_in, r.paid_out, r.expectedCents, r.countedCents, r.gapCents].map(amount),
+      cell(r.note ?? ''),
+    ]),
+  )
 })
 
 shiftsRouter.get('/settings/shifts', requireRole('manager'), async (_req, res) => {

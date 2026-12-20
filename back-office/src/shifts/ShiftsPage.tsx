@@ -1,7 +1,11 @@
+import { useMutation } from '@tanstack/react-query'
+import { Download } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useEmployees } from '../employees/employees'
+import { download } from '../lib/api'
 import { formatDate, formatTime, formatWhole, plural } from '../lib/format'
+import { PERIODS, periodRange } from '../lib/period'
 import { Button, buttonClass } from '../ui/Button'
 import { Badge, Filter } from '../ui/fields'
 import { Alert, Empty, Loading } from '../ui/messages'
@@ -28,7 +32,10 @@ export function ShiftsPage() {
   const mine = useMyShift()
   const [opening, setOpening] = useState(false)
   const employeeId = params.get('employeeId') ?? ''
-  const shifts = useShifts(new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE), ...(employeeId && { employeeId }) }).toString())
+  const period = PERIODS.find((p) => p.id === params.get('period'))?.id
+  const chosen = new URLSearchParams({ ...(employeeId && { employeeId }), ...(period && periodRange(period)) })
+  const shifts = useShifts(new URLSearchParams([...chosen, ['page', String(page)], ['limit', String(PAGE_SIZE)]]).toString())
+  const csv = useMutation({ mutationFn: () => download(`/store/shifts.csv?${chosen}`) })
   const { data } = shifts
   useExistingPage(filters, data?.shifts.length, data?.total)
 
@@ -58,7 +65,15 @@ export function ShiftsPage() {
         </PageHeader>
       }
     >
-      <div className="mt-7 max-w-sm">
+      <div className="mt-7 grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+        <Filter label="Période" value={period ?? ''} onChange={(next) => set({ period: next })}>
+          <option value="">Toutes les dates</option>
+          {PERIODS.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.long}
+            </option>
+          ))}
+        </Filter>
         <Filter label="Employé" value={employeeId} onChange={(next) => set({ employeeId: next })}>
           <option value="">Toute l’équipe</option>
           {employees.data?.employees.map((e) => (
@@ -67,7 +82,12 @@ export function ShiftsPage() {
             </option>
           ))}
         </Filter>
+        <Button pending={csv.isPending} disabled={!data?.total} onClick={() => csv.mutate()}>
+          <Download className="size-5" aria-hidden="true" />
+          Exporter en CSV
+        </Button>
       </div>
+      {csv.error && <Alert className="mt-4">{csv.error.message}</Alert>}
       {shifts.isPending && <Loading className="mt-8">Chargement des caisses…</Loading>}
       {shifts.error && <Alert className="mt-8">{shifts.error.message}</Alert>}
       {data?.total === 0 && (

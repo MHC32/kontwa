@@ -1,7 +1,7 @@
-import { MessageCircle, Printer } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { Button, buttonClass } from '../ui/Button'
+import { MessageCircle } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { buttonClass } from '../ui/Button'
+import { PrintButton } from '../ui/PrintButton'
 import { type Paper, paperText, whatsappUrl } from './paper'
 import { Receipt, ReceiptLine, ReceiptRule } from './Receipt'
 
@@ -63,32 +63,16 @@ export function PaperReceipt({ store, logo, paper, className, children }: PaperR
 
 /** Gives the receipt to the customer: on paper, or on their phone. */
 export function GiveReceipt({ store, logo, paper, phone }: PaperReceiptProps & { phone: string | null | undefined }) {
-  const [printing, setPrinting] = useState(false)
-  // The paper has to be in the page before the print window opens; it leaves as soon as that window closes.
-  useEffect(() => {
-    if (!printing) return
-    window.print()
-    setPrinting(false)
-  }, [printing])
   return (
     <div className="flex flex-wrap gap-3 *:flex-1">
-      <Button onClick={() => setPrinting(true)}>
-        <Printer className="size-5" aria-hidden="true" />
-        Imprimer
-      </Button>
+      {/* 72 mm is what an 80 mm till printer can really print. */}
+      <PrintButton page="size: 80mm auto; margin: 0">
+        <PaperReceipt store={store} logo={logo} paper={paper} className="w-[72mm] text-[12px] shadow-none [mask:none]" />
+      </PrintButton>
       <a href={whatsappUrl(phone, paperText(store, paper))} target="_blank" rel="noreferrer" className={buttonClass('line')}>
         <MessageCircle className="size-5" aria-hidden="true" />
         WhatsApp
       </a>
-      {printing &&
-        createPortal(
-          <div className="print-only">
-            {/* 72 mm is what an 80 mm till printer can really print. */}
-            <style>{'@page { size: 80mm auto; margin: 0 }'}</style>
-            <PaperReceipt store={store} logo={logo} paper={paper} className="w-[72mm] text-[12px] shadow-none [mask:none]" />
-          </div>,
-          document.body,
-        )}
     </div>
   )
 }

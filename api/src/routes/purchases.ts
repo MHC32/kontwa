@@ -2,11 +2,12 @@ import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
 import { authOf, requireRole } from '../auth.js'
-import { averageCostCents } from '../cost.js'
+import { averageCostCents, spreadCosts } from '../cost.js'
+import { cell, money, sendCsv } from '../csv.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 import { phoneSchema } from '../phone.js'
-import { assertCountable, lockProducts, moveStock, noteSchema, quantitySchema } from '../stock.js'
+import { assertCountable, lockProducts, moveStock, noteSchema, ownedEverywhere, quantitySchema } from '../stock.js'
 
 // Buying: suppliers belong to the business, an order to the shop that will receive the goods.
 export const purchasesRouter = Router()
@@ -84,9 +85,9 @@ purchasesRouter.get('/suppliers/:id/items', requireRole('manager'), async (req, 
   const { rows } = await pool.query(
     `SELECT p.id AS "productId", p.name, p.sold_by AS "soldBy", p.photo_id AS "photoId", sp.stock::float AS stock, sp.low_stock_at::float AS "lowStockAt",
             last.pack_size::float AS "packSize", last.pack_cost_cents AS "packCostCents",
-            -- Enough to climb back to twice the alert level, in whole cases.
+            -- Enough to climb back to the ideal quantity (twice the alert level when none is set), in whole cases.
             CASE WHEN sp.stock <= coalesce(sp.low_stock_at, 0)
-              THEN greatest(1, ceil((2 * coalesce(sp.low_stock_at, 0) - sp.stock) / last.pack_size))::int ELSE 0 END AS "suggestedPacks"
+              THEN greatest(1, ceil((coalesce(sp.ideal_stock, 2 * sp.low_stock_at, 0) - sp.stock) / last.pack_size))::int ELSE 0 END AS "suggestedPacks"
      FROM (SELECT DISTINCT ON (i.product_id) i.product_id, i.pack_size, i.pack_cost_cents
            FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.order_id JOIN suppliers f ON f.id = o.supplier_id
            WHERE f.id = $1 AND f.business_id = $2 AND o.status <> 'cancelled' ORDER BY i.product_id, o.id DESC) last
@@ -148,13 +149,44 @@ purchasesRouter.get('/purchase-orders/:id', requireRole('manager'), async (req, 
                                                'packSize', i.pack_size::float, 'packCostCents', i.pack_cost_cents, 'receivedPacks', ${RECEIVED}) ORDER BY p.name)
              FROM purchase_order_items i JOIN products p ON p.id = i.product_id WHERE i.order_id = o.id) AS items,
             (SELECT coalesce(json_agg(json_build_object('id', r.id, 'createdAt', r.created_at, 'createdBy', w.full_name, 'totalCents',
-                                               (SELECT sum(ri.packs::bigint * ri.pack_cost_cents)::float FROM purchase_receipt_items ri WHERE ri.receipt_id = r.id)) ORDER BY r.id), '[]')
+                                               (SELECT sum(ri.packs::bigint * ri.pack_cost_cents)::float FROM purchase_receipt_items ri WHERE ri.receipt_id = r.id),
+                                               'costs', (SELECT coalesce(json_agg(json_build_object('label', k.label, 'amountCents', k.amount_cents) ORDER BY k.id), '[]')
+                                                         FROM purchase_receipt_costs k WHERE k.receipt_id = r.id)) ORDER BY r.id), '[]')
              FROM purchase_receipts r JOIN employees w ON w.id = r.created_by WHERE r.order_id = o.id) AS receipts
      FROM ${ORDER_FROM} WHERE o.id = $2 AND o.store_id = $1`,
     [storeId, id.parse(req.params.id)],
   )
   if (!rows[0]) throw orderNotFound()
   res.json(rows[0])
+})
+
+// The order as a spreadsheet, for a supplier who works with files.
+purchasesRouter.get('/purchase-orders/:id/export', requireRole('manager'), async (req, res) => {
+  const { storeId } = authOf(res.locals)
+  const orderId = id.parse(req.params.id)
+  const { rows } = await pool.query(
+    `SELECT p.name, p.sku, p.barcode, i.packs, i.pack_size::float AS size, i.pack_cost_cents AS cost
+     FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.order_id JOIN products p ON p.id = i.product_id
+     WHERE o.id = $2 AND o.store_id = $1 ORDER BY p.name`,
+    [storeId, orderId],
+  )
+  if (!rows.length) throw orderNotFound() // an order always has a line
+  const quantity = (n: number) => String(Math.round(n * 1000) / 1000).replace('.', ',')
+  sendCsv(
+    res,
+    `commande-${orderId}.csv`,
+    ['Article', 'Référence', 'Code-barres', 'Cartons', 'Par carton', 'Quantité', 'Prix du carton HTG', 'Total HTG'],
+    rows.map((r) => [
+      cell(r.name),
+      cell(r.sku ?? ''),
+      cell(r.barcode ?? ''),
+      String(r.packs),
+      quantity(r.size),
+      quantity(r.packs * r.size),
+      money(r.cost),
+      money(r.packs * r.cost),
+    ]),
+  )
 })
 
 /** Checks and writes the lines of a draft. */
@@ -245,13 +277,17 @@ purchasesRouter.post('/purchase-orders/:id/order', requireRole('manager'), async
 const receiptBody = z.object({
   clientId: z.uuid(),
   items: z.array(z.object(line)).min(1).max(200).refine(noDuplicate, 'Duplicate product'),
+  costs: z
+    .array(z.object({ label: z.string().trim().min(1).max(40), amountCents: z.number().int().positive().max(1_000_000_000) }))
+    .max(10)
+    .default([]),
 })
 
 // A delivery: the stock goes up, the cost of each item becomes the average, and the order closes once everything is there.
 purchasesRouter.post('/purchase-orders/:id/receive', requireRole('manager'), async (req, res) => {
   const { businessId, storeId, employeeId } = authOf(res.locals)
   const orderId = id.parse(req.params.id)
-  const { clientId, items } = receiptBody.parse(req.body)
+  const { clientId, items, costs } = receiptBody.parse(req.body)
   await withTransaction(async (db) => {
     await lockOrder(db, orderId, storeId, ['ordered', 'closed'])
     // The same delivery sent twice: the order is locked, so the first one is already written.
@@ -277,15 +313,18 @@ purchasesRouter.post('/purchase-orders/:id/receive', requireRole('manager'), asy
       [orderId, clientId, employeeId],
     )
     const receiptId = receipt[0]!.id
-    // Everything the business owns: every shop, and the goods travelling between two of them.
-    const { rows: owned } = await db.query<{ product_id: number; quantity: number }>(
-      `SELECT sp.product_id, (sum(sp.stock) + coalesce((SELECT sum(ti.quantity) FROM stock_transfer_items ti JOIN stock_transfers t ON t.id = ti.transfer_id
-                                                        WHERE t.status = 'sent' AND ti.product_id = sp.product_id), 0))::float AS quantity
-       FROM store_products sp WHERE sp.product_id = ANY($1::int[]) GROUP BY sp.product_id`,
-      [items.map((i) => i.productId)],
+    const before = await ownedEverywhere(
+      db,
+      items.map((i) => i.productId),
     )
-    const before = new Map(owned.map((o) => [o.product_id, o.quantity]))
-    for (const i of items) {
+    for (const c of costs) {
+      await db.query('INSERT INTO purchase_receipt_costs (receipt_id, label, amount_cents) VALUES ($1, $2, $3)', [receiptId, c.label, c.amountCents])
+    }
+    const extra = spreadCosts(
+      items.map((i) => ({ totalCents: i.packs * i.packCostCents, quantity: i.packs * (ordered.get(i.productId)?.pack_size ?? 0) })),
+      costs.reduce((sum, c) => sum + c.amountCents, 0),
+    )
+    for (const [n, i] of items.entries()) {
       const line = ordered.get(i.productId)
       if (!line) throw new HttpError(422, 'not_ordered', 'Cet article n’est pas sur la commande')
       const item = assertCountable(shelf.get(i.productId), line.pack_size)
@@ -300,7 +339,7 @@ purchasesRouter.post('/purchase-orders/:id/receive', requireRole('manager'), asy
       ])
       const cost = averageCostCents(
         { quantity: before.get(i.productId) ?? 0, costCents: item.costCents },
-        { quantity, totalCents: i.packs * i.packCostCents },
+        { quantity, totalCents: i.packs * i.packCostCents + extra[n]! },
       )
       await db.query('UPDATE products SET cost_cents = $2 WHERE id = $1', [i.productId, cost])
       await moveStock(db, { storeId, productId: i.productId, quantity, reason: 'receipt', employeeId, receiptId })

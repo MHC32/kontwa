@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import request from 'supertest'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from '../src/app.js'
-import { averageCostCents } from '../src/cost.js'
+import { averageCostCents, spreadCosts } from '../src/cost.js'
 import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
 import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_PASSWORD, seed } from '../src/db/seed.js'
@@ -90,6 +90,8 @@ describe('suppliers', () => {
     await send('post', `/store/products/${RICE}/stock`, { reason: 'count', quantity: 3 })
     const [rice] = (await get(`/suppliers/${supplier}/items`)).items
     expect(rice.suggestedPacks).toBe(Math.ceil((2 * rice.lowStockAt - 3) / 10))
+    await send('put', `/store/products/${RICE}/stores/1`, { priceCents: null, lowStockAt: rice.lowStockAt, idealStock: 60, available: true })
+    expect((await get(`/suppliers/${supplier}/items`)).items[0].suggestedPacks).toBe(6) // 57 missing, by cases of 10
   })
 })
 
@@ -103,6 +105,49 @@ describe('orders', () => {
     const [move] = (await get(`/stock/movements?productId=${RICE}`)).movements
     expect(move).toMatchObject({ reason: 'receipt', quantity: 20, orderId: id, supplierName: 'Dépôt Lakay' })
     expect((await get('/suppliers')).suppliers[0].boughtCents).toBe(1_400_000)
+  })
+
+  it('counts the transport in what the goods cost, not in what the supplier got', async () => {
+    const id = await placed({
+      items: [
+        { productId: RICE, packs: 1, packSize: 10, packCostCents: 600_000 },
+        { productId: OIL, packs: 1, packSize: 10, packCostCents: 200_000 },
+      ],
+    })
+    await pool.query('UPDATE products SET cost_cents = NULL WHERE id = ANY($1::int[])', [[RICE, OIL]])
+    const body = {
+      clientId: randomUUID(),
+      items: [
+        { productId: RICE, packs: 1, packCostCents: 600_000 },
+        { productId: OIL, packs: 1, packCostCents: 200_000 },
+      ],
+      costs: [
+        { label: 'Transport', amountCents: 50_000 },
+        { label: 'Douane', amountCents: 30_000 },
+      ],
+    }
+    expect((await send('post', `/purchase-orders/${id}/receive`, body)).status).toBe(204)
+    const costs = [(await item(RICE)).costCents, (await item(OIL)).costCents]
+    expect(costs).toEqual([averageCostCents({ quantity: 0, costCents: null }, { quantity: 10, totalCents: 660_000 }), 22_000])
+    const { receipts } = await get(`/purchase-orders/${id}`)
+    expect(receipts).toMatchObject([{ totalCents: 800_000, costs: body.costs }])
+    expect((await get('/suppliers')).suppliers[0].boughtCents).toBe(800_000)
+    expect(
+      spreadCosts(
+        [
+          { totalCents: 0, quantity: 1 },
+          { totalCents: 0, quantity: 3 },
+        ],
+        100,
+      ),
+    ).toEqual([25, 75]) // a gift still travels
+  })
+
+  it('gives the order as a file', async () => {
+    const id = await placed()
+    const file = await request(app).get(`/purchase-orders/${id}/export`).set('Authorization', `Bearer ${owner}`)
+    expect(file.text).toContain(';2;10;20;7000,00;14000,00')
+    expect((await request(app).get('/purchase-orders/999999/export').set('Authorization', `Bearer ${owner}`)).status).toBe(404)
   })
 
   it('takes a delivery in several times, at the price really paid', async () => {

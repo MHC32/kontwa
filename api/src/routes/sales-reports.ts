@@ -29,16 +29,33 @@ const TITLES = {
   day: 'Jour',
   hour: 'Heure',
   payment: 'Paiement',
+  discount: 'Remise',
+  tax: 'Taxe',
+  option: 'Supplément',
 }
 
-const reportQuery = z.object({
-  by: z.enum(['item', 'category', 'employee', 'customer', 'store', 'day', 'hour', 'payment']),
-  from: z.iso.date(),
-  to: z.iso.date(),
-  // Nothing: the open shop. Another shop, or all of them, among those this person works in.
-  store: z.union([z.literal('all'), z.coerce.number().int().positive()]).optional(),
-  employeeId: z.coerce.number().int().positive().optional(),
-})
+const SIDE_TITLES = { payment: 'Encaissé HTG', discount: 'Remise donnée HTG', tax: 'Taxe HTG', option: 'Total avant remise HTG' }
+/** Cuts that are not made of whole lines: what they add up to is not the sales, and they have no profit. */
+type Side = 'payment' | 'discount' | 'tax' | 'option'
+const isSide = (by: keyof typeof TITLES): by is Side => !(by in CUTS)
+
+const storeChoice = z.union([z.literal('all'), z.coerce.number().int().positive()]).optional()
+/** Nothing: the open shop. Another shop, or all of them, among those this person works in. */
+export const reportScope = z.object({ store: storeChoice, employeeId: z.coerce.number().int().positive().optional() })
+
+const reportQuery = reportScope
+  .extend({
+    by: z.enum(['item', 'category', 'employee', 'customer', 'store', 'day', 'hour', 'payment', 'discount', 'tax', 'option']),
+    from: z.iso.date(),
+    to: z.iso.date(),
+    // From 11 to 14: the sales of 11:00 to 13:59. From 22 to 2 goes over midnight.
+    fromHour: z.coerce.number().int().min(0).max(23).optional(),
+    toHour: z.coerce.number().int().min(1).max(24).optional(),
+  })
+  .refine((q) => (q.fromHour === undefined) === (q.toHour === undefined) && (q.fromHour === undefined || q.fromHour !== q.toHour), {
+    message: 'Two different hours, or none',
+    path: ['toHour'],
+  })
 type Query = z.infer<typeof reportQuery>
 
 type Figures = {
@@ -53,7 +70,7 @@ type Figures = {
 }
 type Row = Figures & { key: string | number | null; name: string; soldBy?: 'unit' | 'weight'; photoId?: string | null; rate?: number }
 
-async function storeIds(me: Auth, store: Query['store']): Promise<number[]> {
+export async function storeIds(me: Auth, store: Query['store']): Promise<number[]> {
   const { rows } = await pool.query<{ id: number }>(`SELECT s.id FROM stores s WHERE ${MY_STORES} AND ($4::int IS NULL OR s.id = $4)`, [
     me.businessId,
     me.employeeId,
@@ -64,16 +81,19 @@ async function storeIds(me: Auth, store: Query['store']): Promise<number[]> {
   return rows.map((r) => r.id)
 }
 
-// $1 = shops, $2 = from, $3 = to (days in Haiti, both included), $4 = time zone, $5 = seller or NULL.
+// $1 = shops, $2 = from, $3 = to (days in Haiti, both included), $4 = time zone, $5 = seller or NULL, $6 and $7 = hours or NULL.
 // A refund takes away from the person who made the sale, on the day it is paid back: the same rule as the commission.
 const TICKETS = `
   SELECT t.id, t.kind, t.store_id, t.customer_id, CASE WHEN t.kind = 'sale' THEN 1 ELSE -1 END AS sign, coalesce(s.employee_id, t.employee_id) AS employee_id,
+         coalesce(s.discount_name, t.discount_name) AS discount_name,
          to_char(t.created_at AT TIME ZONE $4, 'YYYY-MM-DD') AS day, to_char(t.created_at AT TIME ZONE $4, 'HH24') AS hour
   FROM tickets t LEFT JOIN tickets s ON s.id = t.refund_of
   WHERE t.store_id = ANY($1::int[]) AND t.status = 'completed'
     AND t.created_at >= ($2::date)::timestamp AT TIME ZONE $4 AND t.created_at < ($3::date + 1)::timestamp AT TIME ZONE $4
-    AND ($5::int IS NULL OR coalesce(s.employee_id, t.employee_id) = $5)`
-const LINES = `WITH t AS (${TICKETS}), l AS (SELECT t.*, i.product_id, i.quantity, i.line_total_cents, i.cost_cents, i.discount_cents, i.included_tax_cents, i.added_tax_cents FROM ticket_items i JOIN t ON t.id = i.ticket_id)`
+    AND ($5::int IS NULL OR coalesce(s.employee_id, t.employee_id) = $5)
+    AND ($6::int IS NULL OR CASE WHEN $6 < $7::int THEN extract(hour FROM t.created_at AT TIME ZONE $4) >= $6 AND extract(hour FROM t.created_at AT TIME ZONE $4) < $7
+                                 ELSE extract(hour FROM t.created_at AT TIME ZONE $4) >= $6 OR extract(hour FROM t.created_at AT TIME ZONE $4) < $7 END)`
+const LINES = `WITH t AS (${TICKETS}), l AS (SELECT t.*, i.id AS line_id, i.product_id, i.quantity, i.line_total_cents, i.cost_cents, i.discount_cents, i.included_tax_cents, i.added_tax_cents FROM ticket_items i JOIN t ON t.id = i.ticket_id)`
 // The cost was copied on each line the day of the sale: a later price never rewrites the past.
 const FIGURES = `(count(DISTINCT l.id) FILTER (WHERE l.kind = 'sale'))::int AS "saleCount",
   coalesce(sum(l.sign * l.quantity), 0)::float AS quantity,
@@ -92,19 +112,40 @@ const withProfit = <T extends Figures>({ owedCents, ...row }: T) => ({
 
 async function salesReport(me: Auth, q: Query) {
   periodDays(q.from, q.to)
-  const params = [await storeIds(me, q.store), q.from, q.to, TIMEZONE, q.employeeId ?? null]
+  const params = [await storeIds(me, q.store), q.from, q.to, TIMEZONE, q.employeeId ?? null, q.fromHour ?? null, q.toHour ?? null]
   // Together: were one to fail while the other is not awaited yet, nobody would catch its error.
   const [totals, rows] = await Promise.all([
     pool.query<Figures>(`${LINES} SELECT ${FIGURES} FROM l`, params),
-    q.by === 'payment' ? paymentRows(params) : cutRows(q.by, params),
+    isSide(q.by) ? sideRows(q.by, params) : cutRows(q.by, params),
   ])
   return { total: withProfit(totals.rows[0]!), rows }
 }
 
+type SideRow = { key: string; name: string; saleCount: number; netCents: number; baseCents?: number }
+
+// A refund takes back its share of the discount, of the tax and of the extras, so it counts against each of them too.
+const SIDES: Record<Exclude<Side, 'payment'>, string> = {
+  discount: `SELECT discount_name AS key, discount_name AS name, (count(DISTINCT id) FILTER (WHERE kind = 'sale'))::int AS "saleCount",
+                    sum(sign * discount_cents)::float AS "netCents"
+             FROM l WHERE discount_cents > 0 GROUP BY discount_name ORDER BY "netCents" DESC, name`,
+  // By rate too: the same name at 10 % then 12 % is declared on two lines. baseCents: the sales it was counted on, without any tax.
+  tax: `SELECT x.name || ':' || x.rate AS key, x.name || ' ' || replace(trim_scale(x.rate / 100.0)::text, '.', ',') || ' %' AS name,
+               (count(DISTINCT l.id) FILTER (WHERE l.kind = 'sale'))::int AS "saleCount", sum(l.sign * x.cents)::float AS "netCents",
+               sum(l.sign * (l.line_total_cents - l.included_tax_cents))::float AS "baseCents"
+        FROM l JOIN ticket_item_taxes x ON x.line_id = l.line_id GROUP BY x.name, x.rate ORDER BY "netCents" DESC, name`,
+  // At their own price, before any discount: a discount is given on the whole line.
+  option: `SELECT o.group_name || ':' || o.name AS key, o.name || ' (' || o.group_name || ')' AS name,
+                  (count(DISTINCT l.id) FILTER (WHERE l.kind = 'sale'))::int AS "saleCount", sum(l.sign * l.quantity)::float AS quantity,
+                  sum(l.sign * round(o.price_cents * l.quantity))::float AS "netCents"
+           FROM l JOIN ticket_item_options o ON o.line_id = l.line_id GROUP BY o.group_name, o.name ORDER BY "netCents" DESC, quantity DESC, name`,
+}
+const sideRows = async (by: Side, params: unknown[]) =>
+  by === 'payment' ? paymentRows(params) : (await pool.query<SideRow>(`${LINES} ${SIDES[by]}`, params)).rows
+
 /** What went in and out by each method. The cash is what was really handed over, so its rounding shows here and nowhere else. */
 async function paymentRows(params: unknown[]) {
   // Shops name their own payment methods: "MonCash" here and "MonCash" there are one line.
-  const { rows } = await pool.query<{ key: string; name: string; kind: string; saleCount: number; netCents: number }>(
+  const { rows } = await pool.query<SideRow & { kind: string }>(
     `WITH t AS (${TICKETS})
      SELECT m.kind || ':' || m.name AS key, m.name, m.kind, (count(DISTINCT t.id) FILTER (WHERE t.kind = 'sale'))::int AS "saleCount",
             sum(t.sign * p.amount_cents)::float AS "netCents"
@@ -143,9 +184,10 @@ salesReportsRouter.get('/reports/sales.csv', requireRole('manager'), async (req,
   const q = reportQuery.parse(req.query)
   const { rows } = await salesReport(authOf(res.locals), q)
   const header = [TITLES[q.by], 'Ventes']
-  if (q.by === 'item') header.push('Quantité')
-  header.push(q.by === 'payment' ? 'Encaissé HTG' : 'Total net HTG')
-  if (q.by !== 'payment') header.push('Coût HTG', 'Bénéfice HTG', 'Ventes sans coût connu HTG')
+  if (q.by === 'item' || q.by === 'option') header.push('Quantité')
+  if (q.by === 'tax') header.push('Ventes taxées hors taxe HTG')
+  header.push(isSide(q.by) ? SIDE_TITLES[q.by] : 'Total net HTG')
+  if (!isSide(q.by)) header.push('Coût HTG', 'Bénéfice HTG', 'Ventes sans coût connu HTG')
   if (q.by === 'employee') header.push('Commission HTG')
   sendCsv(
     res,
@@ -153,7 +195,8 @@ salesReportsRouter.get('/reports/sales.csv', requireRole('manager'), async (req,
     header,
     rows.map((r) => {
       const line = [cell(q.by === 'hour' ? `${r.name}h` : r.name), String(r.saleCount)]
-      if (q.by === 'item' && 'quantity' in r) line.push(String(r.quantity).replace('.', ','))
+      if ((q.by === 'item' || q.by === 'option') && 'quantity' in r) line.push(String(r.quantity).replace('.', ','))
+      if ('baseCents' in r) line.push(money(r.baseCents ?? 0))
       line.push(money(r.netCents))
       if ('profitCents' in r) line.push(money(r.costCents), money(r.profitCents), money(r.uncostedCents))
       if ('commissionCents' in r && r.commissionCents !== undefined) line.push(money(r.commissionCents))

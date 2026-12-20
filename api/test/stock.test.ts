@@ -210,3 +210,23 @@ describe('counting the shelves', () => {
     expect((await request(app).get(`/stock/counts/${id}`).set(headers(owner, second))).status).toBe(404)
   })
 })
+
+it('counts only what one supplier delivers, and gives the journal of a period as a file', async () => {
+  const supplierId = (await send('post', '/suppliers', { name: 'Dépôt Lakay', phone: '' })).body.id
+  expect((await send('post', '/stock/counts', { supplierId })).body.error.code).toBe('nothing_to_count')
+  await send('post', '/purchase-orders', {
+    clientId: randomUUID(),
+    supplierId,
+    items: [{ productId: OIL, packs: 1, packSize: 12, packCostCents: 1 }],
+  })
+  const { id } = (await send('post', '/stock/counts', { supplierId })).body
+  expect(await get(`/stock/counts/${id}`)).toMatchObject({ label: 'Dépôt Lakay', items: [{ productId: OIL }] })
+
+  await sell(RICE, 2)
+  const file = (query: string) => request(app).get(`/stock/movements.csv?${query}`).set(headers(owner, 1))
+  const { text } = await file('reason=sale')
+  expect(text.trim().split('\r\n')).toHaveLength(2)
+  expect(text).toMatch(/;Riz[^;]*;Vente;-2;38;/)
+  expect((await file('from=2020-01-01&to=2020-01-31')).text.trim().split('\r\n')).toHaveLength(1)
+  expect((await file('from=2020-01-01')).status).toBe(400)
+})

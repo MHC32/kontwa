@@ -32,6 +32,7 @@ export const REASON_WORDS = {
   loss: 'Perte',
   breakage: 'Casse',
   count: 'Inventaire',
+  production: 'Production',
   transfer_out: 'Transfert envoyé',
   transfer_in: 'Transfert reçu',
   transfer_cancel: 'Transfert annulé',
@@ -88,7 +89,13 @@ export const useCloseTransfer = (id: number) =>
   useCatalogChange((how: 'receive' | 'cancel') => api(`/stock/transfers/${id}/${how}`, { method: 'POST' }))
 
 export const useStartCount = () =>
-  useCatalogChange((categoryId: number | null) => api<{ id: number }>('/stock/counts', { method: 'POST', body: { categoryId } }))
+  useCatalogChange((body: { categoryId?: number; supplierId?: number }) => api<{ id: number }>('/stock/counts', { method: 'POST', body }))
+
+/** `undo` takes apart what was made: the components go back on their shelves. */
+export const useProduce = () =>
+  useCatalogChange((body: { clientId: string; productId: number; quantity: number; undo: boolean }) =>
+    api<{ stock: number }>('/stock/productions', { method: 'POST', body }),
+  )
 export const useCountLine = (id: number, productId: number) =>
   useCatalogChange((counted: number | null) => api(`/stock/counts/${id}/items/${productId}`, { method: 'PUT', body: { counted } }))
 export const useCloseCount = (id: number) => useCatalogChange((how: 'close' | 'cancel') => api(`/stock/counts/${id}/${how}`, { method: 'POST' }))

@@ -50,7 +50,10 @@ export type OrderRow = {
   totalCents: number
   partlyReceived: boolean
 }
-export type Order = OrderRow & { items: OrderLine[]; receipts: Array<{ id: number; createdAt: string; createdBy: string; totalCents: number }> }
+/** Transport, customs: paid to somebody else, but part of what the goods cost. */
+export type ExtraCost = { label: string; amountCents: number }
+export type Delivery = { id: number; createdAt: string; createdBy: string; totalCents: number; costs: ExtraCost[] }
+export type Order = OrderRow & { items: OrderLine[]; receipts: Delivery[] }
 
 export const useSuppliers = () => useQuery({ queryKey: ['suppliers'], queryFn: () => api<{ suppliers: Supplier[] }>('/suppliers') })
 export const useSupplierItems = (id: number) =>
@@ -81,7 +84,7 @@ export const useSaveOrder = (id: number | undefined) =>
 export const useOrderAction = (id: number) =>
   useCatalogChange((action: 'order' | 'close') => api(`/purchase-orders/${id}/${action}`, { method: 'POST' }))
 export const useReceive = (id: number) =>
-  useCatalogChange((body: { clientId: string; items: Array<{ productId: number; packs: number; packCostCents: number }> }) =>
+  useCatalogChange((body: { clientId: string; items: Array<{ productId: number; packs: number; packCostCents: number }>; costs: ExtraCost[] }) =>
     api(`/purchase-orders/${id}/receive`, { method: 'POST', body }),
   )
 

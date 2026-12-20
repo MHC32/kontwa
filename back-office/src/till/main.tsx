@@ -1,7 +1,7 @@
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ApiError } from '../lib/api'
+import { ApiError, retry } from '../lib/api'
 import '../index.css'
 import { TillApp } from './TillApp'
 
@@ -12,7 +12,11 @@ const onError = (error: Error) => {
     window.dispatchEvent(new Event('till-locked'))
   }
 }
-const queryClient = new QueryClient({ queryCache: new QueryCache({ onError }), mutationCache: new MutationCache({ onError }) })
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry } },
+  queryCache: new QueryCache({ onError }),
+  mutationCache: new MutationCache({ onError }),
+})
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

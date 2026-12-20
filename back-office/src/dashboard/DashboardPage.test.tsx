@@ -29,7 +29,7 @@ const SUMMARY: Summary = {
   payments: [{ methodId: 1, name: 'Espèces', kind: 'cash', amountCents: 900_000, count: 8 }],
   series: { granularity: 'day', points: [{ label: '2026-12-18', netCents: 1_100_000 }] },
   topProducts: [{ productId: 1, name: 'Riz 5 lb', quantity: 6, netCents: 450_000, photoId: 'abc' }],
-  stockAlerts: [{ productId: 6, name: 'Lait en poudre 400 g', stock: 15, lowStockAt: 20, photoId: null }],
+  stockAlerts: [{ productId: 6, storeId: 1, storeName: 'Boutique Démo', name: 'Lait en poudre 400 g', stock: 15, lowStockAt: 20, photoId: null }],
 }
 const ME = {
   id: 2,
@@ -37,7 +37,10 @@ const ME = {
   role: 'owner',
   email: null,
   store: { id: 1, name: 'Boutique Démo', address: null, logoId: null },
-  stores: [],
+  stores: [
+    { id: 1, name: 'Boutique Démo', logoId: null },
+    { id: 2, name: 'Jacmel', logoId: null },
+  ],
 }
 const TICKET = {
   id: 9,
@@ -59,9 +62,11 @@ function renderDashboard(summary = SUMMARY) {
     const body =
       url === '/api/me'
         ? ME
-        : url.startsWith('/api/store/tickets')
-          ? { tickets: [TICKET], total: 14, counts: { sale: 14, refund: 0, cancelled: 0 }, netCents: 1_795_000, days: [] }
-          : summary
+        : url === '/api/employees'
+          ? { employees: [{ id: 5, fullName: 'Jean', role: 'seller', status: 'active' }] }
+          : url.startsWith('/api/store/tickets')
+            ? { tickets: [TICKET], total: 14, counts: { sale: 14, refund: 0, cancelled: 0 }, netCents: 1_795_000, days: [] }
+            : summary
     return new Response(JSON.stringify(body), { status: 200 })
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -115,5 +120,17 @@ describe('dashboard', () => {
     await userEvent.setup().click(screen.getByLabelText('30 jours'))
     const month = periodRange('30d')
     expect(fetchMock).toHaveBeenCalledWith(`/api/reports/summary?from=${month.from}&to=${month.to}`, expect.anything())
+  })
+
+  it('adds up every shop, and leaves out the tickets of a single one', async () => {
+    const user = userEvent.setup()
+    const fetchMock = renderDashboard()
+    await user.selectOptions(await screen.findByLabelText('Magasin'), 'all')
+    expect(await screen.findByText('Tous mes magasins', { selector: 'p' })).toBeInTheDocument()
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain('store=all')
+    expect(screen.queryByRole('heading', { name: 'Derniers tickets' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Hier, la boutique/)).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Vendeur'), 'Jean')
+    await vi.waitFor(() => expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain('store=all&employeeId=5'))
   })
 })

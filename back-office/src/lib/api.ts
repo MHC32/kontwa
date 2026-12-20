@@ -13,6 +13,9 @@ export class ApiError extends Error {
   }
 }
 
+/** A cut network is worth asking again; a clear "no" from the API is not, and repeating it only delays the message. */
+export const retry = (failures: number, error: Error) => failures < 3 && !(error instanceof ApiError && error.status >= 400 && error.status < 500)
+
 type Init = { method?: string; body?: unknown }
 
 /**

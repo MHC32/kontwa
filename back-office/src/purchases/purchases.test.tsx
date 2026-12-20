@@ -85,15 +85,28 @@ it('receives what came, at the price of the invoice; the same delivery sent agai
   expect(changes[0]!.body.items).toEqual([{ productId: 9, packs: 2, packCostCents: 160_000 }])
   expect(changes[1]!.body.clientId).toBe(changes[0]!.body.clientId)
 
+  await user.click(sheet.getByRole('button', { name: 'Ajouter des frais' }))
+  await user.type(sheet.getByLabelText('Montant de Transport'), '250')
+  expect(sheet.getByText(/vous revient à 3.450,00.HTG/)).toBeInTheDocument()
   await user.clear(packs)
   await user.type(packs, '1')
   await user.click(sheet.getByRole('button', { name: /Mettre en rayon/ }))
   await vi.waitFor(() => expect(changes).toHaveLength(3))
   expect(changes[2]!.body.clientId).not.toBe(changes[0]!.body.clientId)
+  expect(changes[2]!.body.costs).toEqual([{ label: 'Transport', amountCents: 25_000 }])
 })
 
 it('writes the order as a message for the supplier', () => {
   const url = new URL(whatsappLink(ORDER, 'Boutik Solèy'))
   expect(url.pathname).toBe('/50937000101')
   expect(url.searchParams.get('text')).toMatch(/^Bonjour, commande n° 7 pour Boutik Solèy :\n- Eau 1,5 L : 3 × 12\nTotal prévu : 4.500,00.HTG$/)
+})
+
+it('prints the order alone, on an office sheet', async () => {
+  const print = vi.fn(() => expect(document.querySelector('.print-only')).toHaveTextContent(/Dépôt Lakay.*Eau 1,5 L/))
+  vi.stubGlobal('print', print)
+  const { user } = setup('/fournisseurs/commandes/7')
+  await user.click(await screen.findByRole('button', { name: 'Imprimer' }))
+  expect(print).toHaveBeenCalledOnce()
+  expect(document.querySelector('.print-only')).toBeNull()
 })

@@ -13,6 +13,7 @@ export type ItemFields = {
   barcode: string | null
   trackStock: boolean
   lowStockAt: number | null
+  idealStock: number | null // what an order should bring the shelf back to
   description: string | null
   color: string | null // of its tile when it has no photo
   modifierIds: number[]
@@ -32,14 +33,22 @@ export type ItemRow = ItemFields & {
   familyId: number | null
   familyName: string | null
   optionValues: string[] | null
-  composite: boolean // made of other items: its stock and its cost are theirs
+  composite: boolean // made of other items: at the sale, or ahead when its own stock is tracked
 }
 /** What goes in one of a composite item. */
 export type Component = { quantity: number; item: Pick<ItemRow, 'id' | 'name' | 'photoId' | 'soldBy' | 'trackStock' | 'costCents' | 'stock'> }
 
 export type ListedItem = ItemRow & { soldThisWeek: number; categoryCount: number } // the whole shelf, even when a page cuts it
 /** What one shop changes to the item; a null price is the common one. */
-export type ItemInStore = { storeId: number; name: string; stock: number; lowStockAt: number | null; priceCents: number | null; available: boolean }
+export type ItemInStore = {
+  storeId: number
+  name: string
+  stock: number
+  lowStockAt: number | null
+  idealStock: number | null
+  priceCents: number | null
+  available: boolean
+}
 /** `priceCents` is what the open shop charges, `basePriceCents` what every shop charges unless it has its own. */
 export type Item = ItemRow & { sold: boolean; basePriceCents: number | null; components: Component[]; stores: ItemInStore[] }
 export type ItemList = { products: ListedItem[]; total: number; counts: { selling: number; low: number; archived: number } }
@@ -109,7 +118,7 @@ export const useStartFamily = (itemId: number) =>
   )
 
 export const useSaveShelf = (id: number, storeId: number) =>
-  useCatalogChange((body: Pick<ItemInStore, 'priceCents' | 'lowStockAt' | 'available'>) =>
+  useCatalogChange((body: Pick<ItemInStore, 'priceCents' | 'lowStockAt' | 'idealStock' | 'available'>) =>
     api(`/store/products/${id}/stores/${storeId}`, { method: 'PUT', body }),
   )
 

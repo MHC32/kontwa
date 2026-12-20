@@ -117,7 +117,6 @@ it('refuses recipes that make no sense, and creates nothing', async () => {
     await create(parts([stranger, 1])),
     await create(parts([RICE, 1], [RICE, 2])),
     await create(parts([RICE, 0])),
-    await create(usual(), { trackStock: true }),
     await create(usual(), { soldBy: 'weight' }),
     await call('put', `/store/products/${RICE}`, { ...BASKET, components: parts([OIL, 1]) }), // rice is already in the basket
     await call('put', `/store/products/${id}`, { ...BASKET, components: parts([id, 1]) }),
@@ -127,7 +126,6 @@ it('refuses recipes that make no sense, and creates nothing', async () => {
   expect(codes).toEqual([
     'nested_composite',
     'component_not_found',
-    'invalid_input',
     'invalid_input',
     'invalid_input',
     'invalid_input',
@@ -168,4 +166,35 @@ it('survives two opposite sales and two recipes written at the same moment', asy
     call('put', '/store/products/5', { ...BASKET, name: 'B', components: parts([4, 1]) }),
   ])
   expect(both.map((r) => r.status).sort()).toEqual([200, 422])
+})
+
+const make = (productId: number, quantity: number, over: object = {}) =>
+  call('post', '/stock/productions', { clientId: randomUUID(), productId, quantity, ...over })
+
+it('made ahead, takes its components when it is made and only itself when it is sold', async () => {
+  const { id } = (await create(usual(), { trackStock: true })).body
+  const cost = (await call('get', `/store/products/${id}`)).body.costCents as number
+  expect(cost).toBeGreaterThan(0) // known before the first batch
+  const [rice, oil, weighed] = await stocks()
+  const clientId = randomUUID()
+  const twice = await Promise.all([make(id, 4, { clientId }), make(id, 4, { clientId })]) // a double tap
+  expect(twice.map((r) => [r.status, r.body.stock])).toEqual([
+    [200, 4],
+    [200, 4],
+  ])
+  const after = [rice - 4, oil - 8, weighed - 1]
+  expect(await stocks()).toEqual(after)
+  expect((await sell([{ productId: id, quantity: 1 }])).status).toBe(201)
+  expect([await stockOf(id), ...(await stocks())]).toEqual([3, ...after])
+  // Rice costs more for the second batch: what is left averages the two.
+  await pool.query('UPDATE products SET cost_cents = cost_cents + 3000 WHERE id = $1', [RICE])
+  await make(id, 3)
+  expect((await call('get', `/store/products/${id}`)).body.costCents).toBe(cost + 1500)
+  // Saving the form again does not erase that cost.
+  await call('put', `/store/products/${id}`, { ...BASKET, trackStock: true, components: usual() })
+  expect((await call('get', `/store/products/${id}`)).body.costCents).toBe(cost + 1500)
+  expect((await make(id, 7, { undo: true })).body.error.code).toBe('stock_insufficient')
+  expect((await make(id, 6, { undo: true })).body.stock).toBe(0)
+  expect(await stocks()).toEqual([rice - 1, oil - 2, weighed - 0.25])
+  expect((await make(RICE, 1)).body.error.code).toBe('not_made_ahead')
 })
