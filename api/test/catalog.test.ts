@@ -117,6 +117,8 @@ describe('items', () => {
       familyId: null, // a single version
       familyName: null,
       optionValues: null,
+      composite: false, // not made of other items
+      components: [],
       sold: false,
       available: true,
       basePriceCents: ITEM.priceCents,

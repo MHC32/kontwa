@@ -2,6 +2,7 @@ import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
 import { type Auth, authOf, requireRole } from '../auth.js'
+import { COST, componentsSchema, setComponents } from '../components.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 import { TIMEZONE } from '../period.js'
@@ -31,12 +32,17 @@ const itemFields = z.object({
   barcode: reference,
   trackStock: z.boolean(),
   lowStockAt: quantitySchema.nullable(),
+  components: componentsSchema.default([]),
 })
+/** Sold by the piece, and its stock is the one of its components. */
+const composite = (item: { components: unknown[]; soldBy: string; trackStock: boolean }) =>
+  !item.components.length || (item.soldBy === 'unit' && !item.trackStock)
+const COMPOSITE = 'A composite item is sold by the unit, without a stock of its own'
 export const wholeUnits = (item: { soldBy: string; lowStockAt: number | null; stock?: number }) =>
   item.soldBy === 'weight' || (Number.isInteger(item.lowStockAt ?? 0) && Number.isInteger(item.stock ?? 0))
-const createBody = itemFields.extend({ stock: quantitySchema }).refine(wholeUnits, 'Whole units only')
+const createBody = itemFields.extend({ stock: quantitySchema }).refine(wholeUnits, 'Whole units only').refine(composite, COMPOSITE)
 // ponytail: two managers editing the same item at once, the last one wins; add a version check if it ever hurts.
-const updateBody = itemFields.refine(wholeUnits, 'Whole units only')
+const updateBody = itemFields.refine(wholeUnits, 'Whole units only').refine(composite, COMPOSITE)
 
 /** An item and its row in the open shop ($1). */
 const SHELF = `products p JOIN store_products sp ON sp.product_id = p.id AND sp.store_id = $1 LEFT JOIN categories c ON c.id = p.category_id
@@ -46,10 +52,11 @@ const SHELF = `products p JOIN store_products sp ON sp.product_id = p.id AND sp.
 export const LOW_STOCK = 'sp.available AND p.track_stock AND p.archived_at IS NULL AND sp.stock <= coalesce(sp.low_stock_at, 0)'
 
 const ITEM = `p.id, p.name, p.category_id AS "categoryId", c.name AS "categoryName", c.color AS "categoryColor",
-  coalesce(sp.price_cents, p.price_cents) AS "priceCents", p.cost_cents AS "costCents", p.sold_by AS "soldBy", p.sku, p.barcode,
+  coalesce(sp.price_cents, p.price_cents) AS "priceCents", ${COST} AS "costCents", p.sold_by AS "soldBy", p.sku, p.barcode,
   sp.stock::float AS stock, sp.available, p.track_stock AS "trackStock", sp.low_stock_at::float AS "lowStockAt",
   p.photo_id AS "photoId", p.archived_at IS NOT NULL AS archived, (${LOW_STOCK}) AS low,
-  p.family_id AS "familyId", f.name AS "familyName", p.option_values AS "optionValues"`
+  p.family_id AS "familyId", f.name AS "familyName", p.option_values AS "optionValues",
+  EXISTS (SELECT 1 FROM product_components pc WHERE pc.product_id = p.id) AS composite`
 
 export const catalogConflict = wordConflict({
   products_store_sku_key: ['sku_taken', 'Cette référence est déjà utilisée par un autre article, peut-être archivé'],
@@ -113,7 +120,12 @@ catalogRouter.get('/store/products/:id', requireRole('manager'), async (req, res
   const { businessId, employeeId, storeId, role } = authOf(res.locals)
   // basePriceCents is the price common to every shop; priceCents is what this one charges.
   const { rows } = await pool.query(
-    `SELECT ${ITEM}, p.price_cents AS "basePriceCents", EXISTS (SELECT 1 FROM ticket_items i WHERE i.product_id = p.id) AS sold
+    `SELECT ${ITEM}, p.price_cents AS "basePriceCents", EXISTS (SELECT 1 FROM ticket_items i WHERE i.product_id = p.id) AS sold,
+            (SELECT coalesce(json_agg(json_build_object('quantity', pc.quantity::float, 'item', json_build_object(
+                      'id', x.id, 'name', x.name, 'photoId', x.photo_id, 'soldBy', x.sold_by, 'trackStock', x.track_stock,
+                      'costCents', x.cost_cents, 'stock', xs.stock::float)) ORDER BY x.name), '[]')
+             FROM product_components pc JOIN products x ON x.id = pc.component_id JOIN store_products xs ON xs.product_id = x.id AND xs.store_id = $1
+             WHERE pc.product_id = p.id) AS components
      FROM ${SHELF} WHERE p.id = $2`,
     [storeId, id.parse(req.params.id)],
   )
@@ -141,7 +153,7 @@ catalogRouter.put('/store/products/:id/stores/:storeId', requireRole('manager'),
   res.status(204).end()
 })
 
-type NewItem = z.infer<typeof createBody>
+type NewItem = Omit<z.infer<typeof createBody>, 'components'>
 
 /** Puts new items on the shelves of every shop. The stock typed in the form is the one of the open shop. */
 export async function addItems(
@@ -187,7 +199,11 @@ catalogRouter.post('/store/products', requireRole('manager'), async (req, res) =
   const me = authOf(res.locals)
   const item = createBody.parse(req.body)
   await assertCategory(me.businessId, item.categoryId)
-  const [created] = await withTransaction((db) => addItems(db, me, [item])).catch(catalogConflict)
+  const created = await withTransaction(async (db) => {
+    const [productId] = (await addItems(db, me, [item])) as [number]
+    await setComponents(db, me.businessId, productId, item.components)
+    return productId
+  }).catch(catalogConflict)
   res.status(201).json({ id: created })
 })
 
@@ -205,6 +221,7 @@ catalogRouter.put('/store/products/:id', requireRole('manager'), async (req, res
   const item = updateBody.parse(req.body)
   await assertCategory(businessId, item.categoryId)
   await withTransaction(async (db) => {
+    await setComponents(db, businessId, productId, item.components) // first: it locks the item and its components in order
     // FOR UPDATE: a sale of this item waits, so it cannot slip in between the check and the change of unit.
     const { rows: locked } = await db.query<{ soldBy: 'unit' | 'weight'; familyId: number | null }>(
       'SELECT sold_by AS "soldBy", family_id AS "familyId" FROM products WHERE id = $1 AND business_id = $2 FOR UPDATE',

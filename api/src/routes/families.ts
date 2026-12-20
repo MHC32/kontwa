@@ -110,6 +110,8 @@ familiesRouter.post('/store/products/:id/family', requireRole('manager'), async 
     )
     const item = rows[0]
     if (!item) throw itemNotFound()
+    const { rowCount: recipe } = await db.query('SELECT 1 FROM product_components WHERE product_id = $1', [productId])
+    if (recipe) throw new HttpError(422, 'variant_not_composite', 'Un article composé ne peut pas avoir de variantes')
     if (item.family_id !== null) throw new HttpError(409, 'already_variant', 'Cet article a déjà des variantes')
     const { rows: family } = await db.query<{ id: number }>(
       'INSERT INTO product_families (business_id, name, options) VALUES ($1, $2, $3) RETURNING id',

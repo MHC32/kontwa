@@ -12,5 +12,8 @@ export default defineConfig({
       ALLOWED_ORIGINS: 'http://localhost:5173',
     },
     fileParallelism: false,
+    // Every test starts from a fresh seed, with real password hashing: slow on a busy laptop, never wrong.
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
   },
 })

@@ -3,6 +3,7 @@ import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
 import { type Auth, authOf, pinSchema, requireRole } from '../auth.js'
+import { type Component, recipesOf, times } from '../components.js'
 import { customerNotFound, markEarned } from '../customers.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
@@ -261,6 +262,35 @@ async function findDiscount(db: pg.PoolClient, me: Auth, discountId: number) {
   return discount
 }
 
+type Shelf = { businessId: number; storeId: number }
+
+/** The items of a sale and everything they are made of, locked in one go: two calls could block two sales for good. */
+async function lockSold(db: pg.PoolClient, shelf: Shelf, productIds: number[]) {
+  const partsOf = (recipes: Map<number, Component[]>) => [...recipes.values()].flat().map((c) => c.componentId)
+  const byId = await lockProducts(db, shelf, [...productIds, ...partsOf(await recipesOf(db, productIds))])
+  // Read again now that nobody can change it. Changed in between: rare enough to ask the till to send the sale again.
+  const recipes = await recipesOf(db, productIds)
+  if ([...recipes].some(([id, parts]) => byId.has(id) && parts.some((c) => !byId.has(c.componentId)))) {
+    throw new HttpError(409, 'recipe_changed', 'La composition d’un article vient de changer : recommencez')
+  }
+  return { byId, recipes }
+}
+
+/** What one line takes off the shelves: the item itself, or its components. */
+const takenBy = ({ productId, quantity }: { productId: number; quantity: number }, recipes: Map<number, Component[]>) =>
+  recipes.get(productId)?.map((c) => ({ productId: c.componentId, quantity: times(c.quantity, quantity) })) ?? [{ productId, quantity }]
+
+/** What one composite item costs today; unknown as soon as one component is. */
+function recipeCost(recipe: Component[], byId: Map<number, LockedProduct>): number | null {
+  let cost = 0
+  for (const c of recipe) {
+    const { costCents } = byId.get(c.componentId)!
+    if (costCents === null) return null
+    cost += costCents * c.quantity
+  }
+  return Math.round(cost)
+}
+
 export const ticketsRouter = Router()
 
 ticketsRouter.post('/tickets', async (req, res) => {
@@ -282,14 +312,14 @@ ticketsRouter.post('/tickets', async (req, res) => {
   const [status, ticket] = await withTransaction(async (db) => {
     const shiftId = await sellingShift(db, storeId, employeeId)
     // Locked: two sales at once read the right stock, so each warning is accurate.
-    const byId = await lockProducts(
+    const { byId, recipes } = await lockSold(
       db,
       { businessId, storeId },
       items.map((i) => i.productId),
     )
 
     let grossCents = 0
-    const warnings: Array<{ productId: number; name: string; available: number }> = []
+    const leaving = new Map<number, number>() // what each shelf loses, an item sold alone and inside another added up
     const lines = new Map<number, { unitPriceCents: number; discountCents: number; lineTotalCents: number }>()
     for (const item of items) {
       const product = byId.get(item.productId)
@@ -302,11 +332,13 @@ ticketsRouter.post('/tickets', async (req, res) => {
       const line = { unitPriceCents, discountCents: 0, lineTotalCents: lineTotalCents(unitPriceCents, item.quantity) }
       lines.set(product.id, line)
       grossCents += line.lineTotalCents // the sum of lines already rounded, so the receipt always adds up
-      // Never block: the customer already holds the goods. The till shows the warning, the stock goes negative.
-      if (product.trackStock && product.stock < item.quantity) {
-        warnings.push({ productId: product.id, name: product.name, available: product.stock })
-      }
+      for (const out of takenBy(item, recipes)) leaving.set(out.productId, (leaving.get(out.productId) ?? 0) + out.quantity)
     }
+    // Never block: the customer already holds the goods. The till shows the warning, the stock goes negative.
+    const warnings = [...leaving].flatMap(([productId, quantity]) => {
+      const { name, trackStock, stock } = byId.get(productId)!
+      return trackStock && stock < quantity ? [{ productId, name, available: stock }] : []
+    })
     const customerId = body.customerId ?? tap?.customerId ?? null
     if (body.customerId) {
       const known = await db.query('SELECT 1 FROM customers WHERE id = $1 AND business_id = $2', [body.customerId, businessId])
@@ -377,13 +409,32 @@ ticketsRouter.post('/tickets', async (req, res) => {
     }
     for (const item of items) {
       const product = byId.get(item.productId)!
-      await moveStock(db, { storeId, productId: product.id, quantity: -item.quantity, reason: 'sale', employeeId, ticketId: created.id })
       const line = lines.get(product.id)!
-      await db.query(
+      const recipe = recipes.get(product.id) ?? []
+      const { rows: written } = await db.query<{ id: number }>(
         `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity, cost_cents, line_total_cents, discount_cents)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [created.id, product.id, product.name, line.unitPriceCents, item.quantity, product.costCents, line.lineTotalCents, line.discountCents],
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        [
+          created.id,
+          product.id,
+          product.name,
+          line.unitPriceCents,
+          item.quantity,
+          recipe.length ? recipeCost(recipe, byId) : product.costCents,
+          line.lineTotalCents,
+          line.discountCents,
+        ],
       )
+      for (const c of recipe) {
+        await db.query('INSERT INTO ticket_item_components (line_id, component_id, quantity) VALUES ($1, $2, $3)', [
+          written[0]!.id,
+          c.componentId,
+          c.quantity,
+        ])
+      }
+      for (const out of takenBy(item, recipes)) {
+        await moveStock(db, { storeId, productId: out.productId, quantity: -out.quantity, reason: 'sale', employeeId, ticketId: created.id })
+      }
     }
     const ticket = (await findByClientId(db, storeId, clientId))!
     const cardEarned = customerId !== null && (await markEarned(db, businessId, customerId)) > 0
@@ -444,7 +495,9 @@ ticketsRouter.post('/tickets/:id/cancel', requireRole('manager'), async (req, re
       await moveBalance(db, { kind: 'cancel', cardId: p.card_id, amountCents: p.amount_cents, employeeId, storeId, ticketId: id })
     // ponytail: other methods return no money by themselves; it is given back by hand or by a refund.
     const { rows: sold } = await db.query<{ product_id: number; quantity: number }>(
-      'SELECT product_id, quantity::float AS quantity FROM ticket_items WHERE ticket_id = $1',
+      // What really left the shelves: the item, or the components it was made of that day.
+      `SELECT coalesce(c.component_id, i.product_id) AS product_id, (i.quantity * coalesce(c.quantity, 1))::numeric(12, 3)::float AS quantity
+       FROM ticket_items i LEFT JOIN ticket_item_components c ON c.line_id = i.id WHERE i.ticket_id = $1`,
       [id],
     )
     await lockProducts(
@@ -594,11 +647,20 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
       ])
       if (p.cardId) await moveBalance(db, { kind: 'refund', cardId: p.cardId, amountCents: p.amountCents, employeeId, storeId, ticketId: refundId })
     }
+    const { rows: made } = await db.query<{ product_id: number } & Component>(
+      `SELECT i.product_id, c.component_id AS "componentId", c.quantity::float AS quantity
+       FROM ticket_items i JOIN ticket_item_components c ON c.line_id = i.id WHERE i.ticket_id = $1 ORDER BY i.product_id, c.component_id`,
+      [saleId],
+    )
+    const asSold = new Map<number, Component[]>() // the recipes of that day
+    for (const c of made) asSold.set(c.product_id, [...(asSold.get(c.product_id) ?? []), c])
+    const returned = body.items.flatMap((i) => takenBy(i, asSold))
     await lockProducts(
       db,
       { businessId, storeId },
-      body.items.map((i) => i.productId),
+      returned.map((r) => r.productId),
     )
+    for (const r of returned) await moveStock(db, { storeId, ...r, reason: 'refund', employeeId, ticketId: refundId })
     for (const item of body.items) {
       const line = byProduct.get(item.productId)!
       const cents = back.get(item.productId)!
@@ -616,7 +678,6 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
           Math.max(0, lineTotalCents(line.unit_price_cents, item.quantity) - cents), // the share of the discount taken back
         ],
       )
-      await moveStock(db, { storeId, productId: item.productId, quantity: item.quantity, reason: 'refund', employeeId, ticketId: refundId })
     }
     return [201, (await findByClientId(db, storeId, body.clientId))!] as const
   }).catch(async (error) => {
