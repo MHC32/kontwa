@@ -27,6 +27,7 @@ import { storeTicketsRouter } from './routes/store-tickets.js'
 import { storesRouter } from './routes/stores.js'
 import { taxesRouter } from './routes/taxes.js'
 import { ticketsRouter } from './routes/tickets.js'
+import { timecardsRouter } from './routes/timecards.js'
 
 export function createApp() {
   const app = express()
@@ -58,6 +59,7 @@ export function createApp() {
     purchasesRouter,
     stockRouter,
     shiftsRouter,
+    timecardsRouter,
     discountsRouter,
     ticketsRouter,
     storeTicketsRouter,

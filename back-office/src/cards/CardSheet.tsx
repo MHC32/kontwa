@@ -1,6 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
+import { useHasRight } from '../auth/rights'
 import type { CustomerDetail } from '../customers/customers'
 import { PIN_INPUT } from '../employees/AccessDialogs'
 import { formatAmount, formatDateTime, formatHtg } from '../lib/format'
@@ -115,6 +116,7 @@ export function FindCardSheet({ onClose, onFound }: { onClose: () => void; onFou
 export function CardSheet({ id, onClose }: { id: string; onClose: () => void }) {
   const card = useCard(id)
   const [dialog, setDialog] = useState<'top-up' | 'block' | 'replace' | null>(null)
+  const mayChange = useHasRight('customers')
   const [chip, setChip] = useState<NewChip | null>(null)
   const [cancelling, setCancelling] = useState<Movement | null>(null)
   const closeDialog = () => setDialog(null)
@@ -138,21 +140,23 @@ export function CardSheet({ id, onClose }: { id: string; onClose: () => void }) 
           <span className="block text-muted">Solde</span>
           <strong className="font-display text-[2rem] tabular-nums leading-tight">{formatHtg(card.data.balanceCents)}</strong>
         </p>
-        <div className="flex flex-wrap gap-3 *:flex-1">
-          {!blocked && (
-            <Button variant="main" onClick={() => setDialog('top-up')}>
-              Recharger
+        {mayChange && (
+          <div className="flex flex-wrap gap-3 *:flex-1">
+            {!blocked && (
+              <Button variant="main" onClick={() => setDialog('top-up')}>
+                Recharger
+              </Button>
+            )}
+            <Button variant={blocked ? 'main' : 'line'} onClick={() => setDialog('replace')}>
+              Remplacer
             </Button>
-          )}
-          <Button variant={blocked ? 'main' : 'line'} onClick={() => setDialog('replace')}>
-            Remplacer
-          </Button>
-          {!blocked && (
-            <Button variant="danger-line" onClick={() => setDialog('block')}>
-              Bloquer
-            </Button>
-          )}
-        </div>
+            {!blocked && (
+              <Button variant="danger-line" onClick={() => setDialog('block')}>
+                Bloquer
+              </Button>
+            )}
+          </div>
+        )}
         {blocked && (
           <p className="text-muted">Plus personne ne peut payer avec cette carte. Le solde reste au client : remplacez-la pour le lui rendre.</p>
         )}
@@ -161,7 +165,7 @@ export function CardSheet({ id, onClose }: { id: string; onClose: () => void }) 
           {card.data.movements.length === 0 && <p className="mt-2 text-muted">Aucun mouvement : rechargez la carte pour commencer.</p>}
           <ul className="mt-2">
             {card.data.movements.map((m) => (
-              <MovementLine key={m.id} movement={m} onCancel={() => setCancelling(m)} />
+              <MovementLine key={m.id} movement={m} onCancel={mayChange ? () => setCancelling(m) : undefined} />
             ))}
           </ul>
         </section>
@@ -192,7 +196,7 @@ const KIND_LABEL: Record<Movement['kind'], string> = {
   cancel: 'Vente annulée',
 }
 
-function MovementLine({ movement: m, onCancel }: { movement: Movement; onCancel: () => void }) {
+function MovementLine({ movement: m, onCancel }: { movement: Movement; onCancel: (() => void) | undefined }) {
   return (
     <li className="flex justify-between gap-4 border-border border-b py-3">
       <span className="min-w-0">
@@ -209,7 +213,7 @@ function MovementLine({ movement: m, onCancel }: { movement: Movement; onCancel:
           )}
           {m.reason && <span className="block">Motif : {m.reason}</span>}
         </span>
-        {m.kind === 'top_up' && !m.reversed && (
+        {onCancel && m.kind === 'top_up' && !m.reversed && (
           <button type="button" onClick={onCancel} className={`block text-sm ${linkClass}`}>
             Annuler cette recharge
           </button>

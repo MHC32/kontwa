@@ -31,3 +31,15 @@ export function percentChange(current: number, previous: number): number | null 
   if (previous === 0) return null
   return Math.round(((current - previous) / Math.abs(previous)) * 100)
 }
+
+const parts = new Intl.DateTimeFormat('sv-SE', { timeZone: HAITI, dateStyle: 'short', timeStyle: 'short' })
+/** For <input type="datetime-local">: the date and time read on a clock in Haiti, "2026-03-10T08:00". */
+export const haitiClock = (date: Date) => parts.format(date).replace(' ', 'T')
+
+/** The opposite: what a clock in Haiti shows → the instant. Haiti changes its clocks, so the offset depends on the day. */
+export function fromHaitiClock(clock: string): Date {
+  const asUtc = Date.parse(`${clock}:00Z`)
+  const offset = (at: number) => Date.parse(`${haitiClock(new Date(at))}:00Z`) - at
+  // Twice: the first guess may fall on the other side of the change.
+  return new Date(asUtc - offset(asUtc - offset(asUtc)))
+}

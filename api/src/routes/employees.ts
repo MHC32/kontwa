@@ -3,7 +3,7 @@ import { Router } from 'express'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { assertNotLocked, countAttempt } from '../attempts.js'
-import { type Auth, authOf, normalizePhone, outranks, passwordSchema, pinSchema, type Role, requireRole, sessionOf } from '../auth.js'
+import { type Auth, authOf, normalizePhone, outranks, passwordSchema, pinSchema, type Role, requireRight, requireRole, sessionOf } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 import { pinHmac } from '../pin.js'
@@ -71,9 +71,9 @@ const forbidden = () => new HttpError(403, 'forbidden', 'Droits insuffisants')
 
 type Target = { id: number; role: Role; status: 'active' | 'inactive'; password_hash: string | null }
 
-/** The owner manages everyone, herself included; a manager only the sellers. */
+/** The owner manages everyone, herself included; a manager only the sellers, if the owner lets managers run the team. */
 const canManage = (me: Auth, target: Pick<Target, 'id' | 'role'>) =>
-  target.id === me.employeeId ? me.role === 'owner' : outranks(me.role, target.role)
+  target.id === me.employeeId ? me.role === 'owner' : me.rights.includes('team') && outranks(me.role, target.role)
 
 /** A manager may look up a colleague, not what she earns. */
 const visibleRate = (me: Auth, e: Pick<Target, 'id' | 'role'> & { commissionRate: number }) =>
@@ -151,7 +151,7 @@ employeesRouter.get('/employees/:id', requireRole('manager'), async (req, res) =
   res.json({ ...employee, commissionRate: visibleRate(me, employee), editable })
 })
 
-employeesRouter.post('/employees', requireRole('manager'), async (req, res) => {
+employeesRouter.post('/employees', requireRight('team'), async (req, res) => {
   const me = authOf(res.locals)
   const person = createBody.parse(req.body)
   if (!outranks(me.role, person.role)) throw forbidden()

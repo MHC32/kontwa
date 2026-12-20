@@ -1,5 +1,6 @@
 import { Banknote, CreditCard, Nfc, Smartphone, Wallet } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { useRight } from '../auth/rights'
 import { ReadCard } from '../cards/TapZone'
 import { AMOUNT } from '../catalog/inputs'
 import { PIN_INPUT } from '../employees/AccessDialogs'
@@ -19,6 +20,7 @@ import {
   type Sale,
   saleItems,
   totals,
+  useApprove,
   useAskMobile,
   useIntent,
   useMethods,
@@ -36,6 +38,9 @@ export function PaySheet({ basket, saleId, mobile, onClose, onSold }: PaySheetPr
   const [method, setMethod] = useState<Method | null>(null)
   const sell = useSell()
   const { total } = totals(basket)
+  const approval = useRight('discount')
+  const [approved, setApproved] = useState(false)
+  const asksPin = !!basket.discount?.restricted && approval.asksPin
   // Pressing again after a lost answer sends the same sale under the same id: the API never sells it twice.
   const pay = (payment: Payment, onError?: (error: Error) => void) => {
     if (sell.isPending) return
@@ -45,6 +50,7 @@ export function PaySheet({ basket, saleId, mobile, onClose, onSold }: PaySheetPr
         items: saleItems(basket.lines),
         ...(basket.discount && { discountId: basket.discount.id }),
         ...(basket.buyer && { customerId: basket.buyer.id }),
+        ...(asksPin && approval.body),
         payments: [payment],
       },
       { onSuccess: onSold, ...(onError && { onError }) },
@@ -58,7 +64,9 @@ export function PaySheet({ basket, saleId, mobile, onClose, onSold }: PaySheetPr
       top={<p className="mt-1 font-bold font-display text-[2.2rem] tabular-nums leading-tight">{formatHtg(total)}</p>}
     >
       <div className="flex flex-1 flex-col gap-5 px-7 py-6">
-        {!method ? (
+        {asksPin && !approved ? (
+          <Approval name={basket.discount?.name ?? ''} approval={approval} onApproved={() => setApproved(true)} />
+        ) : !method ? (
           <>
             {methods.error && <Alert>{methods.error.message}</Alert>}
             {methods.isPending && <Loading>Chargement…</Loading>}
@@ -99,6 +107,28 @@ export function PaySheet({ basket, saleId, mobile, onClose, onSold }: PaySheetPr
         )}
       </div>
     </Sheet>
+  )
+}
+
+/** Before the choice of payment: a wrong PIN must show while the customer still has their money. */
+function Approval({ name, approval, onApproved }: { name: string; approval: ReturnType<typeof useRight>; onApproved: () => void }) {
+  const approve = useApprove()
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        const { approverPin: pin } = approval.body
+        if (pin && approval.ready && !approve.isPending) approve.mutate({ right: 'discount', pin }, { onSuccess: onApproved })
+      }}
+      className="grid gap-5"
+    >
+      <p>La remise « {name} » demande l’accord d’un responsable.</p>
+      {approval.field}
+      {approve.error && <Alert>{approve.error.message}</Alert>}
+      <Button type="submit" variant="main" pending={approve.isPending} disabled={!approval.ready} className="py-4! text-lg">
+        Autoriser la remise
+      </Button>
+    </form>
   )
 }
 

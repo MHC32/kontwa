@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
+import { EVERY_RIGHT } from '../auth/rights'
 import type { Item } from './catalog'
 import { ItemsPage } from './ItemsPage'
 
@@ -55,7 +56,14 @@ function setup(path: string, change: (url: string) => Response = () => reply({ i
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== 'GET') return change(url)
     if (url === '/api/me')
-      return reply({ id: 2, fullName: 'Moi', role: 'owner', store: { id: 1, name: 'Boutik', address: null, logoId: null }, stores: [] })
+      return reply({
+        id: 2,
+        fullName: 'Moi',
+        role: 'owner',
+        rights: EVERY_RIGHT,
+        store: { id: 1, name: 'Boutik', address: null, logoId: null },
+        stores: [],
+      })
     if (url === '/api/modifiers') return reply({ modifiers: MODIFIERS })
     if (url === '/api/categories') return reply({ categories: [{ id: 4, name: 'Épicerie', color: '#d97706', itemCount: 1 }] })
     if (url.startsWith('/api/store/products?')) return reply(LIST)

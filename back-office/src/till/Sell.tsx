@@ -1,4 +1,4 @@
-import { Lock, ScanLine, ShoppingBasket, Wallet } from 'lucide-react'
+import { Lock, ReceiptText, ScanLine, ShoppingBasket, Wallet } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { type Option, useModifiers } from '../catalog/modifiers'
 import { formatHtg, formatQuantity, plural } from '../lib/format'
@@ -20,6 +20,7 @@ import { ItemDialog } from './ItemDialog'
 import { PaySheet } from './PaySheet'
 import { SaleDone } from './SaleDone'
 import { canScan, Scanner } from './Scanner'
+import { TillTickets } from './TillTickets'
 import { type Basket, EMPTY, findByCode, lineKey, type Product, type Sale, tiles, totals, useCategories, useProducts, withItem } from './till'
 import { VersionSheet } from './VersionSheet'
 
@@ -28,6 +29,7 @@ type Open =
   | 'basket'
   | 'pay'
   | 'drawer'
+  | 'tickets'
   | 'scan'
   | { ask: Product }
   | { choices: Product; quantity: number; price: number }
@@ -96,7 +98,7 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
     return color ? `color-mix(in oklab, ${color}, white 60%)` : null
   }
 
-  const panel = <BasketPanel basket={basket} seller={seller} onChange={change} onPay={() => setOpen('pay')} blocked={!!mustOpen} />
+  const panel = <BasketPanel basket={basket} onChange={change} onPay={() => setOpen('pay')} blocked={!!mustOpen} />
   return (
     <div className="flex min-h-dvh flex-col md:h-dvh">
       <header className="flex items-center gap-3 bg-wall px-4 py-3 text-on-wall">
@@ -105,6 +107,9 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
           {store.name}
           <span className="block truncate font-normal font-sans text-on-soft text-sm tracking-normal">{seller.fullName}</span>
         </h1>
+        <button type="button" onClick={() => setOpen('tickets')} aria-label="Tickets" className={headerButton}>
+          <ReceiptText className="size-6" aria-hidden="true" />
+        </button>
         <button type="button" onClick={() => setOpen('drawer')} aria-label="Ma caisse" className={`${headerButton} relative`}>
           <Wallet className="size-6" aria-hidden="true" />
           {shift.data?.shift && <span aria-hidden="true" className="absolute top-2 right-2 size-2.5 rounded-full bg-accent" />}
@@ -221,6 +226,7 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
         />
       )}
       {open === 'drawer' && <Drawer seller={seller} onClose={() => setOpen(null)} />}
+      {open === 'tickets' && <TillTickets onClose={() => setOpen(null)} />}
       {open === 'scan' && <Scanner status={heard} onCode={scanned} onClose={() => setOpen(null)} />}
       {typeof open === 'object' && open && 'family' in open && (
         <VersionSheet

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '../lib/api'
 import { openStore, setOpenStore } from '../lib/open-store'
+import type { Right } from './rights'
 
 export type Role = 'owner' | 'manager' | 'seller'
 export const ROLE_LABEL: Record<Role, string> = { owner: 'Propriétaire', manager: 'Gestionnaire', seller: 'Vendeur' }
@@ -11,6 +12,7 @@ export type Me = {
   id: number
   fullName: string
   role: Role
+  rights: Right[] // what the owner lets this role do; everything for the owner
   email: string | null
   store: Store // the open one
   stores: Array<Pick<Store, 'id' | 'name' | 'logoId'>> // every shop this person may open

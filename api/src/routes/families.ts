@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
-import { authOf, requireRole } from '../auth.js'
+import { authOf, requireRight, requireRole } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
 import { quantitySchema } from '../stock.js'
@@ -78,7 +78,7 @@ async function lockFamily(db: pg.PoolClient, businessId: number, familyId: numbe
   return { ...rows[0], versions }
 }
 
-familiesRouter.post('/store/families', requireRole('manager'), async (req, res) => {
+familiesRouter.post('/store/families', requireRight('items'), async (req, res) => {
   const me = authOf(res.locals)
   const { options, variants: list, ...family } = shared.extend({ variants }).parse(req.body)
   const items = asItems(family, options, list)
@@ -96,7 +96,7 @@ familiesRouter.post('/store/families', requireRole('manager'), async (req, res) 
 })
 
 // An item already in sale gets a second version: it becomes the first one, and keeps its sales, its stock and its barcode.
-familiesRouter.post('/store/products/:id/family', requireRole('manager'), async (req, res) => {
+familiesRouter.post('/store/products/:id/family', requireRight('items'), async (req, res) => {
   const { businessId } = authOf(res.locals)
   const productId = id.parse(req.params.id)
   const body = z
@@ -147,7 +147,7 @@ familiesRouter.get('/store/families/:id', requireRole('manager'), async (req, re
 })
 
 // What every version shares, written on each of them. Old tickets keep the name they were printed with.
-familiesRouter.put('/store/families/:id', requireRole('manager'), async (req, res) => {
+familiesRouter.put('/store/families/:id', requireRight('items'), async (req, res) => {
   const { businessId } = authOf(res.locals)
   const familyId = id.parse(req.params.id)
   const { options, ...family } = shared.parse(req.body)
@@ -167,7 +167,7 @@ familiesRouter.put('/store/families/:id', requireRole('manager'), async (req, re
   res.json({ id: familyId })
 })
 
-familiesRouter.post('/store/families/:id/variants', requireRole('manager'), async (req, res) => {
+familiesRouter.post('/store/families/:id/variants', requireRight('items'), async (req, res) => {
   const me = authOf(res.locals)
   const familyId = id.parse(req.params.id)
   const { variants: list } = z.object({ variants }).parse(req.body)
@@ -195,7 +195,7 @@ familiesRouter.post('/store/families/:id/variants', requireRole('manager'), asyn
   res.status(201).json({ ids })
 })
 
-familiesRouter.put('/store/families/:id/archived', requireRole('manager'), async (req, res) => {
+familiesRouter.put('/store/families/:id/archived', requireRight('items'), async (req, res) => {
   const { archived } = z.object({ archived: z.boolean() }).parse(req.body)
   const { rowCount } = await pool.query(
     'UPDATE products SET archived_at = CASE WHEN $3::boolean THEN coalesce(archived_at, now()) END WHERE family_id = $1 AND business_id = $2',

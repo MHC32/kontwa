@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { authOf, requireRole } from '../auth.js'
+import { authOf, requireRight, requireRole } from '../auth.js'
 import { cardProgress, createCustomer, customerConflict, customerName, customerNotFound, customerPhone, markEarned } from '../customers.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
@@ -78,7 +78,7 @@ customersRouter.post('/customers', async (req, res) => {
   res.status(201).json(rows[0])
 })
 
-customersRouter.put('/customers/:id', requireRole('manager'), async (req, res) => {
+customersRouter.put('/customers/:id', requireRight('customers'), async (req, res) => {
   const { fullName, phone, note } = body.parse(req.body)
   const { rows } = await pool
     .query(`UPDATE customers c SET full_name = $3, phone = $4, note = $5 WHERE id = $1 AND business_id = $2 RETURNING ${IDENTITY}, note`, [

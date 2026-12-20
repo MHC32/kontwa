@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
-import { authOf, requireRole } from '../auth.js'
+import { authOf, requireRight, requireRole } from '../auth.js'
 import { lockWithParts, recipeCost, times } from '../components.js'
 import { averageCostCents } from '../cost.js'
 import { cell, sendCsv } from '../csv.js'
@@ -124,7 +124,7 @@ const productionBody = z.object({
 })
 
 // Never refused for lack of flour: the cakes are already there. The stock below zero shows that a shelf must be counted.
-stockRouter.post('/stock/productions', requireRole('manager'), async (req, res) => {
+stockRouter.post('/stock/productions', requireRight('stock'), async (req, res) => {
   const { businessId, storeId, employeeId } = authOf(res.locals)
   const { clientId, productId, quantity, undo } = productionBody.parse(req.body)
   const stock = await withTransaction(async (db) => {
@@ -224,7 +224,7 @@ stockRouter.get('/stock/transfers/:id', requireRole('manager'), async (req, res)
   res.json(rows[0])
 })
 
-stockRouter.post('/stock/transfers', requireRole('manager'), async (req, res) => {
+stockRouter.post('/stock/transfers', requireRight('stock'), async (req, res) => {
   const { businessId, storeId, employeeId } = authOf(res.locals)
   const { clientId, toStoreId, note, items } = transferBody.parse(req.body)
   const again = () => pool.query<{ id: number }>('SELECT id FROM stock_transfers WHERE client_id = $1 AND from_store_id = $2', [clientId, storeId])
@@ -290,11 +290,11 @@ async function closeTransfer(
 }
 
 // ponytail: everything sent is received; what broke on the way is declared as a breakage by the shop that receives.
-stockRouter.post('/stock/transfers/:id/receive', requireRole('manager'), async (req, res) => {
+stockRouter.post('/stock/transfers/:id/receive', requireRight('stock'), async (req, res) => {
   await closeTransfer(id.parse(req.params.id), authOf(res.locals), 'received')
   res.status(204).end()
 })
-stockRouter.post('/stock/transfers/:id/cancel', requireRole('manager'), async (req, res) => {
+stockRouter.post('/stock/transfers/:id/cancel', requireRight('stock'), async (req, res) => {
   await closeTransfer(id.parse(req.params.id), authOf(res.locals), 'cancelled')
   res.status(204).end()
 })
@@ -340,7 +340,7 @@ const countBody = z
   .refine((body) => !body.categoryId || !body.supplierId, 'A category or a supplier, not both')
 
 // The whole shop, one category, or what one supplier delivers (its van is at the door). The list of items is fixed here: an item created later is not "missing".
-stockRouter.post('/stock/counts', requireRole('manager'), async (req, res) => {
+stockRouter.post('/stock/counts', requireRight('stock'), async (req, res) => {
   const { businessId, storeId, employeeId } = authOf(res.locals)
   const { categoryId, supplierId } = countBody.parse(req.body)
   const countId = await withTransaction(async (db) => {
@@ -384,7 +384,7 @@ async function lockOpenCount(db: pg.PoolClient, countId: number, storeId: number
 }
 
 // One line at a time, saved as it is typed: several people can count together, and a dead battery loses nothing.
-stockRouter.put('/stock/counts/:id/items/:productId', requireRole('manager'), async (req, res) => {
+stockRouter.put('/stock/counts/:id/items/:productId', requireRight('stock'), async (req, res) => {
   const { businessId, storeId, employeeId } = authOf(res.locals)
   const countId = id.parse(req.params.id)
   const productId = id.parse(req.params.productId)
@@ -407,7 +407,7 @@ stockRouter.put('/stock/counts/:id/items/:productId', requireRole('manager'), as
 
 // Applies the gaps, not the counted values: a bottle sold since its line was counted stays sold.
 // Lines left empty change nothing: "not counted" is not "zero".
-stockRouter.post('/stock/counts/:id/close', requireRole('manager'), async (req, res) => {
+stockRouter.post('/stock/counts/:id/close', requireRight('stock'), async (req, res) => {
   const { businessId, storeId, employeeId } = authOf(res.locals)
   const countId = id.parse(req.params.id)
   await withTransaction(async (db) => {
@@ -427,7 +427,7 @@ stockRouter.post('/stock/counts/:id/close', requireRole('manager'), async (req, 
   res.status(204).end()
 })
 
-stockRouter.post('/stock/counts/:id/cancel', requireRole('manager'), async (req, res) => {
+stockRouter.post('/stock/counts/:id/cancel', requireRight('stock'), async (req, res) => {
   const { storeId, employeeId } = authOf(res.locals)
   const countId = id.parse(req.params.id)
   await withTransaction(async (db) => {

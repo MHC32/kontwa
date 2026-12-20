@@ -7,7 +7,7 @@ import { toggleTheme, useLook } from '../lib/look'
 import { StoreSwitcher } from '../stores/StoreSwitcher'
 import { Toaster } from '../ui/Toaster'
 import { CounterBar } from './CounterBar'
-import { NAV } from './nav'
+import { navFor } from './nav'
 
 const footButton = 'flex items-center gap-3 rounded-l-[10px] px-3.5 py-2.5 text-left hover:bg-wall-deep'
 
@@ -36,7 +36,7 @@ export function AppShell({ me }: { me: Me }) {
           <StoreSwitcher me={me} size="normal" />
         </div>
         <nav aria-label="Navigation principale" className="mt-9 flex flex-col gap-1">
-          {NAV.map(({ to, label, icon: Icon }) => (
+          {navFor(me).map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}

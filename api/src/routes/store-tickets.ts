@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { authOf, requireRole } from '../auth.js'
+import { authOf, requireRight } from '../auth.js'
 import { cell, money, sendCsv } from '../csv.js'
 import { pool } from '../db/pool.js'
 import { HttpError } from '../http.js'
@@ -48,7 +48,7 @@ function whereParams(storeId: number, f: Filters) {
 
 const REFUNDED = `(SELECT coalesce(sum(r.total_cents), 0)::int FROM tickets r WHERE r.refund_of = t.id AND r.status = 'completed')`
 
-storeTicketsRouter.get('/store/tickets', requireRole('manager'), async (req, res) => {
+storeTicketsRouter.get('/store/tickets', requireRight('tickets'), async (req, res) => {
   const { storeId } = authOf(res.locals)
   const { page, limit, ...f } = listQuery.parse(req.query)
   const params = whereParams(storeId, f)
@@ -89,7 +89,7 @@ storeTicketsRouter.get('/store/tickets', requireRole('manager'), async (req, res
   })
 })
 
-storeTicketsRouter.get('/store/tickets.csv', requireRole('manager'), async (req, res) => {
+storeTicketsRouter.get('/store/tickets.csv', requireRight('tickets'), async (req, res) => {
   const { storeId } = authOf(res.locals)
   const f = filters.required({ from: true, to: true }).parse(req.query)
   // ponytail: built in memory; stream it if a store ever has hundreds of thousands of tickets a year.
@@ -111,15 +111,16 @@ storeTicketsRouter.get('/store/tickets.csv', requireRole('manager'), async (req,
   )
 })
 
-storeTicketsRouter.get('/tickets/:id', requireRole('manager'), async (req, res) => {
-  const { storeId } = authOf(res.locals)
-  const { rows } = await pool.query(
+// A seller opens the tickets they made themselves; the others need the right, as in the list.
+storeTicketsRouter.get('/tickets/:id', async (req, res) => {
+  const { storeId, employeeId, rights } = authOf(res.locals)
+  const { rows } = await pool.query<{ employeeId: number }>(
     `SELECT t.id, t.code, t.kind, t.status, t.created_at AS "createdAt", t.total_cents AS "totalCents", t.rounding_cents AS "roundingCents",
             ${TICKET_TAXES} AS taxes,
             CASE WHEN t.discount_cents > 0 THEN json_build_object('name', t.discount_name, 'cents', t.discount_cents) END AS discount,
             (SELECT json_build_object('id', cu.id, 'name', cu.full_name, 'phone', cu.phone) FROM customers cu WHERE cu.id = t.customer_id) AS customer,
-            e.full_name AS "employeeName", ${REFUNDED} AS "refundedCents",
-            t.cancelled_at AS "cancelledAt", t.cancel_reason AS "cancelReason", c.full_name AS "cancelledByName",
+            t.employee_id AS "employeeId", e.full_name AS "employeeName", ${REFUNDED} AS "refundedCents", ap.full_name AS "approvedByName",
+            t.cancelled_at AS "cancelledAt", t.cancel_reason AS "cancelReason", c.full_name AS "cancelledByName", cap.full_name AS "cancelApprovedByName",
             (SELECT json_build_object('id', s.id, 'code', s.code) FROM tickets s WHERE s.id = t.refund_of) AS "refundOf",
             (SELECT coalesce(json_agg(json_build_object('id', r.id, 'code', r.code, 'createdAt', r.created_at, 'totalCents', r.total_cents)
                                       ORDER BY r.created_at, r.id), '[]')
@@ -143,9 +144,11 @@ storeTicketsRouter.get('/tickets/:id', requireRole('manager'), async (req, res) 
                       FROM payments p JOIN tickets pt ON pt.id = p.ticket_id
                       WHERE p.card_id IS NOT NULL AND t.kind = 'sale' AND (pt.id = t.id OR pt.refund_of = t.id)), 0) AS "cardRefundableCents"
      FROM tickets t JOIN employees e ON e.id = t.employee_id LEFT JOIN employees c ON c.id = t.cancelled_by
+          LEFT JOIN employees ap ON ap.id = t.approved_by LEFT JOIN employees cap ON cap.id = t.cancel_approved_by
      WHERE t.id = $1 AND t.store_id = $2`,
     [id.parse(req.params.id), storeId],
   )
   if (!rows[0]) throw new HttpError(404, 'ticket_not_found', 'Ticket introuvable')
+  if (rows[0].employeeId !== employeeId && !rights.includes('tickets')) throw new HttpError(403, 'forbidden', 'Droits insuffisants')
   res.json(rows[0])
 })

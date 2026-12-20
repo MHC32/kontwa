@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto'
 import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
-import { type Auth, authOf, pinSchema, requireRole } from '../auth.js'
+import { type Auth, approverFor, authOf, pinSchema } from '../auth.js'
 import { type Component, lockWithParts, recipeCost, times } from '../components.js'
 import { customerNotFound, markEarned } from '../customers.js'
 import { pool, withTransaction } from '../db/pool.js'
@@ -12,6 +12,7 @@ import { discountCents, lineTotalCents, type RoundingRule, refundLineCents, roun
 import { cardTokenSchema, chargeCard, moveBalance, readTap } from '../payments/store-card.js'
 import { TIMEZONE } from '../period.js'
 import { computeReport } from '../report.js'
+import { TILL_RIGHTS } from '../rights.js'
 import { returningShift, sellingShift } from '../shift.js'
 import { type LockedProduct, lockProducts, moveStock } from '../stock.js'
 import { type LineTax, lineTaxes, refundTaxes, sumTaxes, TICKET_TAXES, taxesOf, writeLineTaxes } from '../taxes.js'
@@ -59,6 +60,7 @@ const createBody = z.object({
     .refine((items) => new Set(items.map(lineKey)).size === items.length, 'Duplicate line'),
   customerId: z.number().int().positive().optional(), // otherwise the owner of the store card that pays
   discountId: z.number().int().positive().optional(), // ponytail: one discount per sale; a list if shops want to add them up
+  approverPin: pinSchema.optional(), // a manager's, for a reserved discount
   payments: z
     .array(paymentInput)
     .min(1)
@@ -275,7 +277,7 @@ function priceOf(product: LockedProduct, typedCents: number | undefined): number
 }
 
 /** The discount chosen at the till, checked against who gives it. */
-async function findDiscount(db: pg.PoolClient, me: Auth, discountId: number) {
+async function findDiscount(db: pg.PoolClient, me: Auth, discountId: number, approved: boolean) {
   const { rows } = await db.query<{ id: number; name: string; kind: 'percent' | 'amount'; value: number; restricted: boolean }>(
     `SELECT id, name, kind, value, restricted FROM discounts d WHERE id = $1 AND business_id = $2 AND archived_at IS NULL
        AND EXISTS (SELECT 1 FROM discount_stores WHERE discount_id = d.id AND store_id = $3)`,
@@ -283,7 +285,9 @@ async function findDiscount(db: pg.PoolClient, me: Auth, discountId: number) {
   )
   const discount = rows[0]
   if (!discount) throw new HttpError(404, 'discount_not_found', 'Cette remise n’existe plus')
-  if (discount.restricted && me.role === 'seller') throw new HttpError(403, 'discount_restricted', 'Seul un responsable peut donner cette remise')
+  if (discount.restricted && !approved && !me.rights.includes('discount')) {
+    throw new HttpError(403, me.deviceId ? 'approval_required' : 'discount_restricted', 'Seul un responsable peut donner cette remise')
+  }
   return discount
 }
 
@@ -292,6 +296,13 @@ const takenBy = ({ productId, quantity }: { productId: number; quantity: number 
   recipe?.map((c) => ({ productId: c.componentId, quantity: times(c.quantity, quantity) })) ?? [{ productId, quantity }]
 
 export const ticketsRouter = Router()
+
+/** Asked before a payment starts, so a wrong PIN shows before the customer has paid. It opens nothing: the sale checks the PIN again. */
+ticketsRouter.post('/approvals', async (req, res) => {
+  const { right, pin } = z.object({ right: z.enum(TILL_RIGHTS), pin: pinSchema }).parse(req.body)
+  const approver = await approverFor(authOf(res.locals), right, pin)
+  res.json({ approvedByName: approver?.fullName ?? null })
+})
 
 ticketsRouter.post('/tickets', async (req, res) => {
   const me = authOf(res.locals)
@@ -308,6 +319,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
 
   const cardPayment = body.payments.find((p) => 'cardToken' in p)
   const tap = cardPayment ? await readTap(businessId, cardPayment.cardToken, cardPayment.pin) : null
+  const approver = body.discountId && body.approverPin ? await approverFor(me, 'discount', body.approverPin) : null
 
   const [status, ticket] = await withTransaction(async (db) => {
     const shiftId = await sellingShift(db, storeId, employeeId)
@@ -345,7 +357,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
       const known = await db.query('SELECT 1 FROM customers WHERE id = $1 AND business_id = $2', [body.customerId, businessId])
       if (!known.rowCount) throw customerNotFound()
     }
-    const discount = body.discountId ? await findDiscount(db, me, body.discountId) : null
+    const discount = body.discountId ? await findDiscount(db, me, body.discountId, approver !== null) : null
     const offCents = discount ? discountCents(grossCents, discount) : 0
     if (offCents > 0 && offCents >= grossCents) throw new HttpError(422, 'discount_too_big', 'La remise dépasse le total de la vente')
     // Written on each line, so reports by item and partial refunds stay exact.
@@ -388,8 +400,8 @@ ticketsRouter.post('/tickets', async (req, res) => {
     )
 
     const { rows } = await db.query<{ id: number }>(
-      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, shift_id, discount_id, discount_name, discount_cents, customer_id, added_tax_cents)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, shift_id, discount_id, discount_name, discount_cents, customer_id, added_tax_cents, approved_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
       [
         clientId,
         newCode(),
@@ -403,6 +415,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
         offCents,
         customerId,
         addedTaxCents,
+        discount?.restricted ? (approver?.id ?? null) : null,
       ],
     )
     const created = rows[0]!
@@ -484,13 +497,15 @@ ticketsRouter.get('/tickets', async (req, res) => {
   res.json({ tickets: rows, nextBefore: rows.length === limit ? rows.at(-1)!.id : null })
 })
 
-const cancelBody = z.object({ reason: z.string().trim().min(1).max(200) })
+const cancelBody = z.object({ reason: z.string().trim().min(1).max(200), approverPin: pinSchema.optional() })
 
-// Only a manager or the owner cancels a sale. The ticket stays, marked with who, when and why.
-ticketsRouter.post('/tickets/:id/cancel', requireRole('manager'), async (req, res) => {
-  const { employeeId, businessId, storeId } = authOf(res.locals)
+// Takes the right to, or the PIN of someone who has it. The ticket stays, marked with who, when and why.
+ticketsRouter.post('/tickets/:id/cancel', async (req, res) => {
+  const me = authOf(res.locals)
+  const { employeeId, businessId, storeId } = me
   const id = z.coerce.number().int().positive().parse(req.params.id)
-  const { reason } = cancelBody.parse(req.body)
+  const { reason, approverPin } = cancelBody.parse(req.body)
+  const approver = await approverFor(me, 'cancel', approverPin)
   const cancelled = await withTransaction(async (db) => {
     // FOR UPDATE: two managers cancelling at once cannot both put the stock back.
     const { rows } = await db.query<{ status: string; kind: string; shift_id: number | null; has_refunds: boolean }>(
@@ -528,10 +543,10 @@ ticketsRouter.post('/tickets/:id/cancel', requireRole('manager'), async (req, re
     for (const line of sold)
       await moveStock(db, { storeId, productId: line.product_id, quantity: line.quantity, reason: 'cancel', employeeId, ticketId: id })
     const updated = await db.query(
-      `UPDATE tickets SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancel_reason = $3, cancel_shift_id = $4
+      `UPDATE tickets SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancel_reason = $3, cancel_shift_id = $4, cancel_approved_by = $5
        WHERE id = $1
        RETURNING id, status, cancelled_at AS "cancelledAt", cancelled_by AS "cancelledBy", cancel_reason AS "cancelReason"`,
-      [id, employeeId, reason, await returningShift(db, storeId, employeeId, ticket.shift_id)],
+      [id, employeeId, reason, await returningShift(db, storeId, employeeId, ticket.shift_id), approver?.id ?? null],
     )
     return updated.rows[0]
   })
@@ -545,13 +560,15 @@ const refundBody = z.object({
     .array(z.object({ productId: z.number().int().positive(), lineId: z.number().int().positive().optional(), quantity: lineQuantity }))
     .min(1)
     .refine((items) => new Set(items.map((i) => `${i.productId}:${i.lineId ?? ''}`)).size === items.length, 'Duplicate line'),
+  approverPin: pinSchema.optional(),
   methodId: z.number().int().positive().optional(), // for what a store card did not pay; the store's cash by default
 })
 type RefundBody = z.infer<typeof refundBody>
 
 // A refund is a new ticket linked to the sale, at the sale's prices; the sale itself never changes.
-ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, res) => {
-  const { employeeId, businessId, storeId } = authOf(res.locals)
+ticketsRouter.post('/tickets/:id/refund', async (req, res) => {
+  const me = authOf(res.locals)
+  const { employeeId, businessId, storeId } = me
   const saleId = z.coerce.number().int().positive().parse(req.params.id)
   const body = refundBody.parse(req.body)
 
@@ -560,6 +577,7 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
     res.status(200).json(assertSameRefund(existing, saleId, body))
     return
   }
+  const approver = await approverFor(me, 'refund', body.approverPin)
 
   const [status, ticket] = await withTransaction(async (db) => {
     // Locking the sale makes two refunds of it wait for each other, so together they never exceed it.
@@ -664,9 +682,21 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
 
     const shiftId = await returningShift(db, storeId, employeeId, sale.shift_id)
     const { rows: created } = await db.query<{ id: number }>(
-      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, kind, refund_of, shift_id, customer_id, added_tax_cents)
-       VALUES ($1, $2, $3, $4, $5, $6, 'refund', $7, $8, $9, $10) RETURNING id`,
-      [body.clientId, newCode(), storeId, employeeId, totalCents, roundingCents, saleId, shiftId, sale.customer_id, addedTaxCents],
+      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, kind, refund_of, shift_id, customer_id, added_tax_cents, approved_by)
+       VALUES ($1, $2, $3, $4, $5, $6, 'refund', $7, $8, $9, $10, $11) RETURNING id`,
+      [
+        body.clientId,
+        newCode(),
+        storeId,
+        employeeId,
+        totalCents,
+        roundingCents,
+        saleId,
+        shiftId,
+        sale.customer_id,
+        addedTaxCents,
+        approver?.id ?? null,
+      ],
     )
     const refundId = created[0]!.id
     for (const p of paidBack) {

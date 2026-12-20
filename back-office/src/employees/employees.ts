@@ -31,8 +31,12 @@ export const useEmployees = () => useQuery({ queryKey: ['employees'], queryFn: (
 
 export type SellerSales = { employeeId: number; saleCount: number; netCents: number }
 
-export const useTeamSales = (from: string, to: string) =>
-  useQuery({ queryKey: ['team-sales', from, to], queryFn: () => api<{ employees: SellerSales[] }>(`/reports/employees?from=${from}&to=${to}`) })
+export const useTeamSales = (from: string, to: string, enabled: boolean) =>
+  useQuery({
+    enabled,
+    queryKey: ['team-sales', from, to],
+    queryFn: () => api<{ employees: SellerSales[] }>(`/reports/employees?from=${from}&to=${to}`),
+  })
 
 export const useEmployee = (id: string | undefined) =>
   useQuery({ queryKey: ['employee', id], queryFn: () => api<Employee>(`/employees/${id}`), enabled: id !== undefined })

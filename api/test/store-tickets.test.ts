@@ -60,10 +60,10 @@ beforeEach(async () => {
 afterAll(() => pool.end())
 
 describe('store tickets', () => {
-  it('is for managers and owners only', async () => {
+  it('is for managers and owners only, a seller reading their own ticket', async () => {
     const { id } = await sale()
     expect((await list({}, seller)).status).toBe(403)
-    expect((await request(app).get(`/tickets/${id}`).set(as(seller))).status).toBe(403)
+    expect((await request(app).get(`/tickets/${id}`).set(as(seller))).status).toBe(200)
     expect((await request(app).get('/store/tickets.csv').set(as(seller))).status).toBe(403)
     expect((await request(app).get('/employees').set(as(seller))).status).toBe(403)
   })

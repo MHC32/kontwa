@@ -53,6 +53,8 @@ export type Ticket = Omit<TicketRow, 'methods' | 'items' | 'day'> & {
   cancelledAt: string | null
   cancelReason: string | null
   cancelledByName: string | null
+  cancelApprovedByName: string | null // whose PIN allowed it, when the seller could not alone
+  approvedByName: string | null // the same, for a reserved discount or a refund
   refundOf: { id: number; code: string } | null
   refunds: Array<{ id: number; code: string; createdAt: string; totalCents: number }>
   items: TicketItem[]
@@ -74,8 +76,9 @@ export const withOptions = ({ name, options }: Pick<TicketItem, 'name' | 'option
   options.length ? `${name} (${options.map((o) => o.name).join(', ')})` : name
 
 /** `filters` is a ready query string, e.g. "from=…&to=…&type=refund". */
-export const useTickets = (filters: string) =>
+export const useTickets = (filters: string, enabled = true) =>
   useQuery({
+    enabled,
     queryKey: ['tickets', filters],
     queryFn: () => api<TicketList>(`/store/tickets?${filters}`),
     placeholderData: (previous) => previous, // the list stays on screen while the next one loads
@@ -94,17 +97,17 @@ function useTicketAction<T, R = unknown>(id: number, action: 'cancel' | 'refund'
     mutationFn: (body: T) => api<R>(`/tickets/${id}/${action}`, { method: 'POST', body }),
     onSuccess: () =>
       Promise.all(
-        ['ticket', 'tickets', 'summary', 'team-sales', 'items', 'item', 'stock', 'cards', 'card', 'shifts', 'reports'].map((key) =>
+        ['ticket', 'tickets', 'summary', 'team-sales', 'items', 'item', 'stock', 'cards', 'card', 'shifts', 'reports', 'till'].map((key) =>
           queryClient.invalidateQueries({ queryKey: [key] }),
         ),
       ),
   })
 }
 
-export const useCancelTicket = (id: number) => useTicketAction<{ reason: string }>(id, 'cancel')
+export const useCancelTicket = (id: number) => useTicketAction<{ reason: string; approverPin?: string }>(id, 'cancel')
 
 export const useRefundTicket = (id: number) =>
-  useTicketAction<{ clientId: string; methodId: number; items: Array<{ productId: number; lineId: number; quantity: number }> }, { id: number }>(
-    id,
-    'refund',
-  )
+  useTicketAction<
+    { clientId: string; methodId: number; approverPin?: string; items: Array<{ productId: number; lineId: number; quantity: number }> },
+    { id: number }
+  >(id, 'refund')

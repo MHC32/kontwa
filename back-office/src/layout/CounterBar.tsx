@@ -3,25 +3,31 @@ import { useState } from 'react'
 import { NavLink, useLocation } from 'react-router'
 import type { Me } from '../auth/session'
 import { MenuDrawer } from './MenuDrawer'
-import { NAV } from './nav'
+import { navFor } from './nav'
 
 const tab = 'flex flex-col items-center gap-1 rounded-xl pt-3 pb-2.5 text-[12.5px]'
 const tabTone = (active: boolean) => (active ? 'font-bold text-link [&>svg]:fill-wall' : 'font-medium text-muted')
 
 // What an owner opens every day. Everything else is one tap away, in the drawer, so a new screen never squeezes the bar.
-const DAILY = NAV.filter(({ to }) => to === '/' || to === '/tickets' || to === '/articles')
+const DAILY = ['/', '/tickets', '/articles']
 
 /** The phone's navigation: the shop counter, with the flower of the Solèy card to take a payment. */
 export function CounterBar({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   const [open, setOpen] = useState(false)
   const { pathname } = useLocation()
-  const inDrawer = !DAILY.some(({ to }) => (to === '/' ? pathname === '/' : pathname.startsWith(to)))
-  const [home, tickets, items] = DAILY.map(({ to, label, icon: Icon }) => (
-    <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `${tab} ${tabTone(isActive)}`}>
-      <Icon className="size-6" aria-hidden="true" />
-      {label}
-    </NavLink>
-  ))
+  const inDrawer = !DAILY.some((to) => (to === '/' ? pathname === '/' : pathname.startsWith(to)))
+  const pages = navFor(me)
+  const [home, tickets, items] = DAILY.map((daily) => {
+    const page = pages.find(({ to }) => to === daily)
+    if (!page) return <span key={daily} /> // its place stays empty: the flower is always in the middle
+    const { to, label, icon: Icon } = page
+    return (
+      <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `${tab} ${tabTone(isActive)}`}>
+        <Icon className="size-6" aria-hidden="true" />
+        {label}
+      </NavLink>
+    )
+  })
   return (
     <>
       <nav

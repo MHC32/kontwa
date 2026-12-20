@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { expect, it, vi } from 'vitest'
+import { EVERY_RIGHT } from '../auth/rights'
 import type { Me } from '../auth/session'
 import { CounterBar } from './CounterBar'
 import { NAV } from './nav'
@@ -12,6 +13,7 @@ const ME: Me = {
   email: null,
   fullName: 'Patronne Essai',
   role: 'owner',
+  rights: EVERY_RIGHT,
   store: { id: 1, name: 'Boutik Essai', address: null, phone: null, logoId: null },
   stores: [],
 }

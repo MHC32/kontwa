@@ -4,7 +4,7 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (337 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts, versions by size or colour, items made of other items, extras and choices, spreadsheet import and export, price labels with barcodes), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, shops, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost), the **customers** (purchases, cards to give, the rule that earns one), the **reports** (by item, category, seller, customer, payment, day, hour or shop, with profit and CSV), the **cash drawers** (float, count, what is missing), **discounts** and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The **till app** sells on a phone: PIN, scan, weighed items, basket, discount, customer, cash with change, MonCash, store card, receipt and drawer.
+> Status: the **API is complete** (384 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts, versions by size or colour, items made of other items, extras and choices, spreadsheet import and export, price labels with barcodes), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles and what each may do, till PIN, shops, hours worked, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost), the **customers** (purchases, cards to give, the rule that earns one), the **reports** (by item, category, seller, customer, payment, day, hour or shop, with profit and CSV), the **cash drawers** (float, count, what is missing), **discounts** and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The **till app** sells on a phone: PIN, scan, weighed items, basket, discount, customer, cash with change, MonCash, store card, receipt and drawer.
 
 ## Why it is not a generic POS
 
@@ -48,6 +48,9 @@ back-office (React) ──session cookie────┘        │
 - **A card that stays earned**: the owner chooses who gets a store card (free, sold, after *n* purchases or after an amount). Cancelled and refunded sales do not count, but once reached the date is written down, so a later refund or a harder rule never takes back what a customer was promised. A gift is possible, with a reason that stays in the card's history.
 - **Roles re-read on every request**: the token only says *who* you are; role, status and shops come from the database, so a demotion or a deactivation applies at the next request.
 - **A till is a device, not an address**: a manager installs it under a name and it receives a token, kept hashed by the API. Blocking a lost phone works at its next request, in the middle of a shift.
+- **A manager's agreement is one action, not a mode**: a seller without the right to refund, cancel or give a special discount can still do it when a manager types their PIN on the same form. It travels with that one request, the name stays on the ticket, and nothing is left unlocked on the counter afterwards.
+- **Guessing a PIN is bounded twice**: five wrong tries in a row lock the till, and twenty in an hour do too even with right ones in between, otherwise a seller could slip their own PIN in after every fourth guess at the manager's.
+- **Hours nobody writes for themselves**: people clock in at the till under their own PIN, and only someone above them corrects a card. Every correction keeps the old hours, the reason and the name.
 - **PIN codes** are stored as an HMAC (not bcrypt) so the database can enforce one PIN per person in the whole business; repeated failures lock that till for 5 minutes, and nobody else.
 - **Store card payments** debit the card in the same transaction as the ticket, with one conditional `UPDATE`: two taps at once cannot spend the same money. The database keeps only a hash of the chip's code, and five wrong PINs block the card, even sent together.
 - **Every screen is checked for accessibility**: on each push, a real browser opens the main screens on a computer and on a phone, in light and dark, and fails on any WCAG AA error axe can detect or any sideways scroll. The same run tops up a store card and pays with it, then sells at the till in cash and by phone, through the real API.
@@ -84,7 +87,7 @@ Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.a
 
 ```bash
 cd api
-npm test           # 369 tests, against the kontwa_test database
+npm test           # 384 tests, against the kontwa_test database
 npm run typecheck
 npm run lint       # Biome
 

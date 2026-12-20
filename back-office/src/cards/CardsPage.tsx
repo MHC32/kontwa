@@ -1,5 +1,6 @@
 import { Nfc, Plus, ScanLine } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
+import { useHasRight } from '../auth/rights'
 import { formatHtg, formatWhole, plural } from '../lib/format'
 import { buttonClass } from '../ui/Button'
 import { Alert, Empty, Loading } from '../ui/messages'
@@ -14,6 +15,7 @@ import { PlasticCard } from './PlasticCard'
 export function CardsPage() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const mayChange = useHasRight('customers')
   const { params, set } = useFilters()
   const { data, error, isPending } = useCards()
   const status = params.get('status') === 'blocked' ? 'blocked' : 'active'
@@ -33,10 +35,12 @@ export function CardsPage() {
               <ScanLine className="size-5" aria-hidden="true" />
               Lire une carte
             </Link>
-            <Link to={{ pathname: '/cartes/nouvelle', search }} className={buttonClass('line')}>
-              <Plus className="size-5" aria-hidden="true" />
-              Nouvelle carte
-            </Link>
+            {mayChange && (
+              <Link to={{ pathname: '/cartes/nouvelle', search }} className={buttonClass('line')}>
+                <Plus className="size-5" aria-hidden="true" />
+                Nouvelle carte
+              </Link>
+            )}
             <Link to={{ pathname: '/cartes/encaisser', search }} className={buttonClass('main')}>
               <Nfc className="size-5" aria-hidden="true" />
               Encaisser

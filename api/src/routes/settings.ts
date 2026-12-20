@@ -1,10 +1,11 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { authOf, requireRole } from '../auth.js'
+import { authOf, requireRight, requireRole } from '../auth.js'
 import { config } from '../config.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 import { cardDesignSchema } from '../payments/store-card.js'
+import { ALL_RIGHTS, TILL_RIGHTS } from '../rights.js'
 
 export const settingsRouter = Router()
 
@@ -29,7 +30,7 @@ settingsRouter.get('/settings/receipt', async (_req, res) => {
   res.json(rows[0])
 })
 
-settingsRouter.put('/settings/receipt', requireRole('manager'), async (req, res) => {
+settingsRouter.put('/settings/receipt', requireRight('settings'), async (req, res) => {
   const r = receiptBody.parse(req.body)
   const { rows } = await pool.query(
     `UPDATE stores SET receipt_header = $2, receipt_footer = $3, receipt_language = $4, tax_number = $5 WHERE id = $1 RETURNING ${RECEIPT}`,
@@ -41,12 +42,31 @@ settingsRouter.put('/settings/receipt', requireRole('manager'), async (req, res)
 const storeBody = z.object({ name: z.string().trim().min(1).max(40), address: z.string().trim().max(80), phone: text(25).optional() })
 
 // Read through /me, which every screen already has.
-settingsRouter.put('/settings/store', requireRole('manager'), async (req, res) => {
+settingsRouter.put('/settings/store', requireRight('settings'), async (req, res) => {
   const { name, address, phone } = storeBody.parse(req.body)
   const { rows } = await pool.query(
     'UPDATE stores SET name = $2, address = $3, phone = CASE WHEN $4 THEN $5 ELSE phone END WHERE id = $1 RETURNING name, address, phone',
     [authOf(res.locals).storeId, name, address, phone !== undefined, phone ?? null],
   )
+  res.json(rows[0])
+})
+
+// Who may do what. A manager may read it; only the owner decides.
+const rightsBody = z.object({ seller: z.array(z.enum(TILL_RIGHTS)), manager: z.array(z.enum(ALL_RIGHTS)) })
+const CHOSEN_RIGHTS = 'seller_rights AS seller, manager_rights AS manager'
+
+settingsRouter.get('/settings/rights', requireRole('manager'), async (_req, res) => {
+  const { rows } = await pool.query(`SELECT ${CHOSEN_RIGHTS} FROM businesses WHERE id = $1`, [authOf(res.locals).businessId])
+  res.json(rows[0])
+})
+
+settingsRouter.put('/settings/rights', requireRole('owner'), async (req, res) => {
+  const { seller, manager } = rightsBody.parse(req.body)
+  const { rows } = await pool.query(`UPDATE businesses SET seller_rights = $2, manager_rights = $3 WHERE id = $1 RETURNING ${CHOSEN_RIGHTS}`, [
+    authOf(res.locals).businessId,
+    [...new Set(seller)],
+    [...new Set(manager)],
+  ])
   res.json(rows[0])
 })
 
@@ -101,7 +121,7 @@ const updateBody = z.object({
 })
 const conflict = wordConflict({ payment_methods_store_name_key: ['method_exists', 'Un moyen de paiement porte déjà ce nom'] })
 
-settingsRouter.post('/store/payment-methods', requireRole('manager'), async (req, res) => {
+settingsRouter.post('/store/payment-methods', requireRight('settings'), async (req, res) => {
   const { storeId } = authOf(res.locals)
   const body = createBody.parse(req.body)
   const { rows } = await pool
@@ -111,7 +131,7 @@ settingsRouter.post('/store/payment-methods', requireRole('manager'), async (req
 })
 
 // Never deleted: payments point to it. Renaming leaves old tickets alone, they keep their own copy of the name.
-settingsRouter.put('/store/payment-methods/:id', requireRole('manager'), async (req, res) => {
+settingsRouter.put('/store/payment-methods/:id', requireRight('settings'), async (req, res) => {
   const { storeId } = authOf(res.locals)
   const id = z.coerce.number().int().positive().parse(req.params.id)
   const body = updateBody.parse(req.body)

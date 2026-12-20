@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { vi } from 'vitest'
+import { EVERY_RIGHT } from '../auth/rights'
 import { periodRange } from '../lib/period'
 import { DashboardPage } from './DashboardPage'
 import type { Summary, Totals } from './summary'
@@ -35,6 +36,7 @@ const ME = {
   id: 2,
   fullName: 'Patronne Démo',
   role: 'owner',
+  rights: EVERY_RIGHT,
   email: null,
   store: { id: 1, name: 'Boutique Démo', address: null, logoId: null },
   stores: [

@@ -5,6 +5,7 @@ import { markEarned } from '../customers.js'
 import { setLinks } from '../links.js'
 import { TIMEZONE } from '../period.js'
 import { pinHmac } from '../pin.js'
+import { ALL_RIGHTS } from '../rights.js'
 import { addItems } from '../routes/catalog.js'
 import { setImage } from '../routes/images.js'
 import { SHIFT_CASH, SHIFT_EXPECTED } from '../shift.js'
@@ -178,7 +179,14 @@ export async function addDemoCatalog(): Promise<void> {
     const { rows } = await db.query<{ id: number; store_id: number; business_id: number }>(
       `SELECT id, store_id, business_id FROM employees WHERE role = 'owner' AND business_id = 1`,
     )
-    const me = { employeeId: rows[0]!.id, storeId: rows[0]!.store_id, businessId: rows[0]!.business_id, role: 'owner' as const }
+    const me = {
+      employeeId: rows[0]!.id,
+      storeId: rows[0]!.store_id,
+      businessId: rows[0]!.business_id,
+      role: 'owner' as const,
+      rights: ALL_RIGHTS,
+      deviceId: null,
+    }
     const idOf = async (table: 'categories' | 'products', name: string) =>
       (await db.query<{ id: number }>(`SELECT id FROM ${table} WHERE business_id = 1 AND name = $1`, [name])).rows[0]!.id
     const base = { soldBy: 'unit' as const, sku: null, barcode: null, lowStockAt: null }

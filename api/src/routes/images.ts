@@ -1,6 +1,6 @@
 import express, { Router } from 'express'
 import { z } from 'zod'
-import { authOf, requireRole } from '../auth.js'
+import { authOf, requireRight } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
 
@@ -53,21 +53,21 @@ const readFile = express.raw({ type: () => true, limit: '2mb' })
 const bytes = (body: unknown) => (Buffer.isBuffer(body) ? body : Buffer.alloc(0))
 const productId = (text: unknown) => z.coerce.number().int().positive().parse(text)
 
-imagesRouter.put('/store/products/:id/photo', requireRole('manager'), readFile, async (req, res) => {
+imagesRouter.put('/store/products/:id/photo', requireRight('items'), readFile, async (req, res) => {
   res.json({ photoId: await setImage('photo', productId(req.params.id), authOf(res.locals).businessId, bytes(req.body)) })
 })
 
-imagesRouter.delete('/store/products/:id/photo', requireRole('manager'), async (req, res) => {
+imagesRouter.delete('/store/products/:id/photo', requireRight('items'), async (req, res) => {
   await setImage('photo', productId(req.params.id), authOf(res.locals).businessId, null)
   res.status(204).end()
 })
 
-imagesRouter.put('/settings/store/logo', requireRole('manager'), readFile, async (req, res) => {
+imagesRouter.put('/settings/store/logo', requireRight('settings'), readFile, async (req, res) => {
   const { businessId, storeId } = authOf(res.locals)
   res.json({ logoId: await setImage('logo', storeId, businessId, bytes(req.body)) })
 })
 
-imagesRouter.delete('/settings/store/logo', requireRole('manager'), async (_req, res) => {
+imagesRouter.delete('/settings/store/logo', requireRight('settings'), async (_req, res) => {
   const { businessId, storeId } = authOf(res.locals)
   await setImage('logo', storeId, businessId, null)
   res.status(204).end()

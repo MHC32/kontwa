@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
+import { EVERY_RIGHT } from '../auth/rights'
 import { periodRange } from '../lib/period'
 import { NO_TEXTS } from '../receipt/paper'
 import { TicketsPage } from './TicketsPage'
@@ -33,6 +34,8 @@ const TICKET: Ticket = {
   cancelledAt: null,
   cancelReason: null,
   cancelledByName: null,
+  cancelApprovedByName: null,
+  approvedByName: null,
   cardRefundableCents: 0,
   refundOf: null,
   refunds: [],
@@ -91,7 +94,7 @@ function setup(path: string, ticket: Ticket = TICKET, post: Response[] = [], lis
     if (url === '/api/employees') return reply({ employees: [{ id: 1, fullName: 'Vendeur Démo' }] })
     if (url === '/api/payment-methods' || url === '/api/store/payment-methods') return reply({ paymentMethods: METHODS })
     if (url === '/api/settings/receipt') return reply({ ...NO_TEXTS, footer: 'Mèsi anpil' })
-    if (url === '/api/me') return reply({ id: 2, fullName: 'Moi', role: 'owner', email: null, store: STORE })
+    if (url === '/api/me') return reply({ id: 2, fullName: 'Moi', role: 'owner', rights: EVERY_RIGHT, email: null, store: STORE })
     return reply(ticket)
   })
   vi.stubGlobal('fetch', fetchMock)

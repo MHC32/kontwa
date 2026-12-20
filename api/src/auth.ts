@@ -8,10 +8,18 @@ import { config } from './config.js'
 import { pool } from './db/pool.js'
 import { HttpError } from './http.js'
 import { pinHmac } from './pin.js'
+import { RIGHTS, type Right, rightsOf, type TillRight } from './rights.js'
 
 export type Role = 'owner' | 'manager' | 'seller'
 /** `storeId` is the shop open on the screen or the till; `businessId` is what its shops share. */
-export type Auth = { employeeId: number; businessId: number; storeId: number; role: Role }
+export type Auth = {
+  employeeId: number
+  businessId: number
+  storeId: number
+  role: Role
+  rights: readonly Right[]
+  deviceId: number | null // the till, when the PIN was typed on one
+}
 type TokenPayload = { employeeId: number; storeId?: number; deviceId?: number }
 
 const RANK: Record<Role, number> = { seller: 1, manager: 2, owner: 3 }
@@ -136,26 +144,54 @@ authRouter.post('/pin', async (req, res) => {
   const device = devices[0]
   if (!device) throw new HttpError(403, 'device_unknown', 'Cette caisse n’est pas installée : un responsable doit se connecter')
   if (device.blocked) throw new HttpError(403, 'device_blocked', 'Cette caisse est bloquée : voyez un responsable')
-  const key = `pin:${device.id}`
-  await assertNotLocked(key)
-
-  const { rows } = await pool.query<{ id: number; full_name: string; role: Role }>(
-    `SELECT id, full_name, role FROM employees e WHERE business_id = $2 AND pin_hmac = $3 AND ${OPENS_STORE}`,
-    [device.store_id, device.business_id, pinHmac(device.business_id, pin)],
-  )
-  const employee = rows[0]
-  if (!employee) {
-    await countAttempt(key)
-    throw new HttpError(401, 'invalid_pin', 'PIN incorrect')
-  }
-  // No status check: the database refuses a PIN on a deactivated account (0014).
-  await forgetAttempts(key)
+  const employee = await readPin({ deviceId: device.id, storeId: device.store_id, businessId: device.business_id }, pin)
+  if (!employee) throw new HttpError(401, 'invalid_pin', 'PIN incorrect')
   await pool.query('UPDATE devices SET last_seen_at = now() WHERE id = $1', [device.id])
   res.json({
     token: sign({ employeeId: employee.id, storeId: device.store_id, deviceId: device.id }, '12h'),
-    employee: { id: employee.id, fullName: employee.full_name, role: employee.role },
+    employee,
   })
 })
+
+const ALL_TRIES = 20 // in an hour, right PINs in between or not
+
+/**
+ * Whose PIN this is. Every wrong one counts for the till it was typed on, whichever screen asked for it.
+ * A right PIN clears the short count but not the long one: a seller could otherwise look for the manager's PIN
+ * four tries at a time, with their own in between.
+ */
+async function readPin(till: { deviceId: number; storeId: number; businessId: number }, pin: string) {
+  const key = `pin:${till.deviceId}`
+  const all = `${key}:all`
+  await assertNotLocked(key, all)
+  // No status check: the database refuses a PIN on a deactivated account (0014).
+  const { rows } = await pool.query<{ id: number; fullName: string; role: Role; rights: Right[] | null }>(
+    `SELECT e.id, e.full_name AS "fullName", e.role, ${RIGHTS} AS rights FROM employees e JOIN businesses b ON b.id = e.business_id
+     WHERE e.business_id = $2 AND e.pin_hmac = $3 AND ${OPENS_STORE}`,
+    [till.storeId, till.businessId, pinHmac(till.businessId, pin)],
+  )
+  const employee = rows[0]
+  if (!employee) {
+    await Promise.all([countAttempt(key), countAttempt(all, ALL_TRIES)])
+    return null
+  }
+  await forgetAttempts(key)
+  return { ...employee, rights: rightsOf(employee.role, employee.rights) }
+}
+
+/**
+ * Who answers for an action at the till: null when the caller has the right, or the person who typed their PIN to allow it.
+ * The PIN comes with the action itself and is checked each time: nothing is left open behind it.
+ */
+export async function approverFor(me: Auth, right: TillRight, pin: string | undefined): Promise<{ id: number; fullName: string } | null> {
+  if (me.rights.includes(right)) return null
+  if (me.deviceId === null) throw new HttpError(403, 'forbidden', 'Droits insuffisants')
+  if (pin === undefined) throw new HttpError(403, 'approval_required', 'Un responsable doit autoriser avec son PIN')
+  const approver = await readPin({ ...me, deviceId: me.deviceId }, pin)
+  if (!approver) throw new HttpError(422, 'invalid_pin', 'PIN incorrect')
+  if (!approver.rights.includes(right)) throw new HttpError(403, 'approver_forbidden', `${approver.fullName} ne peut pas autoriser cela`)
+  return approver
+}
 
 /** Who is calling: the till's Bearer token, or the back-office session cookie. */
 async function callerOf(req: Parameters<RequestHandler>[0]): Promise<TokenPayload> {
@@ -191,10 +227,18 @@ export const requireAuth: RequestHandler = async (req, res, next) => {
   const caller = await callerOf(req)
   const named = req.headers['x-store-id']
   const asked = caller.storeId ?? (named === undefined ? null : storeHeader.parse(named))
-  const { rows } = await pool.query<{ business_id: number; store_id: number; role: Role; status: string; opens: boolean; blocked: boolean }>(
-    `SELECT e.business_id, e.store_id, e.role, e.status, ($1::int IS NULL OR ${OPENS_STORE}) AS opens,
+  const { rows } = await pool.query<{
+    business_id: number
+    store_id: number
+    role: Role
+    rights: Right[] | null
+    status: string
+    opens: boolean
+    blocked: boolean
+  }>(
+    `SELECT e.business_id, e.store_id, e.role, e.status, ${RIGHTS} AS rights, ($1::int IS NULL OR ${OPENS_STORE}) AS opens,
             EXISTS (SELECT 1 FROM devices WHERE id = $3 AND blocked_at IS NOT NULL) AS blocked
-     FROM employees e WHERE e.id = $2`,
+     FROM employees e JOIN businesses b ON b.id = e.business_id WHERE e.id = $2`,
     [asked, caller.employeeId, caller.deviceId ?? null],
   )
   const employee = rows[0]
@@ -206,6 +250,8 @@ export const requireAuth: RequestHandler = async (req, res, next) => {
     businessId: employee.business_id,
     storeId: asked ?? employee.store_id,
     role: employee.role,
+    rights: rightsOf(employee.role, employee.rights),
+    deviceId: caller.deviceId ?? null,
   } satisfies Auth
   next()
 }
@@ -215,6 +261,14 @@ export const requireRole =
   (minimum: Role): RequestHandler =>
   (_req, res, next) => {
     if (RANK[authOf(res.locals).role] < RANK[minimum]) throw new HttpError(403, 'forbidden', 'Droits insuffisants')
+    next()
+  }
+
+/** Lets through whoever was given this right by the owner. */
+export const requireRight =
+  (right: Right): RequestHandler =>
+  (_req, res, next) => {
+    if (!authOf(res.locals).rights.includes(right)) throw new HttpError(403, 'forbidden', 'Droits insuffisants')
     next()
   }
 

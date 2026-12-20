@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
-import { type Auth, authOf, outranks, requireRole } from '../auth.js'
+import { type Auth, approverFor, authOf, outranks, pinSchema, requireRight, requireRole } from '../auth.js'
 import { cell, money, sendCsv } from '../csv.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
@@ -22,6 +22,7 @@ const moveBody = z.object({
     .max(1_000_000_000)
     .refine((c) => c !== 0, 'Not zero'),
   reason: z.string().trim().min(1).max(200),
+  approverPin: pinSchema.optional(),
 })
 const closeBody = z.object({ countedCents: cents, note: z.string().trim().max(200).optional() })
 const filters = z
@@ -65,8 +66,8 @@ async function readShift(db: pg.Pool | pg.PoolClient, me: Auth, shiftId: number)
                    FROM tickets t JOIN payments p ON p.ticket_id = t.id
                    WHERE t.shift_id = s.id OR t.cancel_shift_id = s.id GROUP BY p.method_name, p.kind) m) AS payments,
             (SELECT coalesce(json_agg(json_build_object('id', m.id, 'amountCents', m.amount_cents, 'reason', m.reason, 'createdAt', m.created_at,
-                                                        'employeeName', me.full_name) ORDER BY m.id), '[]')
-             FROM shift_movements m JOIN employees me ON me.id = m.employee_id WHERE m.shift_id = s.id) AS movements
+                                                        'employeeName', me.full_name, 'approvedByName', ap.full_name) ORDER BY m.id), '[]')
+             FROM shift_movements m JOIN employees me ON me.id = m.employee_id LEFT JOIN employees ap ON ap.id = m.approved_by WHERE m.shift_id = s.id) AS movements
      ${FROM} WHERE s.id = $1 AND s.store_id = $2 AND ($3 OR s.employee_id = $4)`,
     [shiftId, me.storeId, isManager(me), me.employeeId],
   )
@@ -136,7 +137,8 @@ shiftsRouter.post('/shifts', async (req, res) => {
 shiftsRouter.post('/shifts/:id/movements', async (req, res) => {
   const me = authOf(res.locals)
   const shiftId = id.parse(req.params.id)
-  const { clientId, amountCents, reason } = moveBody.parse(req.body)
+  const { clientId, amountCents, reason, approverPin } = moveBody.parse(req.body)
+  const approver = await approverFor(me, 'cash', approverPin)
   const status = await withTransaction(async (db) => {
     const shift = await lockShift(db, me, shiftId)
     const { rows } = await db.query<{ ok: boolean }>('SELECT (shift_id = $2 AND amount_cents = $3) AS ok FROM shift_movements WHERE client_id = $1', [
@@ -149,13 +151,10 @@ shiftsRouter.post('/shifts/:id/movements', async (req, res) => {
       return 200
     }
     if (shift.closed_at) throw new HttpError(409, 'shift_closed', 'Cette caisse est déjà fermée')
-    await db.query('INSERT INTO shift_movements (shift_id, client_id, amount_cents, reason, employee_id) VALUES ($1, $2, $3, $4, $5)', [
-      shiftId,
-      clientId,
-      amountCents,
-      reason,
-      me.employeeId,
-    ])
+    await db.query(
+      'INSERT INTO shift_movements (shift_id, client_id, amount_cents, reason, employee_id, approved_by) VALUES ($1, $2, $3, $4, $5, $6)',
+      [shiftId, clientId, amountCents, reason, me.employeeId, approver?.id ?? null],
+    )
     return 201
   })
   res.status(status).json(await readShift(pool, me, shiftId))
@@ -245,7 +244,7 @@ shiftsRouter.get('/settings/shifts', requireRole('manager'), async (_req, res) =
   res.json(rows[0])
 })
 
-shiftsRouter.put('/settings/shifts', requireRole('manager'), async (req, res) => {
+shiftsRouter.put('/settings/shifts', requireRight('settings'), async (req, res) => {
   const { required } = z.object({ required: z.boolean() }).parse(req.body)
   await pool.query('UPDATE stores SET shift_required = $2 WHERE id = $1', [authOf(res.locals).storeId, required])
   res.json({ required })

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useRight } from '../auth/rights'
 import { formatHtg, formatQuantity, refundWithTaxes } from '../lib/format'
 import { toast } from '../lib/toast'
 import { linkClass } from '../ui/Button'
@@ -12,6 +13,7 @@ type DialogProps = { ticket: Ticket; onClose: () => void }
 export function CancelDialog({ ticket, onClose }: DialogProps) {
   const [reason, setReason] = useState('')
   const cancel = useCancelTicket(ticket.id)
+  const approval = useRight('cancel')
   const onCard = ticket.payments.filter((p) => p.kind === 'store_card').reduce((sum, p) => sum + p.amountCents, 0)
   const byHand = ticket.totalCents - onCard
   return (
@@ -19,12 +21,12 @@ export function CancelDialog({ ticket, onClose }: DialogProps) {
       title="Annuler cette vente ?"
       confirm="Annuler la vente"
       danger
-      ready={reason.trim() !== ''}
+      ready={reason.trim() !== '' && approval.ready}
       pending={cancel.isPending}
       error={cancel.error}
       onSubmit={() =>
         cancel.mutate(
-          { reason: reason.trim() },
+          { reason: reason.trim(), ...approval.body },
           {
             onSuccess: () => {
               toast('Vente annulée')
@@ -40,15 +42,18 @@ export function CancelDialog({ ticket, onClose }: DialogProps) {
         {onCard > 0 && ` ${formatHtg(onCard)} retournent seuls sur la carte du client.`}
         {byHand > 0 && ` Si le client a déjà payé ${formatHtg(byHand)}, rendez-lui l’argent vous-même.`}
       </p>
-      <Field label="Motif">
-        <input
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          maxLength={200}
-          placeholder="Exemple : erreur de saisie"
-          className={fieldClass}
-        />
-      </Field>
+      <div className="grid gap-5">
+        <Field label="Motif">
+          <input
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={200}
+            placeholder="Exemple : erreur de saisie"
+            className={fieldClass}
+          />
+        </Field>
+        {approval.field}
+      </div>
     </Modal>
   )
 }
@@ -60,6 +65,7 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
   // One id per opened window: sending again after a lost answer never pays the customer twice.
   const [clientId] = useState(() => crypto.randomUUID())
   const refund = useRefundTicket(ticket.id)
+  const approval = useRight('refund')
 
   // For what a store card did not pay. The API cannot pay back mobile money yet, so it is not offered.
   const methods = usePaymentMethods().data?.paymentMethods.filter((m) => m.kind !== 'mobile' && m.kind !== 'store_card') ?? []
@@ -79,13 +85,18 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
     <Modal
       title="Rembourser"
       confirm={valid && total > 0 ? `Rembourser ${formatHtg(total)}` : 'Rembourser'}
-      ready={valid && items.length > 0 && method !== undefined}
+      ready={valid && items.length > 0 && method !== undefined && approval.ready}
       pending={refund.isPending}
       error={refund.error}
       onSubmit={() =>
         method &&
         refund.mutate(
-          { clientId, methodId: method.id, items: items.map(({ line, quantity }) => ({ productId: line.productId, lineId: line.lineId, quantity })) },
+          {
+            clientId,
+            methodId: method.id,
+            ...approval.body,
+            items: items.map(({ line, quantity }) => ({ productId: line.productId, lineId: line.lineId, quantity })),
+          },
           {
             onSuccess: (done) => {
               toast('Remboursement enregistré')
@@ -142,6 +153,7 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
       {askMethod && method?.kind === 'cash' && (
         <p className="mt-2 text-muted text-sm">En espèces, le montant est arrondi aux pièces en circulation.</p>
       )}
+      {approval.field && <div className="mt-5">{approval.field}</div>}
     </Modal>
   )
 }

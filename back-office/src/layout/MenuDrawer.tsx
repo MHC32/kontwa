@@ -8,15 +8,14 @@ import { toggleTheme, useLook } from '../lib/look'
 import { useCardRules } from '../settings/settings'
 import { Awning } from '../ui/Awning'
 import { StoreLogo } from '../ui/pictures'
-import { NAV } from './nav'
+import { navFor } from './nav'
 
 const tile = 'flex min-h-[104px] flex-col justify-between rounded-[20px] p-4 font-bold font-display text-lg'
 const TONES = ['bg-wall text-on-wall', 'bg-tint text-on-tint']
 const foot = 'flex min-h-[50px] flex-1 items-center justify-center gap-2.5 rounded-[14px] border-[1.5px] border-border font-semibold'
 
 const isCards = (to: string) => to === '/cartes'
-const OTHERS = NAV.filter(({ to }) => to !== '/' && to !== '/tickets' && to !== '/articles' && !isCards(to))
-const CARDS = NAV.find(({ to }) => isCards(to))
+const inBar = (to: string) => to === '/' || to === '/tickets' || to === '/articles'
 
 /** What the phone's bar has no room for, under the awning of the shop. */
 export function MenuDrawer({ me, onSignOut, onClose }: { me: Me; onSignOut: () => void; onClose: () => void }) {
@@ -24,6 +23,9 @@ export function MenuDrawer({ me, onSignOut, onClose }: { me: Me; onSignOut: () =
   useEffect(() => ref.current?.showModal(), [])
   const dark = useLook().theme === 'dark'
   const ThemeIcon = dark ? Sun : Moon
+  const pages = navFor(me)
+  const others = pages.filter(({ to }) => !inBar(to) && !isCards(to))
+  const cards = pages.find(({ to }) => isCards(to))
   const design = designOf(useCardRules().data?.design ?? DEFAULT_DESIGN)
   return (
     <dialog
@@ -45,21 +47,21 @@ export function MenuDrawer({ me, onSignOut, onClose }: { me: Me; onSignOut: () =
         </button>
       </div>
       <nav aria-label="Autres pages" className="grid grid-cols-[1.25fr_1fr] gap-3 px-5">
-        {CARDS && (
+        {cards && (
           // The shop's own card, as its customers know it
           <NavLink
-            to={CARDS.to}
+            to={cards.to}
             onClick={onClose}
             style={{ backgroundColor: design.background, color: design.ink, backgroundImage: `url("${design.art}")` }}
             className={`${tile} row-span-2 bg-[length:auto_100%] bg-right bg-no-repeat`}
           >
-            <CARDS.icon className="size-6" aria-hidden="true" />
+            <cards.icon className="size-6" aria-hidden="true" />
             <span style={{ backgroundColor: design.background }} className="-mb-1 -ml-1.5 self-start rounded-lg px-1.5 py-0.5">
-              {CARDS.label}
+              {cards.label}
             </span>
           </NavLink>
         )}
-        {OTHERS.map(({ to, label, icon: Icon }, i) => (
+        {others.map(({ to, label, icon: Icon }, i) => (
           <NavLink key={to} to={to} onClick={onClose} className={`${tile} ${TONES[i % TONES.length]}`}>
             <Icon className="size-6" aria-hidden="true" />
             {label}

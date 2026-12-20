@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
+import { EVERY_RIGHT } from '../auth/rights'
 import { roundCash } from '../lib/format'
 import { NO_TEXTS } from '../receipt/paper'
 import { SettingsPage } from './SettingsPage'
@@ -34,8 +35,9 @@ function setup(change: () => Response = () => reply({})) {
         devices: [{ id: 8, name: 'Comptoir', createdAt: '2026-12-01T12:00:00Z', lastSeenAt: null, blocked: false, installedBy: 'Moi' }],
       })
     if (url === '/api/taxes') return reply({ taxes: TAXES })
+    if (url === '/api/settings/rights') return reply({ seller: ['cash'], manager: EVERY_RIGHT })
     if (url === '/api/settings/shifts') return reply({ required: false })
-    return reply({ id: 1, fullName: 'Moi', role: 'owner', email: null, store, stores: [store] })
+    return reply({ id: 1, fullName: 'Moi', role: 'owner', rights: EVERY_RIGHT, email: null, store, stores: [store] })
   })
   vi.stubGlobal('fetch', fetchMock)
   render(
@@ -173,4 +175,15 @@ it('adds a tax, saying what the customer will pay', async () => {
   await user.click(dialog.getByRole('button', { name: 'Enregistrer' }))
   const body = { name: 'Service', rate: 500, included: false, byDefault: true, storeIds: [1], everyItem: true }
   expect(changes()).toEqual([{ call: 'POST /api/taxes', body }])
+})
+
+it('lets sellers refund on their own, and never offers them the back-office', async () => {
+  const { user, changes } = setup()
+  const box = await screen.findByRole('checkbox', { name: 'Vendeurs : rembourser un client' })
+  expect(box).not.toBeChecked()
+  expect(screen.queryByRole('checkbox', { name: /^Vendeurs : changer les réglages/ })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Enregistrer les droits' })).toBeDisabled()
+  await user.click(box)
+  await user.click(screen.getByRole('button', { name: 'Enregistrer les droits' }))
+  expect(changes()).toEqual([{ call: 'PUT /api/settings/rights', body: { seller: ['cash', 'refund'], manager: EVERY_RIGHT } }])
 })

@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
-import { authOf, requireRole } from '../auth.js'
+import { authOf, requireRight, requireRole } from '../auth.js'
 import { averageCostCents, spreadCosts } from '../cost.js'
 import { cell, money, sendCsv } from '../csv.js'
 import { pool, withTransaction } from '../db/pool.js'
@@ -42,7 +42,7 @@ purchasesRouter.get('/suppliers', requireRole('manager'), async (_req, res) => {
   res.json({ suppliers: rows })
 })
 
-purchasesRouter.post('/suppliers', requireRole('manager'), async (req, res) => {
+purchasesRouter.post('/suppliers', requireRight('stock'), async (req, res) => {
   const { businessId } = authOf(res.locals)
   const { name, phone, note } = supplierBody.parse(req.body)
   const { rows } = await pool
@@ -51,7 +51,7 @@ purchasesRouter.post('/suppliers', requireRole('manager'), async (req, res) => {
   res.status(201).json(rows[0])
 })
 
-purchasesRouter.put('/suppliers/:id', requireRole('manager'), async (req, res) => {
+purchasesRouter.put('/suppliers/:id', requireRight('stock'), async (req, res) => {
   const { businessId } = authOf(res.locals)
   const { name, phone, note } = supplierBody.parse(req.body)
   const { rowCount } = await pool
@@ -68,7 +68,7 @@ purchasesRouter.put('/suppliers/:id', requireRole('manager'), async (req, res) =
 })
 
 // Never deleted: past orders name them.
-purchasesRouter.put('/suppliers/:id/archived', requireRole('manager'), async (req, res) => {
+purchasesRouter.put('/suppliers/:id/archived', requireRight('stock'), async (req, res) => {
   const { businessId } = authOf(res.locals)
   const { archived } = z.object({ archived: z.boolean() }).parse(req.body)
   const { rowCount } = await pool.query(
@@ -213,7 +213,7 @@ async function writeLines(db: pg.PoolClient, me: { businessId: number; storeId: 
   }
 }
 
-purchasesRouter.post('/purchase-orders', requireRole('manager'), async (req, res) => {
+purchasesRouter.post('/purchase-orders', requireRight('stock'), async (req, res) => {
   const me = authOf(res.locals)
   const body = orderBody.parse(req.body)
   const orderId = await withTransaction(async (db) => {
@@ -246,7 +246,7 @@ async function lockOrder(db: pg.PoolClient, orderId: number, storeId: number, al
 }
 
 // Only a draft changes: once the supplier has it, both sides must be reading the same order.
-purchasesRouter.put('/purchase-orders/:id', requireRole('manager'), async (req, res) => {
+purchasesRouter.put('/purchase-orders/:id', requireRight('stock'), async (req, res) => {
   const me = authOf(res.locals)
   const orderId = id.parse(req.params.id)
   const body = orderBody.parse(req.body)
@@ -264,7 +264,7 @@ purchasesRouter.put('/purchase-orders/:id', requireRole('manager'), async (req, 
   res.json({ id: orderId })
 })
 
-purchasesRouter.post('/purchase-orders/:id/order', requireRole('manager'), async (req, res) => {
+purchasesRouter.post('/purchase-orders/:id/order', requireRight('stock'), async (req, res) => {
   const { storeId } = authOf(res.locals)
   const orderId = id.parse(req.params.id)
   await withTransaction(async (db) => {
@@ -284,7 +284,7 @@ const receiptBody = z.object({
 })
 
 // A delivery: the stock goes up, the cost of each item becomes the average, and the order closes once everything is there.
-purchasesRouter.post('/purchase-orders/:id/receive', requireRole('manager'), async (req, res) => {
+purchasesRouter.post('/purchase-orders/:id/receive', requireRight('stock'), async (req, res) => {
   const { businessId, storeId, employeeId } = authOf(res.locals)
   const orderId = id.parse(req.params.id)
   const { clientId, items, costs } = receiptBody.parse(req.body)
@@ -354,7 +354,7 @@ purchasesRouter.post('/purchase-orders/:id/receive', requireRole('manager'), asy
 })
 
 // The rest will never come: what arrived stays, nothing more is expected.
-purchasesRouter.post('/purchase-orders/:id/close', requireRole('manager'), async (req, res) => {
+purchasesRouter.post('/purchase-orders/:id/close', requireRight('stock'), async (req, res) => {
   const { storeId } = authOf(res.locals)
   const orderId = id.parse(req.params.id)
   await withTransaction(async (db) => {

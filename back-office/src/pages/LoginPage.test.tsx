@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
+import { EVERY_RIGHT } from '../auth/rights'
 import { rememberStore } from '../lib/known-store'
 import { routes } from '../routes'
 
@@ -15,6 +16,7 @@ const OWNER = {
   id: 2,
   fullName: 'Patronne Démo',
   role: 'owner',
+  rights: EVERY_RIGHT,
   email: 'patron@kontwa.app',
   store: { id: 1, name: 'Boutique Démo', address: null, logoId: null },
   stores: [],

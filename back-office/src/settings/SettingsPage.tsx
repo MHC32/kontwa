@@ -22,6 +22,7 @@ import { Discounts, ShiftRule } from './Discounts'
 import { MethodDialog, NewMethodDialog, RULES } from './MethodDialogs'
 import { type StoreMethod, type Tax, useReceipt, useSaveReceipt, useSaveStore, useStoreMethods, useTaxes, useUpdateMethod } from './settings'
 import { Taxes } from './Taxes'
+import { TeamRights } from './TeamRights'
 
 const KIND_LABEL: Record<StoreMethod['kind'], string> = {
   cash: 'Espèces',
@@ -142,6 +143,10 @@ function Settings({ store, saved }: { store: Store; saved: PaperTexts }) {
 
       <Setting title="Caisses installées" help="Les téléphones et tablettes qui vendent pour ce magasin.">
         <Devices />
+      </Setting>
+
+      <Setting title="Droits de l’équipe" help="Ce que chacun peut faire seul. Le propriétaire peut toujours tout faire.">
+        <TeamRights />
       </Setting>
 
       <Setting title="Tiroir-caisse" help="Compter l’argent au début et à la fin.">

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { Router } from 'express'
 import { z } from 'zod'
-import { authOf, hashToken, requireRole } from '../auth.js'
+import { authOf, hashToken, requireRight, requireRole } from '../auth.js'
 import { pool } from '../db/pool.js'
 import { HttpError } from '../http.js'
 import { MY_STORES } from './stores.js'
@@ -12,7 +12,7 @@ const name = z.string().trim().min(1).max(40)
 const id = z.coerce.number().int().positive()
 
 /** Installs a till. Its token is given once, here; the device keeps it and shows it with every PIN. */
-devicesRouter.post('/devices', requireRole('manager'), async (req, res) => {
+devicesRouter.post('/devices', requireRight('settings'), async (req, res) => {
   const me = authOf(res.locals)
   const body = z.object({ storeId: id, name }).parse(req.body)
   const token = randomBytes(32).toString('base64url')
@@ -34,7 +34,7 @@ devicesRouter.get('/devices', requireRole('manager'), async (_req, res) => {
 })
 
 // Blocking works at the very next request, even in the middle of a shift (see requireAuth).
-devicesRouter.put('/devices/:id', requireRole('manager'), async (req, res) => {
+devicesRouter.put('/devices/:id', requireRight('settings'), async (req, res) => {
   const body = z.object({ name, blocked: z.boolean() }).parse(req.body)
   const { rowCount } = await pool.query(
     'UPDATE devices SET name = $3, blocked_at = CASE WHEN $4 THEN coalesce(blocked_at, now()) END WHERE id = $1 AND store_id = $2',

@@ -1,5 +1,6 @@
 import { Trash2, UserRound, X } from 'lucide-react'
 import { useState } from 'react'
+import { useRight } from '../auth/rights'
 import { formatAmount, formatHtg, formatQuantity, lineTotalCents } from '../lib/format'
 import { formatRate } from '../receipt/paper'
 import { discountValue } from '../settings/Discounts'
@@ -9,14 +10,14 @@ import { Button, linkClass } from '../ui/Button'
 import { Filter } from '../ui/fields'
 import { Stepper } from '../ui/Stepper'
 import { BuyerSheet } from './BuyerSheet'
-import type { Seller } from './device'
 import { type Basket, EMPTY, lineKey, linePrice, totals } from './till'
 
-type PanelProps = { basket: Basket; seller: Seller; blocked: boolean; onChange: (basket: Basket) => void; onPay: () => void }
+type PanelProps = { basket: Basket; blocked: boolean; onChange: (basket: Basket) => void; onPay: () => void }
 
-export function BasketPanel({ basket, seller, blocked, onChange, onPay }: PanelProps) {
+export function BasketPanel({ basket, blocked, onChange, onPay }: PanelProps) {
   const [choosing, setChoosing] = useState(false)
-  const discounts = useTillDiscounts().data?.discounts.filter((d) => !d.restricted || seller.role !== 'seller') ?? []
+  const discounts = useTillDiscounts().data?.discounts ?? []
+  const { asksPin } = useRight('discount')
   const { lines, discount, buyer } = basket
   const { gross, off, added, total } = totals(basket)
   const setQuantity = (key: string, quantity: number) =>
@@ -107,6 +108,7 @@ export function BasketPanel({ basket, seller, blocked, onChange, onPay }: PanelP
             {discounts.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}, {discountValue(d)}
+                {d.restricted && asksPin && ' (avec un responsable)'}
               </option>
             ))}
           </Filter>

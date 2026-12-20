@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useLocation } from 'react-router'
+import { useRight } from '../auth/rights'
 import { useMe } from '../auth/session'
 import { formatDateTime, formatWhole } from '../lib/format'
 import { imageUrl } from '../lib/image'
@@ -7,20 +7,20 @@ import { GiveReceipt, PaperReceipt } from '../receipt/PaperReceipt'
 import { NO_TEXTS, readPaper } from '../receipt/paper'
 import { ReceiptPrinter } from '../receipt/Receipt'
 import { useReceipt } from '../settings/settings'
-import { Button, buttonClass } from '../ui/Button'
+import { Button, linkClass } from '../ui/Button'
 import { Alert, Loading } from '../ui/messages'
 import { CancelDialog, RefundDialog } from './dialogs'
 import { type Ticket, typeOf, useTicket } from './tickets'
 
 /** A ticket as the customer got it, and what can still be done with it. */
-export function TicketReceipt({ id, onRefunded }: { id: string; onRefunded: (refundId: number) => void }) {
+export function TicketReceipt({ id, onOpen }: { id: string; onOpen: (ticketId: number) => void }) {
   const ticket = useTicket(id)
   if (ticket.isPending) return <Loading className="px-4 pt-12 text-center">Impression du reçu…</Loading>
   if (ticket.isError) return <Alert className="mx-4 mt-12">{ticket.error.message}</Alert>
   return (
     <>
       <Paper key={`paper-${id}`} ticket={ticket.data} />
-      <Actions key={`actions-${id}`} ticket={ticket.data} onRefunded={onRefunded} />
+      <Actions key={`actions-${id}`} ticket={ticket.data} onOpen={onOpen} />
     </>
   )
 }
@@ -52,33 +52,35 @@ function Paper({ ticket: t }: { ticket: Ticket }) {
 
 const note = 'rounded-[10px] px-4 py-3 font-semibold'
 
-function Actions({ ticket: t, onRefunded }: { ticket: Ticket; onRefunded: (refundId: number) => void }) {
+function Actions({ ticket: t, onOpen }: { ticket: Ticket; onOpen: (ticketId: number) => void }) {
   const [dialog, setDialog] = useState<'cancel' | 'refund' | null>(null)
-  const { search } = useLocation()
+  const sale = t.refundOf
   const close = () => setDialog(null)
   // The same rules as the API, so a button that would be refused is not offered.
-  const canCancel = typeOf(t) === 'sale' && t.refunds.length === 0
-  const canRefund = t.items.some((item) => item.refundable > 0)
+  const canCancel = useRight('cancel').offered && typeOf(t) === 'sale' && t.refunds.length === 0
+  const canRefund = useRight('refund').offered && t.items.some((item) => item.refundable > 0)
 
   return (
     <div className="flex flex-col gap-3 px-4">
       {t.status === 'cancelled' && t.cancelledAt && (
         <p className={`${note} bg-danger-soft text-danger`}>
-          Vente annulée le {formatDateTime(t.cancelledAt)} par {t.cancelledByName}. Motif : {t.cancelReason}
+          Vente annulée le {formatDateTime(t.cancelledAt)} par {t.cancelledByName}
+          {t.cancelApprovedByName && `, avec l’accord de ${t.cancelApprovedByName}`}. Motif : {t.cancelReason}
         </p>
       )}
-      {t.refundOf && (
-        <Link to={{ pathname: `/tickets/${t.refundOf.id}`, search }} replace className={buttonClass('line')}>
-          Voir la vente d’origine
-        </Link>
+      {t.approvedByName && (
+        <p className={`${note} bg-border`}>
+          {t.kind === 'refund' ? 'Remboursement autorisé' : 'Remise autorisée'} par {t.approvedByName}.
+        </p>
       )}
+      {sale && <Button onClick={() => onOpen(sale.id)}>Voir la vente d’origine</Button>}
       {t.refunds.length > 0 && (
         <div className={`${note} bg-warning-soft text-warning`}>
           <p>{formatWhole(t.refunds.reduce((sum, r) => sum + r.totalCents, 0))} HTG déjà remboursés.</p>
           {t.refunds.map((r) => (
-            <Link key={r.id} to={{ pathname: `/tickets/${r.id}`, search }} replace className="block underline underline-offset-3">
+            <button key={r.id} type="button" onClick={() => onOpen(r.id)} className={`block ${linkClass} text-inherit!`}>
               Voir {r.code}
-            </Link>
+            </button>
           ))}
         </div>
       )}
@@ -95,7 +97,7 @@ function Actions({ ticket: t, onRefunded }: { ticket: Ticket; onRefunded: (refun
         )}
       </div>
       {dialog === 'cancel' && <CancelDialog ticket={t} onClose={close} />}
-      {dialog === 'refund' && <RefundDialog ticket={t} onClose={close} onRefunded={onRefunded} />}
+      {dialog === 'refund' && <RefundDialog ticket={t} onClose={close} onRefunded={onOpen} />}
     </div>
   )
 }

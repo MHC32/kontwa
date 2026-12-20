@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { Right, TillRight } from '../auth/rights'
 import type { DesignId } from '../cards/designs'
 import type { CardRule } from '../customers/customers'
 import { api } from '../lib/api'
@@ -81,6 +82,10 @@ export type Device = { id: number; name: string; createdAt: string; lastSeenAt: 
 export const useDevices = () => useQuery({ queryKey: ['devices'], queryFn: () => api<{ devices: Device[] }>('/devices') })
 export const useSaveDevice = (id: number) =>
   useSettingsChange('devices', (body: Pick<Device, 'name' | 'blocked'>) => api(`/devices/${id}`, { method: 'PUT', body }))
+
+export type ChosenRights = { seller: TillRight[]; manager: Right[] }
+export const useRights = () => useQuery({ queryKey: ['rights'], queryFn: () => api<ChosenRights>('/settings/rights') })
+export const useSaveRights = () => useSettingsChange('rights', (body: ChosenRights) => api('/settings/rights', { method: 'PUT', body }))
 
 export const useShiftRule = () => useQuery({ queryKey: ['shift-rule'], queryFn: () => api<{ required: boolean }>('/settings/shifts') })
 export const useSaveShiftRule = () =>

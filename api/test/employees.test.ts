@@ -137,7 +137,7 @@ describe('creating and editing', () => {
   it('a seller needs a name and a PIN only', async () => {
     const { id } = (await create({ pin: '4321' })).body
     const res = await atTill('4321')
-    expect(res.body.employee).toEqual({ id, fullName: 'Rose Essai', role: 'seller' })
+    expect(res.body.employee).toEqual({ id, fullName: 'Rose Essai', role: 'seller', rights: ['cash'] })
   })
 
   it('a manager needs a contact and a password', async () => {

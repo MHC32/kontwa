@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { expect, it, vi } from 'vitest'
+import { EVERY_RIGHT } from '../auth/rights'
 import { routes } from '../routes'
 import { type Order, whatsappLink } from './purchases'
 
@@ -36,7 +37,7 @@ function setup(path: string, onChange: () => Response = () => reply({ id: 7 })) 
       changes.push({ call: `${init.method} ${path}`, body: init.body ? JSON.parse(String(init.body)) : {} })
       return onChange()
     }
-    if (path === '/me') return reply({ id: 2, fullName: 'Rose', role: 'owner', email: null, store: HERE, stores: [HERE] })
+    if (path === '/me') return reply({ id: 2, fullName: 'Rose', role: 'owner', rights: EVERY_RIGHT, email: null, store: HERE, stores: [HERE] })
     if (path === '/suppliers')
       return reply({
         suppliers: [{ id: 1, name: 'Dépôt Lakay', phone: null, note: null, archived: false, openCount: 1, boughtCents: 0, lastDeliveryAt: null }],

@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { authOf, requireRole } from '../auth.js'
+import { authOf, requireRight } from '../auth.js'
 import { pool } from '../db/pool.js'
 import { DAY_MS, dayMs, periodDays, TIMEZONE } from '../period.js'
 import { LOW_STOCK } from './catalog.js'
@@ -73,7 +73,7 @@ async function totals(shops: number[], employeeId: number | null, from: string, 
 }
 
 // The owner's dashboard: one call, every figure for the period and the one before it. What to order stays the shop's, whoever sells.
-reportsRouter.get('/reports/summary', requireRole('manager'), async (req, res) => {
+reportsRouter.get('/reports/summary', requireRight('reports'), async (req, res) => {
   const { from, to, store, employeeId = null } = summaryQuery.parse(req.query)
   const days = periodDays(from, to)
   const shops = await storeIds(authOf(res.locals), store)
@@ -136,7 +136,7 @@ reportsRouter.get('/reports/summary', requireRole('manager'), async (req, res) =
 })
 
 // Who sold what. Same rule as the seller's own report: a refund counts against the person who made the sale.
-reportsRouter.get('/reports/employees', requireRole('manager'), async (req, res) => {
+reportsRouter.get('/reports/employees', requireRight('reports'), async (req, res) => {
   const { storeId } = authOf(res.locals)
   const { from, to } = periodQuery.parse(req.query)
   periodDays(from, to)

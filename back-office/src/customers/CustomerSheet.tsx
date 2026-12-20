@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
+import { useHasRight } from '../auth/rights'
 import { useMe } from '../auth/session'
 import { NewCardSheet } from '../cards/CardSheet'
 import { PlasticCard } from '../cards/PlasticCard'
@@ -57,6 +58,7 @@ export function CustomerForm({ customer, onClose, onSaved }: FormProps) {
 export function CustomerSheet({ id, onClose }: { id: string; onClose: () => void }) {
   const customer = useCustomer(id)
   const [step, setStep] = useState<'edit' | 'card' | null>(null)
+  const mayChange = useHasRight('customers')
   const back = () => setStep(null)
   const c = customer.data
   if (!c) {
@@ -92,7 +94,7 @@ export function CustomerSheet({ id, onClose }: { id: string; onClose: () => void
             )}
             {c.note && <span className="block text-muted">{c.note}</span>}
           </p>
-          <Button onClick={() => setStep('edit')}>Modifier</Button>
+          {mayChange && <Button onClick={() => setStep('edit')}>Modifier</Button>}
         </div>
         <p>
           <strong className="block font-display text-[2rem] tabular-nums leading-tight">{formatHtg(c.spentCents)}</strong>
@@ -107,7 +109,7 @@ export function CustomerSheet({ id, onClose }: { id: string; onClose: () => void
             </span>
           </Link>
         ) : (
-          <TowardsCard progress={c.progress} onGive={() => setStep('card')} />
+          <TowardsCard progress={c.progress} onGive={mayChange ? () => setStep('card') : undefined} />
         )}
         <Purchases tickets={c.tickets} />
       </div>
@@ -115,7 +117,7 @@ export function CustomerSheet({ id, onClose }: { id: string; onClose: () => void
   )
 }
 
-function TowardsCard({ progress: p, onGive }: { progress: Progress; onGive: () => void }) {
+function TowardsCard({ progress: p, onGive }: { progress: Progress; onGive: (() => void) | undefined }) {
   return (
     <section>
       <h3 className="font-bold font-display text-xl">Sa carte</h3>
@@ -135,9 +137,11 @@ function TowardsCard({ progress: p, onGive }: { progress: Progress; onGive: () =
           </p>
         </div>
       )}
-      <Button variant={p.earned ? 'main' : 'line'} onClick={onGive} className="mt-4">
-        {p.earned ? 'Donner une carte' : 'Offrir une carte quand même'}
-      </Button>
+      {onGive && (
+        <Button variant={p.earned ? 'main' : 'line'} onClick={onGive} className="mt-4">
+          {p.earned ? 'Donner une carte' : 'Offrir une carte quand même'}
+        </Button>
+      )}
     </section>
   )
 }

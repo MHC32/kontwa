@@ -6,6 +6,7 @@ import { Button } from '../ui/Button'
 import { Alert, Loading } from '../ui/messages'
 import { Sheet } from '../ui/Sheet'
 import type { Seller } from './device'
+import { MyHours } from './MyHours'
 
 /** The seller's own drawer: opened with a float, counted at the end. */
 export function Drawer({ seller, onClose }: { seller: Seller; onClose: () => void }) {
@@ -18,6 +19,7 @@ export function Drawer({ seller, onClose }: { seller: Seller; onClose: () => voi
   return (
     <Sheet title="Ma caisse" onClose={onClose}>
       <div className="flex flex-col gap-5 px-7 py-6">
+        <MyHours />
         {mine.error && <Alert>{mine.error.message}</Alert>}
         {mine.isPending && <Loading>Chargement…</Loading>}
         {mine.data && !shift && (

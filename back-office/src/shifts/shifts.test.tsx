@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { expect, it, vi } from 'vitest'
+import { EVERY_RIGHT } from '../auth/rights'
 import { refundLineCents } from '../lib/format'
 import { routes } from '../routes'
 
@@ -33,7 +34,7 @@ function setup() {
       sent.push({ url, body: JSON.parse(String(init.body)) })
       return reply({ ...OPEN, closedAt: '2026-12-19T20:00:00Z', countedCents: 170_000, gapCents: -5_000 })
     }
-    if (url === '/api/me') return reply({ id: 2, fullName: 'Rose', role: 'owner', email: null, store: SHOP, stores: [SHOP] })
+    if (url === '/api/me') return reply({ id: 2, fullName: 'Rose', role: 'owner', rights: EVERY_RIGHT, email: null, store: SHOP, stores: [SHOP] })
     if (url === '/api/employees') return reply({ employees: [] })
     if (url === '/api/shifts/current') return reply({ required: false, shift: null })
     if (url.startsWith('/api/store/shifts')) return reply({ shifts: [OPEN], total: 1 })

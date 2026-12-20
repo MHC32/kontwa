@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
-import { authOf, requireRole } from '../auth.js'
+import { authOf, requireRight, requireRole } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 
@@ -55,7 +55,7 @@ async function setShops(db: pg.PoolClient, businessId: number, discountId: numbe
 
 const values = (d: Discount) => [d.name, d.kind, d.value, d.restricted]
 
-discountsRouter.post('/discounts', requireRole('manager'), async (req, res) => {
+discountsRouter.post('/discounts', requireRight('settings'), async (req, res) => {
   const { businessId } = authOf(res.locals)
   const d = body.parse(req.body)
   const created = await withTransaction(async (db) => {
@@ -70,7 +70,7 @@ discountsRouter.post('/discounts', requireRole('manager'), async (req, res) => {
 })
 
 // Old tickets keep their own copy of the name and the amount.
-discountsRouter.put('/discounts/:id', requireRole('manager'), async (req, res) => {
+discountsRouter.put('/discounts/:id', requireRight('settings'), async (req, res) => {
   const { businessId } = authOf(res.locals)
   const id = idOf(req.params)
   const d = body.parse(req.body)
@@ -87,7 +87,7 @@ discountsRouter.put('/discounts/:id', requireRole('manager'), async (req, res) =
   res.json(saved)
 })
 
-discountsRouter.delete('/discounts/:id', requireRole('manager'), async (req, res) => {
+discountsRouter.delete('/discounts/:id', requireRight('settings'), async (req, res) => {
   const { rowCount } = await pool.query('UPDATE discounts SET archived_at = now() WHERE id = $1 AND business_id = $2 AND archived_at IS NULL', [
     idOf(req.params),
     authOf(res.locals).businessId,

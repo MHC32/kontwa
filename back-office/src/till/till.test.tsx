@@ -147,7 +147,7 @@ it('sells in cash and says first what to give back', async () => {
   await user.click(await screen.findByRole('button', { name: /Riz 5 lb/ }))
   await user.click(await screen.findByRole('button', { name: /1 article/ }))
   expect(await screen.findByRole('option', { name: /Bon client/ })).toBeInTheDocument()
-  expect(screen.queryByRole('option', { name: /Geste du patron/ })).not.toBeInTheDocument() // not for a seller
+  expect(screen.getByRole('option', { name: /Geste du patron.*avec un responsable/ })).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Encaisser' }))
   await user.click(await screen.findByRole('button', { name: 'Espèces' }))
   await user.type(screen.getByLabelText(/Autre montant/), '1000')
@@ -273,4 +273,53 @@ it('adds the taxes like the API: after the discount, on the price without the ta
   expect(totals(basket)).toMatchObject({ added: [{ name: 'Service', cents: 1_000 }], total: 23_000 })
   const half = { id: 1, name: 'Moitié', kind: 'percent', value: 5_000, restricted: false } as const
   expect(totals({ ...basket, discount: half })).toMatchObject({ off: 11_000, added: [{ cents: 500 }], total: 11_500 })
+})
+
+const SELLER = { id: 5, fullName: 'Jean Démo', role: 'seller', rights: ['cash'], store: { id: 4, name: 'Boutik' }, stores: [] }
+
+it('asks a manager’s PIN for a reserved discount before the customer pays', async () => {
+  const { sent, sales, user } = setup((path, body) => {
+    if (path === '/me') return reply(SELLER)
+    if (path === '/approvals') return body.pin === '1111' ? reply({ approvedByName: 'Rose' }) : refusal(422, 'invalid_pin')
+    return undefined
+  })
+  await user.click(await screen.findByRole('button', { name: /^Riz 5 lb/ }))
+  await user.click(await screen.findByRole('button', { name: /1 article/ }))
+  await user.selectOptions(
+    await screen.findByLabelText(/Remise/),
+    await screen.findByRole('option', { name: /Geste du patron.*avec un responsable/ }),
+  )
+  await user.click(screen.getByRole('button', { name: 'Encaisser' }))
+  const pin = await screen.findByLabelText(/PIN d’un responsable/)
+  expect(screen.queryByRole('button', { name: 'Espèces' })).not.toBeInTheDocument()
+  await user.type(pin, '9999')
+  await user.click(screen.getByRole('button', { name: 'Autoriser la remise' }))
+  expect(await screen.findByText('refus invalid_pin')).toBeInTheDocument()
+  await user.clear(pin)
+  await user.type(pin, '1111')
+  await user.click(screen.getByRole('button', { name: 'Autoriser la remise' }))
+  await user.click(await screen.findByRole('button', { name: 'Espèces' }))
+  await user.type(screen.getByLabelText(/Autre montant/), '1000')
+  await user.click(screen.getByRole('button', { name: 'Valider la vente' }))
+  await waitFor(() => expect(sales()).toHaveLength(1))
+  expect(sales()[0]?.body).toMatchObject({ discountId: 2, approverPin: '1111' })
+  expect(sent.filter((s) => s.path === '/approvals').map((s) => s.body)).toEqual([
+    { right: 'discount', pin: '9999' },
+    { right: 'discount', pin: '1111' },
+  ])
+})
+
+it('clocks in under one’s own PIN', async () => {
+  const at = '2026-12-19T12:00:00Z'
+  const { sent, user } = setup((path) => {
+    if (path === '/me') return reply(SELLER)
+    if (path === '/timecards/mine') return reply({ open: null, todayMinutes: 200 })
+    if (path === '/timecards/in') return reply({ open: { id: 1, inAt: at, storeName: 'Boutik' }, todayMinutes: 200 })
+    return undefined
+  })
+  await user.click(await screen.findByRole('button', { name: 'Ma caisse' }))
+  expect(await screen.findByText('3 h 20 aujourd’hui')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Pointer mon arrivée' }))
+  expect(await screen.findByRole('button', { name: 'Pointer mon départ' })).toBeInTheDocument()
+  expect(sent.map((s) => s.path)).toEqual(['/timecards/in'])
 })

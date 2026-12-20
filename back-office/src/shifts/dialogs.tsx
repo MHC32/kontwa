@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useRight } from '../auth/rights'
 import { AMOUNT } from '../catalog/inputs'
 import { formatHtg, parseDecimal } from '../lib/format'
 import { useSendOnce } from '../lib/send-once'
@@ -50,13 +51,14 @@ export function MoveDialog({ shift, onClose }: { shift: Pick<Shift, 'id'>; onClo
   const [text, setText] = useState('')
   const [reason, setReason] = useState('')
   const move = useMoveCash(shift.id)
+  const approval = useRight('cash')
   const once = useSendOnce()
   const cents = parseDecimal(text, 2)
   return (
     <Modal
       title="Argent sans vente"
       confirm="Enregistrer"
-      ready={!!cents && reason.trim() !== ''}
+      ready={!!cents && reason.trim() !== '' && approval.ready}
       pending={move.isPending}
       error={move.error}
       onClose={onClose}
@@ -64,7 +66,7 @@ export function MoveDialog({ shift, onClose }: { shift: Pick<Shift, 'id'>; onClo
         if (!cents) return
         const body = { amountCents: way === 'out' ? -cents : cents, reason: reason.trim() }
         move.mutate(
-          { clientId: once.idFor(body), ...body },
+          { clientId: once.idFor(body), ...body, ...approval.body },
           {
             onSuccess: () => {
               toast(way === 'out' ? 'Sortie enregistrée' : 'Entrée enregistrée')
@@ -93,6 +95,7 @@ export function MoveDialog({ shift, onClose }: { shift: Pick<Shift, 'id'>; onClo
         <Field label="Pourquoi ?">
           <input maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} className={fieldClass} />
         </Field>
+        {approval.field}
       </div>
     </Modal>
   )

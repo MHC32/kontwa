@@ -16,7 +16,7 @@ const productsQuery = z.object({
 export const storeRouter = Router()
 
 storeRouter.get('/me', async (_req, res) => {
-  const { businessId, employeeId, storeId, role } = authOf(res.locals)
+  const { businessId, employeeId, storeId, role, rights } = authOf(res.locals)
   const { rows } = await pool.query(
     `SELECT e.id, e.full_name AS "fullName", e.role, e.email, e.phone, e.address, e.status,
             e.commission_rate::float AS "commissionRate",
@@ -30,7 +30,7 @@ storeRouter.get('/me', async (_req, res) => {
     employeeId,
     role,
   ])
-  res.json({ ...rows[0], stores })
+  res.json({ ...rows[0], rights, stores })
 })
 
 storeRouter.get('/products', async (req, res) => {

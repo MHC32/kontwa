@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
-import { authOf, requireRole } from '../auth.js'
+import { authOf, requireRight } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 
@@ -68,7 +68,7 @@ async function writeOptions(db: pg.PoolClient, groupId: number, options: Option[
   }
 }
 
-modifiersRouter.post('/modifiers', requireRole('manager'), async (req, res) => {
+modifiersRouter.post('/modifiers', requireRight('items'), async (req, res) => {
   const { name, required, multiple, options } = body.parse(req.body)
   const id = await withTransaction(async (db) => {
     const { rows } = await db.query<{ id: number }>(
@@ -81,7 +81,7 @@ modifiersRouter.post('/modifiers', requireRole('manager'), async (req, res) => {
   res.status(201).json({ id })
 })
 
-modifiersRouter.put('/modifiers/:id', requireRole('manager'), async (req, res) => {
+modifiersRouter.put('/modifiers/:id', requireRight('items'), async (req, res) => {
   const id = idOf(req.params)
   const { name, required, multiple, options } = body.parse(req.body)
   await withTransaction(async (db) => {
@@ -99,7 +99,7 @@ modifiersRouter.put('/modifiers/:id', requireRole('manager'), async (req, res) =
 })
 
 // The receipts keep their own copy of what was chosen.
-modifiersRouter.delete('/modifiers/:id', requireRole('manager'), async (req, res) => {
+modifiersRouter.delete('/modifiers/:id', requireRight('items'), async (req, res) => {
   const { rowCount } = await pool.query('DELETE FROM modifier_groups WHERE id = $1 AND business_id = $2', [
     idOf(req.params),
     authOf(res.locals).businessId,

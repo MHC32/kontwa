@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { authOf, requireRole } from '../auth.js'
+import { authOf, requireRight, requireRole } from '../auth.js'
 import { cardProgress, createCustomer, customerConflict, customerName, customerPhone } from '../customers.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
@@ -82,7 +82,7 @@ storeCardsRouter.get('/store-cards/:id', requireRole('manager'), async (req, res
 })
 
 // The code is returned once, to be written on the chip; afterwards only its hash exists.
-storeCardsRouter.post('/store-cards', requireRole('manager'), async (req, res) => {
+storeCardsRouter.post('/store-cards', requireRight('customers'), async (req, res) => {
   const { businessId, employeeId } = authOf(res.locals)
   const { customerId, holderName, phone, design, offeredReason } = createBody.parse(req.body)
   const pin = parseNewPin(req.body)
@@ -111,7 +111,7 @@ storeCardsRouter.post('/store-cards', requireRole('manager'), async (req, res) =
   res.status(201).json({ ...card, token })
 })
 
-storeCardsRouter.post('/store-cards/:id/top-ups', requireRole('manager'), async (req, res) => {
+storeCardsRouter.post('/store-cards/:id/top-ups', requireRight('customers'), async (req, res) => {
   const { businessId, storeId, employeeId } = authOf(res.locals)
   const id = idOf(req.params)
   const { clientId, amountCents, methodId } = topUpBody.parse(req.body)
@@ -146,7 +146,7 @@ storeCardsRouter.post('/store-cards/:id/top-ups', requireRole('manager'), async 
 })
 
 // A wrong amount, or cash that never came. Once only, and only while the money is still on the card.
-storeCardsRouter.post('/store-cards/:id/top-ups/:topUpId/cancel', requireRole('manager'), async (req, res) => {
+storeCardsRouter.post('/store-cards/:id/top-ups/:topUpId/cancel', requireRight('customers'), async (req, res) => {
   const { businessId, storeId, employeeId } = authOf(res.locals)
   const id = idOf(req.params)
   const topUpId = z.coerce.number().int().positive().parse(req.params.topUpId)
@@ -189,14 +189,14 @@ const changeCard = (
     return (await db.query(`${SELECT_CARD} WHERE k.id = $1`, [id])).rows[0]
   })
 
-storeCardsRouter.post('/store-cards/:id/block', requireRole('manager'), async (req, res) => {
+storeCardsRouter.post('/store-cards/:id/block', requireRight('customers'), async (req, res) => {
   const { businessId, employeeId } = authOf(res.locals)
   const { reason } = reasonBody.parse(req.body)
   res.json(await changeCard(idOf(req.params), businessId, employeeId, 'blocked', reason, `status = 'blocked'`, []))
 })
 
 // Lost card, damaged chip or forgotten PIN: a new code and a new PIN for the same balance. The old chip stops working.
-storeCardsRouter.post('/store-cards/:id/replace', requireRole('manager'), async (req, res) => {
+storeCardsRouter.post('/store-cards/:id/replace', requireRight('customers'), async (req, res) => {
   const { businessId, employeeId } = authOf(res.locals)
   const { reason } = reasonBody.parse(req.body)
   const pin = parseNewPin(req.body)

@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { expect, it, vi } from 'vitest'
+import { EVERY_RIGHT } from '../auth/rights'
 import { routes } from '../routes'
 import { missing, type Progress } from './customers'
 
@@ -39,7 +40,7 @@ function setup(path: string) {
       sent.push({ call: `${init.method} ${url}`, body: JSON.parse(String(init.body)) })
       return reply({ id: 3 })
     }
-    if (url === '/api/me') return reply({ id: 2, fullName: 'Rose', role: 'owner', email: null, store: SHOP, stores: [SHOP] })
+    if (url === '/api/me') return reply({ id: 2, fullName: 'Rose', role: 'owner', rights: EVERY_RIGHT, email: null, store: SHOP, stores: [SHOP] })
     if (url.startsWith('/api/customers?')) return reply({ customers: [ROW], total: 1, counts: { all: 1, with: 0, without: 1, waiting: 1 } })
     if (url === '/api/customers/3') return reply(DETAIL)
     return reply({ design: 'soley', rule: 'purchases', pinFromCents: 0, pinlessMaxCents: 0 })

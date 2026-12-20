@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { type Auth, authOf, requireRole } from '../auth.js'
+import { type Auth, authOf, requireRight } from '../auth.js'
 import { cell, money, sendCsv } from '../csv.js'
 import { pool } from '../db/pool.js'
 import { HttpError } from '../http.js'
@@ -176,11 +176,11 @@ async function cutRows(by: keyof typeof CUTS, params: unknown[]) {
   }))
 }
 
-salesReportsRouter.get('/reports/sales', requireRole('manager'), async (req, res) => {
+salesReportsRouter.get('/reports/sales', requireRight('reports'), async (req, res) => {
   res.json(await salesReport(authOf(res.locals), reportQuery.parse(req.query)))
 })
 
-salesReportsRouter.get('/reports/sales.csv', requireRole('manager'), async (req, res) => {
+salesReportsRouter.get('/reports/sales.csv', requireRight('reports'), async (req, res) => {
   const q = reportQuery.parse(req.query)
   const { rows } = await salesReport(authOf(res.locals), q)
   const header = [TITLES[q.by], 'Ventes']

@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
-import { type Auth, authOf, requireRole } from '../auth.js'
+import { type Auth, authOf, requireRight } from '../auth.js'
 import { COST } from '../components.js'
 import { cell, money, parseCsv, sendCsv } from '../csv.js'
 import { pool, withTransaction } from '../db/pool.js'
@@ -30,7 +30,7 @@ type Column = keyof typeof COLUMNS
 const MAX_ROWS = 2000
 const NEW_CATEGORY = '#6b7280'
 
-catalogFilesRouter.get('/store/products/export', requireRole('manager'), async (_req, res) => {
+catalogFilesRouter.get('/store/products/export', requireRight('items'), async (_req, res) => {
   const { storeId } = authOf(res.locals)
   const { rows } = await pool.query(
     `SELECT p.id, p.name, c.name AS category, p.sku, p.barcode, p.sold_by, p.price_cents, ${COST} AS cost_cents, p.track_stock,
@@ -187,7 +187,7 @@ export function ean13(twelve: string): string {
 const barcodesBody = z.object({ productIds: z.array(z.number().int().positive()).min(1).max(500) })
 
 // Codes starting with 2 are kept by the standard for a shop's own use: they can never be those of a real brand.
-catalogFilesRouter.post('/store/products/barcodes', requireRole('manager'), async (req, res) => {
+catalogFilesRouter.post('/store/products/barcodes', requireRight('items'), async (req, res) => {
   const { businessId } = authOf(res.locals)
   const { productIds } = barcodesBody.parse(req.body)
   const products = await withTransaction(async (db) => {
@@ -212,7 +212,7 @@ const importBody = z.object({ csv: z.string().min(1).max(2_000_000), dryRun: z.b
  * Every line or none. A trial run does the real work and then takes it all back, so what it announces is what will happen.
  * The stock of an item already there is left alone: the file is old as soon as the till sells, a count is the way to correct it.
  */
-catalogFilesRouter.post('/store/products/import', requireRole('manager'), async (req, res) => {
+catalogFilesRouter.post('/store/products/import', requireRight('items'), async (req, res) => {
   const me = authOf(res.locals)
   const { csv, dryRun } = importBody.parse(req.body)
   const [header, ...lines] = parseCsv(csv)

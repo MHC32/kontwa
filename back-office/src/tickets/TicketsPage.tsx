@@ -60,7 +60,7 @@ export function TicketsPage() {
     <WithReceipt
       label="Reçu du ticket choisi"
       narrow="hidden"
-      receipt={wide && shown && <TicketReceipt id={shown} onRefunded={open} />}
+      receipt={wide && shown && <TicketReceipt id={shown} onOpen={open} />}
       header={
         <PageHeader
           title="Tickets"
@@ -161,7 +161,7 @@ export function TicketsPage() {
       {!wide && id && (
         <Sheet title="Reçu" wall onClose={() => open(null)}>
           <div className="px-4 pb-8">
-            <TicketReceipt id={id} onRefunded={open} />
+            <TicketReceipt id={id} onOpen={open} />
           </div>
         </Sheet>
       )}

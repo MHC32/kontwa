@@ -94,3 +94,6 @@ export const refundWithTaxes = (line: Parameters<typeof refundLineCents>[0] & { 
     },
     refundLineCents(line, quantity),
   )
+
+/** 200 → "3 h 20". */
+export const formatMinutes = (minutes: number) => `${wide(whole.format(Math.floor(minutes / 60)))} h ${String(minutes % 60).padStart(2, '0')}`

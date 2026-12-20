@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { TillRight } from '../auth/rights'
 import type { Option } from '../catalog/modifiers'
 import { api } from '../lib/api'
 import { lineTotalCents, type RoundingRule, roundCash, taxCents } from '../lib/format'
 import type { PaperTicket } from '../receipt/paper'
 import type { TillDiscount } from '../settings/settings'
+import type { TicketRow } from '../tickets/tickets'
 
 export type Product = {
   id: number
@@ -159,6 +161,7 @@ export type SaleBody = {
   items: ReturnType<typeof saleItems>
   discountId?: number
   customerId?: number
+  approverPin?: string
   payments: [Payment]
 }
 export function useSell() {
@@ -170,6 +173,25 @@ export function useSell() {
       queryClient.invalidateQueries({ queryKey: ['modifiers'] }) // refused because an extra changed: the next try shows the new one
       queryClient.invalidateQueries({ queryKey: ['shifts'] })
     },
+  })
+}
+
+/** Checks a manager's PIN before the customer pays. The sale sends it again: this alone allows nothing. */
+export const useApprove = () => useMutation({ mutationFn: (body: { right: TillRight; pin: string }) => api('/approvals', { method: 'POST', body }) })
+
+/** What this person sold: the only tickets a seller opens without the right to see the others'. */
+export type OwnTicket = Pick<TicketRow, 'id' | 'code' | 'kind' | 'status' | 'totalCents' | 'createdAt'>
+export const useOwnTickets = (enabled: boolean) =>
+  useQuery({ queryKey: ['till', 'tickets'], queryFn: () => api<{ tickets: OwnTicket[] }>('/tickets?limit=50'), enabled, staleTime: 0 })
+
+export type Clock = { open: { id: number; inAt: string; storeName: string } | null; todayMinutes: number }
+const CLOCK = ['till', 'clock']
+export const useClock = () => useQuery({ queryKey: CLOCK, queryFn: () => api<Clock>('/timecards/mine'), staleTime: 0 })
+export function usePunch() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (way: 'in' | 'out') => api<Clock>(`/timecards/${way}`, { method: 'POST' }),
+    onSuccess: (clock) => queryClient.setQueryData(CLOCK, clock),
   })
 }
 

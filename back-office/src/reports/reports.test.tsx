@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { expect, it, vi } from 'vitest'
+import { EVERY_RIGHT } from '../auth/rights'
 import { routes } from '../routes'
 
 const SHOPS = [1, 2].map((id) => ({ id, name: `Boutik ${id}`, address: null, logoId: null }))
@@ -16,7 +17,7 @@ const reply = (body: unknown) => new Response(JSON.stringify(body))
 function setup(path: string) {
   const asked: URLSearchParams[] = []
   vi.stubGlobal('fetch', async (url: string) => {
-    if (url === '/api/me') return reply({ id: 2, fullName: 'Rose', role: 'owner', email: null, store: SHOPS[0], stores: SHOPS })
+    if (url === '/api/me') return reply({ id: 2, fullName: 'Rose', role: 'owner', rights: EVERY_RIGHT, email: null, store: SHOPS[0], stores: SHOPS })
     if (url === '/api/employees') return reply({ employees: [{ id: 5, fullName: 'Jean', role: 'seller', status: 'active' }] })
     asked.push(new URL(url, 'http://x').searchParams)
     return reply({

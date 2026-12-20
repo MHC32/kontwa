@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import type pg from 'pg'
 import { z } from 'zod'
-import { type Auth, authOf, requireRole } from '../auth.js'
+import { type Auth, authOf, requireRight, requireRole } from '../auth.js'
 import { COST, componentsSchema, setComponents, startCost } from '../components.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
@@ -170,7 +170,7 @@ const shelfBody = z.object({
 })
 
 // What differs in one shop: its own price, its alert level, or not sold there at all.
-catalogRouter.put('/store/products/:id/stores/:storeId', requireRole('manager'), async (req, res) => {
+catalogRouter.put('/store/products/:id/stores/:storeId', requireRight('items'), async (req, res) => {
   const { businessId, employeeId, role } = authOf(res.locals)
   const body = shelfBody.parse(req.body)
   const { rowCount } = await pool.query(
@@ -241,7 +241,7 @@ export async function addItems(
   return ids
 }
 
-catalogRouter.post('/store/products', requireRole('manager'), async (req, res) => {
+catalogRouter.post('/store/products', requireRight('items'), async (req, res) => {
   const me = authOf(res.locals)
   const item = createBody.parse(req.body)
   await assertCategory(me.businessId, item.categoryId)
@@ -264,7 +264,7 @@ export async function assertNeverSold(db: pg.PoolClient, productIds: number[]) {
 }
 
 // The stock is not part of the edit: saving a form opened an hour ago would erase the sales made since.
-catalogRouter.put('/store/products/:id', requireRole('manager'), async (req, res) => {
+catalogRouter.put('/store/products/:id', requireRight('items'), async (req, res) => {
   const { businessId, storeId } = authOf(res.locals)
   const productId = id.parse(req.params.id)
   const item = updateBody.parse(req.body)
@@ -331,7 +331,7 @@ const stockBody = z
   })
   .refine((body) => body.reason === 'count' || body.quantity > 0, 'Quantity required')
 
-catalogRouter.post('/store/products/:id/stock', requireRole('manager'), async (req, res) => {
+catalogRouter.post('/store/products/:id/stock', requireRight('stock'), async (req, res) => {
   const { businessId, storeId, employeeId } = authOf(res.locals)
   const productId = id.parse(req.params.id)
   const { reason, quantity, note, clientId } = stockBody.parse(req.body)
@@ -353,7 +353,7 @@ catalogRouter.post('/store/products/:id/stock', requireRole('manager'), async (r
 })
 
 // Never deleted: old tickets point to the item. Archived, it leaves the till and the alerts.
-catalogRouter.put('/store/products/:id/archived', requireRole('manager'), async (req, res) => {
+catalogRouter.put('/store/products/:id/archived', requireRight('items'), async (req, res) => {
   const { businessId } = authOf(res.locals)
   const { archived } = z.object({ archived: z.boolean() }).parse(req.body)
   const { rowCount } = await pool.query(
@@ -373,7 +373,7 @@ const categoryBody = z.object({
 })
 const categoryNotFound = () => new HttpError(404, 'category_not_found', 'Catégorie introuvable')
 
-catalogRouter.post('/categories', requireRole('manager'), async (req, res) => {
+catalogRouter.post('/categories', requireRight('items'), async (req, res) => {
   const { businessId } = authOf(res.locals)
   const { name, color } = categoryBody.parse(req.body)
   const { rows } = await pool
@@ -382,7 +382,7 @@ catalogRouter.post('/categories', requireRole('manager'), async (req, res) => {
   res.status(201).json(rows[0])
 })
 
-catalogRouter.put('/categories/:id', requireRole('manager'), async (req, res) => {
+catalogRouter.put('/categories/:id', requireRight('items'), async (req, res) => {
   const { businessId } = authOf(res.locals)
   const { name, color } = categoryBody.parse(req.body)
   const { rows } = await pool
@@ -397,7 +397,7 @@ catalogRouter.put('/categories/:id', requireRole('manager'), async (req, res) =>
   res.json(rows[0])
 })
 
-catalogRouter.delete('/categories/:id', requireRole('manager'), async (req, res) => {
+catalogRouter.delete('/categories/:id', requireRight('items'), async (req, res) => {
   const { businessId } = authOf(res.locals)
   const categoryId = id.parse(req.params.id)
   await withTransaction(async (db) => {

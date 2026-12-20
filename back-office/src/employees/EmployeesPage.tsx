@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react'
+import { Clock, Plus } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { type Me, ROLE_LABEL, useMe } from '../auth/session'
 import { formatWhole, initials, plural } from '../lib/format'
@@ -20,7 +20,7 @@ export function EmployeesPage() {
   const me = useMe().data
   const employees = useEmployees()
   const { from, to } = periodRange('7d')
-  const sales = useTeamSales(from, to)
+  const sales = useTeamSales(from, to, me?.rights.includes('reports') ?? false)
 
   const team = employees.data?.employees
   const active = team?.filter((e) => e.status === 'active')
@@ -32,10 +32,16 @@ export function EmployeesPage() {
       <PageHeader
         title="Employés"
         action={
-          <Link to={{ pathname: '/employes/nouveau', search }} className={buttonClass('main')}>
-            <Plus className="size-5" aria-hidden="true" />
-            Nouvel employé
-          </Link>
+          <div className="flex flex-wrap gap-3">
+            <Link to="/employes/heures" className={buttonClass('line')}>
+              <Clock className="size-5" aria-hidden="true" />
+              Heures de travail
+            </Link>
+            <Link to={{ pathname: '/employes/nouveau', search }} className={buttonClass('main')}>
+              <Plus className="size-5" aria-hidden="true" />
+              Nouvel employé
+            </Link>
+          </div>
         }
       >
         {active && <TeamSentence active={active} />}

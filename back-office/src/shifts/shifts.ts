@@ -18,7 +18,7 @@ export type Shift = ShiftRow & {
   saleCount: number
   cash: { salesCents: number; refundsCents: number; cancelledCents: number; cardsCents: number; paidInCents: number; paidOutCents: number }
   payments: Array<{ name: string; kind: string; amountCents: number }>
-  movements: Array<{ id: number; amountCents: number; reason: string; createdAt: string; employeeName: string }>
+  movements: Array<{ id: number; amountCents: number; reason: string; createdAt: string; employeeName: string; approvedByName: string | null }>
 }
 
 const live = { staleTime: 0 } // the tills go on selling while the page is open
@@ -42,5 +42,6 @@ function useShiftChange<T>(path: string) {
   })
 }
 export const useOpenShift = () => useShiftChange<{ clientId: string; floatCents: number }>('/shifts')
-export const useMoveCash = (id: number) => useShiftChange<{ clientId: string; amountCents: number; reason: string }>(`/shifts/${id}/movements`)
+export const useMoveCash = (id: number) =>
+  useShiftChange<{ clientId: string; amountCents: number; reason: string; approverPin?: string }>(`/shifts/${id}/movements`)
 export const useCloseShift = (id: number) => useShiftChange<{ countedCents: number; note: string }>(`/shifts/${id}/close`)

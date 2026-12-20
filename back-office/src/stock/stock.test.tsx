@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { expect, it, vi } from 'vitest'
+import { EVERY_RIGHT } from '../auth/rights'
 import { routes } from '../routes'
 
 const HERE = { id: 1, name: 'Boutik Solèy', address: null, logoId: null }
@@ -18,7 +19,7 @@ function setup(path: string, answers: Record<string, unknown>) {
       changes.push({ call: `${init.method} ${path}`, body: init.body ? JSON.parse(String(init.body)) : null })
       return reply({ id: 5 })
     }
-    if (path === '/me') return reply({ id: 2, fullName: 'Rose', role: 'owner', email: null, store: HERE, stores: [HERE, THERE] })
+    if (path === '/me') return reply({ id: 2, fullName: 'Rose', role: 'owner', rights: EVERY_RIGHT, email: null, store: HERE, stores: [HERE, THERE] })
     const found = Object.keys(answers).find((start) => path.startsWith(start))
     if (found) return reply(answers[found])
     if (path === '/stock/value') return reply({ costCents: 4_500_000, retailCents: 6_000_000, uncostedCount: 1, toReceiveCount: 0 })

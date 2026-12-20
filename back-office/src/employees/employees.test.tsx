@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
+import { EVERY_RIGHT } from '../auth/rights'
 import type { Role } from '../auth/session'
 import { EmployeesPage } from './EmployeesPage'
 import type { Employee } from './employees'
@@ -27,7 +28,7 @@ type Options = { me?: { id: number; role: Role }; employee?: Employee; change?: 
 function setup(path: string, { me = { id: 2, role: 'owner' }, employee = ROSE, change = () => reply(null, 204) }: Options = {}) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== 'GET') return change()
-    if (url === '/api/me') return reply({ ...me, fullName: 'Moi', email: null, store: { id: 1, name: 'Boutik' }, stores: [] })
+    if (url === '/api/me') return reply({ ...me, rights: EVERY_RIGHT, fullName: 'Moi', email: null, store: { id: 1, name: 'Boutik' }, stores: [] })
     if (url === '/api/employees') return reply({ employees: [ROSE, { ...ROSE, id: 3, fullName: 'Ancien Essai', status: 'inactive', hasPin: false }] })
     if (url.startsWith('/api/reports/employees'))
       return reply({

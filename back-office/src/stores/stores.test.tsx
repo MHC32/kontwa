@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
+import { EVERY_RIGHT } from '../auth/rights'
 import { openStore, setOpenStore } from '../lib/open-store'
 import { routes } from '../routes'
 
@@ -20,7 +21,8 @@ function setup(path: string, { allowed = [1, 2] } = {}) {
     calls.push({ url, store })
     const id = Number(store ?? 1)
     if (!allowed.includes(id)) return reply({ error: { code: 'store_forbidden', message: 'Non' } }, 403)
-    if (url === '/api/me') return reply({ id: 2, fullName: 'Rose', role: 'owner', email: null, store: SHOPS.find((s) => s.id === id), stores: SHOPS })
+    if (url === '/api/me')
+      return reply({ id: 2, fullName: 'Rose', role: 'owner', rights: EVERY_RIGHT, email: null, store: SHOPS.find((s) => s.id === id), stores: SHOPS })
     if (url === '/api/stores')
       return reply({ stores: SHOPS.map((s) => ({ ...s, employeeCount: 2, lowCount: s.id === 1 ? 3 : 0, saleCount: 4, netCents: 500_000 * s.id })) })
     return reply({ error: { code: 'x', message: 'Pas utile ici' } }, 500)
