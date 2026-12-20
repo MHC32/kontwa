@@ -8,6 +8,7 @@ test('an owner creates a shirt in several sizes, and a seller picks the right on
   await enterDemo(page)
   await page.goto('/articles/nouveau')
   await page.getByRole('link', { name: 'Créer un article avec variantes' }).click()
+  await expect(page.getByRole('heading', { name: 'Nouvel article avec variantes' })).toBeVisible() // both forms have a name
   await page.getByRole('textbox', { name: 'Nom' }).fill(shirt)
   await page.getByLabel(/Prix de vente/).fill('500')
   await page.getByLabel('Valeurs de l’option 1').fill('S, M')
