@@ -52,6 +52,10 @@ storesRouter.post('/stores', requireRole('owner'), async (req, res) => {
       [created, storeId],
     )
     await db.query('INSERT INTO tax_stores (tax_id, store_id) SELECT tax_id, $1 FROM tax_stores WHERE store_id = $2', [created, storeId])
+    await db.query('INSERT INTO discount_stores (discount_id, store_id) SELECT discount_id, $1 FROM discount_stores WHERE store_id = $2', [
+      created,
+      storeId,
+    ])
     return created
   })
   res.status(201).json({ id })

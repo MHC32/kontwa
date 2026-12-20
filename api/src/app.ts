@@ -5,9 +5,11 @@ import { authRouter, requireAuth } from './auth.js'
 import { config } from './config.js'
 import { errorHandler } from './http.js'
 import { intentsRouter, providerRouter } from './payments/mobile.js'
+import { accountsRouter } from './routes/accounts.js'
 import { catalogRouter } from './routes/catalog.js'
 import { catalogFilesRouter } from './routes/catalog-files.js'
 import { customersRouter } from './routes/customers.js'
+import { devicesRouter } from './routes/devices.js'
 import { discountsRouter } from './routes/discounts.js'
 import { employeesRouter } from './routes/employees.js'
 import { familiesRouter } from './routes/families.js'
@@ -37,13 +39,14 @@ export function createApp() {
   app.get('/health', (_req, res) => {
     res.json({ ok: true })
   })
-  app.use('/auth', authRouter)
+  app.use('/auth', authRouter, accountsRouter)
   app.use('/provider', providerRouter) // before requireAuth: authenticated by its signature
   app.use('/images', publicImagesRouter)
   app.use(
     requireAuth,
     storeRouter,
     storesRouter,
+    devicesRouter,
     imagesRouter,
     settingsRouter,
     employeesRouter,

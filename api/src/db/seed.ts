@@ -70,7 +70,7 @@ const PRODUCTS: SeedProduct[] = [
 
 export async function seed(): Promise<void> {
   await pool.query(
-    'TRUNCATE shift_movements, shifts, discounts, purchase_receipt_items, purchase_receipts, purchase_order_items, purchase_orders, suppliers, stock_movements, stock_transfer_items, stock_transfers, stock_count_items, stock_counts, store_card_events, store_card_movements, store_cards, customers, images, sessions, categories, pin_attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employee_stores, store_products, employees, stores, businesses RESTART IDENTITY CASCADE',
+    'TRUNCATE shift_movements, shifts, discounts, purchase_receipt_items, purchase_receipts, purchase_order_items, purchase_orders, suppliers, stock_movements, stock_transfer_items, stock_transfers, stock_count_items, stock_counts, store_card_events, store_card_movements, store_cards, customers, images, sessions, categories, attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employee_stores, store_products, employees, stores, businesses RESTART IDENTITY CASCADE',
   )
   const business = await pool.query<{ id: number }>(`INSERT INTO businesses (name) VALUES ('Boutik Solèy') RETURNING id`)
   const businessId = business.rows[0]!.id
@@ -261,6 +261,7 @@ export async function addDemoShifts(): Promise<void> {
     `INSERT INTO discounts (business_id, name, kind, value, restricted) VALUES
        (1, 'Bon client', 'percent', 500, false), (1, 'Fin de journée', 'amount', 5000, false), (1, 'Geste du patron', 'percent', 2000, true)`,
   )
+  await pool.query('INSERT INTO discount_stores SELECT d.id, s.id FROM discounts d JOIN stores s ON s.business_id = d.business_id')
   await pool.query(
     `WITH days AS (
        SELECT store_id, employee_id, (created_at AT TIME ZONE $1)::date AS day, min(created_at) AS first, max(created_at) AS last FROM tickets

@@ -5,9 +5,10 @@ import { ApiError } from '../lib/api'
 import '../index.css'
 import { TillApp } from './TillApp'
 
-// A day has passed, or the account was switched off: back to the PIN, whatever was being asked.
+// A day has passed, the account was switched off or the till blocked: back to the PIN, whatever was being asked.
+const LOCKS = new Set(['unauthenticated', 'inactive', 'store_forbidden', 'device_blocked'])
 const onError = (error: Error) => {
-  if (error instanceof ApiError && (error.code === 'unauthenticated' || error.code === 'inactive' || error.code === 'store_forbidden')) {
+  if (error instanceof ApiError && LOCKS.has(error.code)) {
     window.dispatchEvent(new Event('till-locked'))
   }
 }

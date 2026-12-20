@@ -24,6 +24,11 @@ const OWNER = {
 function fakeApi(sessionReply: Reply) {
   let signedIn = false
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/auth/signup') {
+      signedIn = true
+      return json({ status: 201, body: {} })
+    }
+    if (url.startsWith('/api/auth/password/')) return json(sessionReply)
     if (url === '/api/auth/session' && init?.method === 'POST') {
       if (sessionReply.status === 200) signedIn = true
       return json(sessionReply)
@@ -100,5 +105,49 @@ describe('login', () => {
     expect(await screen.findByRole('heading', { name: 'Tableau de bord' })).toBeInTheDocument()
     const call = fetchMock.mock.calls.find(([url]) => url === '/api/auth/session')
     expect(JSON.parse(String(call?.[1]?.body)).identifier).toBe('patron@kontwa.app')
+  })
+})
+
+describe('before having a session', () => {
+  it('creates a shop, whose name is already on the receipt, and opens it', async () => {
+    const user = userEvent.setup()
+    const fetchMock = fakeApi({ status: 200 })
+    renderAt('/connexion')
+    await user.click(await screen.findByRole('link', { name: 'Créer ma boutique' }))
+    await user.type(screen.getByLabelText('Nom de la boutique'), 'Chez Rose')
+    expect(screen.getByText('Chez Rose')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Votre nom'), 'Rose Essai')
+    await user.type(screen.getByLabelText('E-mail'), 'rose@kontwa.test')
+    await user.type(screen.getByLabelText(/Mot de passe/), 'un-mot-de-passe')
+    await user.click(screen.getByRole('button', { name: 'Créer ma boutique' }))
+    expect(await screen.findByRole('heading', { name: 'Tableau de bord' })).toBeInTheDocument()
+    const call = fetchMock.mock.calls.find(([url]) => url === '/api/auth/signup')
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      storeName: 'Chez Rose',
+      fullName: 'Rose Essai',
+      email: 'rose@kontwa.test',
+      password: 'un-mot-de-passe',
+    })
+  })
+
+  it('asks for a link without saying whether the account exists', async () => {
+    const user = userEvent.setup()
+    fakeApi({ status: 204 })
+    renderAt('/mot-de-passe-oublie')
+    await user.type(await screen.findByLabelText('E-mail ou téléphone'), 'personne@kontwa.test')
+    await user.click(screen.getByRole('button', { name: 'Recevoir le lien' }))
+    expect(await screen.findByText(/Si ce compte existe/)).toBeInTheDocument()
+  })
+
+  it('takes the token from the link, and offers another link when it is too old', async () => {
+    const user = userEvent.setup()
+    const fetchMock = fakeApi({ status: 410, body: { error: { code: 'link_expired', message: 'Ce lien a expiré' } } })
+    renderAt('/nouveau-mot-de-passe#jeton')
+    await user.type(await screen.findByLabelText(/Nouveau mot de passe/), 'tout-nouveau')
+    await user.click(screen.getByRole('button', { name: 'Changer le mot de passe' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ce lien a expiré')
+    expect(screen.getByRole('link', { name: 'Demander un lien' })).toBeInTheDocument()
+    const call = fetchMock.mock.calls.find(([url]) => url === '/api/auth/password/reset')
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ token: 'jeton', password: 'tout-nouveau' })
   })
 })

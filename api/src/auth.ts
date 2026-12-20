@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto'
 import bcrypt from 'bcryptjs'
-import { type RequestHandler, Router } from 'express'
+import { type RequestHandler, type Response, Router } from 'express'
 import jwt from 'jsonwebtoken'
 import { z } from 'zod'
+import { assertNotLocked, countAttempt, forgetAttempts } from './attempts.js'
 import { config } from './config.js'
 import { pool } from './db/pool.js'
 import { HttpError } from './http.js'
@@ -11,23 +12,27 @@ import { pinHmac } from './pin.js'
 export type Role = 'owner' | 'manager' | 'seller'
 /** `storeId` is the shop open on the screen or the till; `businessId` is what its shops share. */
 export type Auth = { employeeId: number; businessId: number; storeId: number; role: Role }
-type TokenPayload = { employeeId: number; storeId?: number }
+type TokenPayload = { employeeId: number; storeId?: number; deviceId?: number }
 
 const RANK: Record<Role, number> = { seller: 1, manager: 2, owner: 3 }
-const MAX_PIN_FAILURES = 5
-const PIN_LOCK = '5 minutes'
 
 const loginBody = z.object({
   identifier: z.string().trim().min(1), // email or phone
   password: z.string().min(1),
 })
 export const pinSchema = z.string().regex(/^\d{4}$/, 'PIN = 4 chiffres')
-const pinBody = z.object({ storeId: z.number().int().positive(), pin: pinSchema })
+const pinBody = z.object({ device: z.string().min(1).max(100), pin: pinSchema })
+// bcrypt ignores everything after 72 bytes: better refuse than pretend.
+export const passwordSchema = z
+  .string()
+  .min(8)
+  .refine((text) => Buffer.byteLength(text) <= 72, 'At most 72 bytes')
+export const emailSchema = z.string().trim().toLowerCase().max(120).pipe(z.email())
 
 const SESSION_COOKIE = '__Host-kontwa_session' // __Host-: the browser insists on Secure, Path=/ and no Domain
 const SESSION_DAYS = 7
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
-const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
+export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
 const cookieOptions = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' } as const
 
 /** "3700-0000", "509 3700 0000" and "+50937000000" are the same phone; eight digits alone are a Haitian number. */
@@ -61,9 +66,14 @@ export const authRouter = Router()
 
 type Account = { id: number; fullName: string; role: Role }
 
+// Compared when the account does not exist, so the answer takes as long and gives nothing away.
+const NOBODY = bcrypt.hashSync(randomBytes(16).toString('hex'), 10)
+
 /** Email or phone + password. Same error for an unknown account and a wrong password. */
-async function checkPassword(body: unknown): Promise<Account> {
-  const { identifier, password } = loginBody.parse(body)
+async function checkPassword(req: Parameters<RequestHandler>[0]): Promise<Account> {
+  const { identifier, password } = loginBody.parse(req.body)
+  const key = `password:${req.ip}:${hashToken(identifier.toLowerCase())}` // from here, on this account: nobody can lock someone else out
+  await assertNotLocked(key)
   const { rows } = await pool.query<{ id: number; full_name: string; role: Role; password_hash: string | null; status: string }>(
     `SELECT id, full_name, role, password_hash, status FROM employees
      WHERE lower(email) = lower($1) OR phone = $2`,
@@ -71,33 +81,41 @@ async function checkPassword(body: unknown): Promise<Account> {
   )
   const employee = rows[0]
   // Same error for unknown user and wrong password, so the API does not reveal which accounts exist.
-  if (!employee?.password_hash || !(await bcrypt.compare(password, employee.password_hash))) {
+  const right = await bcrypt.compare(password, employee?.password_hash ?? NOBODY)
+  if (!employee?.password_hash || !right) {
+    await countAttempt(key)
     throw new HttpError(401, 'invalid_credentials', 'Identifiant ou mot de passe incorrect')
   }
+  await forgetAttempts(key)
   if (employee.status !== 'active') throw new HttpError(403, 'inactive', 'Ce compte est désactivé')
   return { id: employee.id, fullName: employee.full_name, role: employee.role }
 }
 
 // API clients and tests: a Bearer token in the body.
 authRouter.post('/login', async (req, res) => {
-  const employee = await checkPassword(req.body)
+  const employee = await checkPassword(req)
   res.json({ token: sign({ employeeId: employee.id }, '7d'), employee })
 })
 
-// Back-office: the session lives in an httpOnly cookie that page scripts cannot read, and in the database,
-// so logging out or deactivating an employee ends it at once.
-authRouter.post('/session', async (req, res) => {
-  const employee = await checkPassword(req.body)
-  if (employee.role === 'seller')
-    throw new HttpError(403, 'back_office_forbidden', 'Le back-office est réservé aux responsables : utilisez la caisse')
+/** Signs someone in to the back-office. Their rights have been checked by the caller. */
+export async function openSession(res: Response, employeeId: number): Promise<void> {
   const token = randomBytes(32).toString('base64url')
   await pool.query('DELETE FROM sessions WHERE expires_at < now()') // ponytail: housekeeping at login; a scheduled job if logins get rare
   await pool.query(`INSERT INTO sessions (token_hash, employee_id, expires_at) VALUES ($1, $2, now() + $3 * interval '1 day')`, [
     hashToken(token),
-    employee.id,
+    employeeId,
     SESSION_DAYS,
   ])
   res.cookie(SESSION_COOKIE, token, { ...cookieOptions, maxAge: SESSION_DAYS * 86_400_000 })
+}
+
+// Back-office: the session lives in an httpOnly cookie that page scripts cannot read, and in the database,
+// so logging out or deactivating an employee ends it at once.
+authRouter.post('/session', async (req, res) => {
+  const employee = await checkPassword(req)
+  if (employee.role === 'seller')
+    throw new HttpError(403, 'back_office_forbidden', 'Le back-office est réservé aux responsables : utilisez la caisse')
+  await openSession(res, employee.id)
   res.json({ employee })
 })
 
@@ -108,45 +126,33 @@ authRouter.delete('/session', async (req, res) => {
   res.status(204).end()
 })
 
-export async function assertPinNotLocked(storeId: number, clientKey: string): Promise<void> {
-  const locked = await pool.query('SELECT 1 FROM pin_attempts WHERE store_id = $1 AND client_key = $2 AND locked_until > now()', [storeId, clientKey])
-  if (locked.rowCount) throw new HttpError(429, 'too_many_attempts', 'Trop d’essais, réessayez dans 5 minutes')
-}
-
-/** One atomic statement, so two wrong PINs typed at the same time both count. */
-export async function countPinFailure(storeId: number, clientKey: string): Promise<void> {
-  await pool.query(
-    `INSERT INTO pin_attempts (store_id, client_key, failures) VALUES ($1, $2, 1)
-     ON CONFLICT (store_id, client_key) DO UPDATE SET
-       failures     = CASE WHEN pin_attempts.failures + 1 >= $3 THEN 0 ELSE pin_attempts.failures + 1 END,
-       locked_until = CASE WHEN pin_attempts.failures + 1 >= $3 THEN now() + $4::interval ELSE pin_attempts.locked_until END`,
-    [storeId, clientKey, MAX_PIN_FAILURES, PIN_LOCK],
-  )
-}
-
-// Till: store + 4-digit PIN, one shift-long session.
+// Till: an installed device + 4-digit PIN, one shift-long session. The device says which shop it is.
 authRouter.post('/pin', async (req, res) => {
-  const { storeId, pin } = pinBody.parse(req.body)
-  const clientKey = req.ip ?? 'unknown' // ponytail: per IP; switch to a registered device id when devices exist
+  const { device: token, pin } = pinBody.parse(req.body)
+  const { rows: devices } = await pool.query<{ id: number; store_id: number; business_id: number; blocked: boolean }>(
+    'SELECT d.id, d.store_id, s.business_id, d.blocked_at IS NOT NULL AS blocked FROM devices d JOIN stores s ON s.id = d.store_id WHERE token_hash = $1',
+    [hashToken(token)],
+  )
+  const device = devices[0]
+  if (!device) throw new HttpError(403, 'device_unknown', 'Cette caisse n’est pas installée : un responsable doit se connecter')
+  if (device.blocked) throw new HttpError(403, 'device_blocked', 'Cette caisse est bloquée : voyez un responsable')
+  const key = `pin:${device.id}`
+  await assertNotLocked(key)
 
-  await assertPinNotLocked(storeId, clientKey)
-
-  // An unknown shop has no business: the hash matches nobody, and the try is counted like any other.
-  const { rows: stores } = await pool.query<{ business_id: number }>('SELECT business_id FROM stores WHERE id = $1', [storeId])
-  const businessId = stores[0]?.business_id ?? 0
   const { rows } = await pool.query<{ id: number; full_name: string; role: Role }>(
     `SELECT id, full_name, role FROM employees e WHERE business_id = $2 AND pin_hmac = $3 AND ${OPENS_STORE}`,
-    [storeId, businessId, pinHmac(businessId, pin)],
+    [device.store_id, device.business_id, pinHmac(device.business_id, pin)],
   )
   const employee = rows[0]
   if (!employee) {
-    await countPinFailure(storeId, clientKey)
+    await countAttempt(key)
     throw new HttpError(401, 'invalid_pin', 'PIN incorrect')
   }
   // No status check: the database refuses a PIN on a deactivated account (0014).
-  await pool.query('DELETE FROM pin_attempts WHERE store_id = $1 AND client_key = $2', [storeId, clientKey])
+  await forgetAttempts(key)
+  await pool.query('UPDATE devices SET last_seen_at = now() WHERE id = $1', [device.id])
   res.json({
-    token: sign({ employeeId: employee.id, storeId }, '12h'),
+    token: sign({ employeeId: employee.id, storeId: device.store_id, deviceId: device.id }, '12h'),
     employee: { id: employee.id, fullName: employee.full_name, role: employee.role },
   })
 })
@@ -185,12 +191,15 @@ export const requireAuth: RequestHandler = async (req, res, next) => {
   const caller = await callerOf(req)
   const named = req.headers['x-store-id']
   const asked = caller.storeId ?? (named === undefined ? null : storeHeader.parse(named))
-  const { rows } = await pool.query<{ business_id: number; store_id: number; role: Role; status: string; opens: boolean }>(
-    `SELECT e.business_id, e.store_id, e.role, e.status, ($1::int IS NULL OR ${OPENS_STORE}) AS opens FROM employees e WHERE e.id = $2`,
-    [asked, caller.employeeId],
+  const { rows } = await pool.query<{ business_id: number; store_id: number; role: Role; status: string; opens: boolean; blocked: boolean }>(
+    `SELECT e.business_id, e.store_id, e.role, e.status, ($1::int IS NULL OR ${OPENS_STORE}) AS opens,
+            EXISTS (SELECT 1 FROM devices WHERE id = $3 AND blocked_at IS NOT NULL) AS blocked
+     FROM employees e WHERE e.id = $2`,
+    [asked, caller.employeeId, caller.deviceId ?? null],
   )
   const employee = rows[0]
   if (employee?.status !== 'active') throw new HttpError(403, 'inactive', 'Ce compte est désactivé')
+  if (employee.blocked) throw new HttpError(401, 'device_blocked', 'Cette caisse est bloquée : voyez un responsable')
   if (!employee.opens) throw new HttpError(403, 'store_forbidden', 'Vous n’avez pas accès à ce magasin')
   res.locals.auth = {
     employeeId: caller.employeeId,

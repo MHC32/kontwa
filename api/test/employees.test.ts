@@ -5,7 +5,7 @@ import { config } from '../src/config.js'
 import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
 import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_OWNER_PIN, DEMO_PASSWORD, DEMO_SELLER_PIN, seed } from '../src/db/seed.js'
-import { strangerShop } from './helpers.js'
+import { installTill, strangerShop } from './helpers.js'
 
 const app = createApp()
 const SELLER = 1
@@ -17,7 +17,10 @@ let manager = ''
 let managerId = 0
 const as = (token: string) => ({ Authorization: `Bearer ${token}` })
 const signIn = (identifier: string, password = DEMO_PASSWORD) => request(app).post('/auth/login').send({ identifier, password })
-const atTill = (pin: string) => request(app).post('/auth/pin').send({ storeId: 1, pin })
+const atTill = async (pin: string) =>
+  request(app)
+    .post('/auth/pin')
+    .send({ device: await installTill(1), pin })
 const origin = config.allowedOrigins[0]!
 const openSession = async (identifier: string, password = PASSWORD) =>
   (await request(app).post('/auth/session').send({ identifier, password })).headers['set-cookie']![0]!.split(';')[0]!

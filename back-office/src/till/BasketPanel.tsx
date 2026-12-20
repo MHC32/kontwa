@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { formatAmount, formatHtg, formatQuantity, lineTotalCents } from '../lib/format'
 import { formatRate } from '../receipt/paper'
 import { discountValue } from '../settings/Discounts'
-import { useDiscounts } from '../settings/settings'
+import { useTillDiscounts } from '../settings/settings'
 import { withOptions } from '../tickets/tickets'
 import { Button, linkClass } from '../ui/Button'
 import { Filter } from '../ui/fields'
@@ -16,7 +16,7 @@ type PanelProps = { basket: Basket; seller: Seller; blocked: boolean; onChange: 
 
 export function BasketPanel({ basket, seller, blocked, onChange, onPay }: PanelProps) {
   const [choosing, setChoosing] = useState(false)
-  const discounts = useDiscounts().data?.discounts.filter((d) => !d.restricted || seller.role !== 'seller') ?? []
+  const discounts = useTillDiscounts().data?.discounts.filter((d) => !d.restricted || seller.role !== 'seller') ?? []
   const { lines, discount, buyer } = basket
   const { gross, off, added, total } = totals(basket)
   const setQuantity = (key: string, quantity: number) =>

@@ -5,7 +5,7 @@ import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
 import { DEMO_OWNER_EMAIL, DEMO_OWNER_PIN, DEMO_PASSWORD, DEMO_SELLER_PIN, seed } from '../src/db/seed.js'
 import { pinHmac } from '../src/pin.js'
-import { strangerShop } from './helpers.js'
+import { installTill, strangerShop } from './helpers.js'
 
 const app = createApp()
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` })
@@ -13,13 +13,15 @@ const bearer = (token: string) => ({ Authorization: `Bearer ${token}` })
 let storeId = 0
 let ownerToken = ''
 
-const pinLogin = (pin: string, store = storeId) => request(app).post('/auth/pin').send({ storeId: store, pin })
+let till = ''
+const pinLogin = (pin: string, device: string = till) => request(app).post('/auth/pin').send({ device, pin })
 const sellerId = async () => (await pool.query<{ id: number }>(`SELECT id FROM employees WHERE role = 'seller'`)).rows[0]!.id
 
 beforeEach(async () => {
   await migrate()
   await seed()
   storeId = (await pool.query<{ id: number }>('SELECT id FROM stores')).rows[0]!.id
+  till = await installTill(storeId)
   ownerToken = (await request(app).post('/auth/login').send({ identifier: DEMO_OWNER_EMAIL, password: DEMO_PASSWORD })).body.token
 })
 
@@ -33,12 +35,11 @@ describe('PIN login', () => {
     expect((await request(app).get('/me').set(bearer(res.body.token))).status).toBe(200)
   })
 
-  it('gives the same error for a wrong PIN and an unknown store', async () => {
-    const wrongPin = await pinLogin('0000')
-    const unknownStore = await pinLogin(DEMO_SELLER_PIN, 999_999)
-    expect(wrongPin.status).toBe(401)
-    expect(unknownStore.status).toBe(401)
-    expect(unknownStore.body.error).toEqual(wrongPin.body.error)
+  it('refuses a wrong PIN, and a device nobody installed', async () => {
+    expect((await pinLogin('0000')).body.error.code).toBe('invalid_pin')
+    const stranger = await pinLogin(DEMO_SELLER_PIN, 'inconnu')
+    expect(stranger.status).toBe(403)
+    expect(stranger.body.error.code).toBe('device_unknown')
   })
 
   it('locks the device out after 5 wrong PINs, even for the right PIN', async () => {
@@ -109,7 +110,7 @@ describe('setting a PIN', () => {
       [businessId, other, pinHmac(businessId, DEMO_OWNER_PIN)],
     )
     expect((await pinLogin(DEMO_OWNER_PIN)).body.employee.role).toBe('owner')
-    expect((await pinLogin(DEMO_OWNER_PIN, other)).status).toBe(200)
+    expect((await pinLogin(DEMO_OWNER_PIN, await installTill(other))).status).toBe(200)
   })
 
   it('rejects anything but exactly 4 digits', async () => {

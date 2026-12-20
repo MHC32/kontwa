@@ -5,7 +5,7 @@ import { createApp } from '../src/app.js'
 import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
 import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_PASSWORD, DEMO_SELLER_PIN, seed } from '../src/db/seed.js'
-import { strangerShop } from './helpers.js'
+import { installTill, strangerShop } from './helpers.js'
 
 const app = createApp()
 const RICE = 1 // 750 HTG, 40 in the first shop
@@ -132,7 +132,10 @@ describe('who opens which shop', () => {
   })
 
   it('a PIN opens the till of the person’s shops only, and the till stays there', async () => {
-    const pin = (storeId: number, value: string) => request(app).post('/auth/pin').send({ storeId, pin: value })
+    const pin = async (storeId: number, value: string) =>
+      request(app)
+        .post('/auth/pin')
+        .send({ device: await installTill(storeId), pin: value })
     await hire({ storeIds: [second] })
     expect((await pin(1, '4321')).status).toBe(401)
     expect((await pin(second, DEMO_SELLER_PIN)).status).toBe(401)

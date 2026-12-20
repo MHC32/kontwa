@@ -277,8 +277,9 @@ function priceOf(product: LockedProduct, typedCents: number | undefined): number
 /** The discount chosen at the till, checked against who gives it. */
 async function findDiscount(db: pg.PoolClient, me: Auth, discountId: number) {
   const { rows } = await db.query<{ id: number; name: string; kind: 'percent' | 'amount'; value: number; restricted: boolean }>(
-    'SELECT id, name, kind, value, restricted FROM discounts WHERE id = $1 AND business_id = $2 AND archived_at IS NULL',
-    [discountId, me.businessId],
+    `SELECT id, name, kind, value, restricted FROM discounts d WHERE id = $1 AND business_id = $2 AND archived_at IS NULL
+       AND EXISTS (SELECT 1 FROM discount_stores WHERE discount_id = d.id AND store_id = $3)`,
+    [discountId, me.businessId, me.storeId],
   )
   const discount = rows[0]
   if (!discount) throw new HttpError(404, 'discount_not_found', 'Cette remise n’existe plus')

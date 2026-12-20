@@ -50,7 +50,7 @@ test('a dish with choices, made of other items, from the form to the receipt', a
   await page.getByRole('button', { name: 'Encaisser' }).click()
   await page.getByRole('button', { name: 'Espèces' }).click()
   await page.getByRole('button', { name: /^1.000,00/ }).click()
-  await expect(page.getByRole('dialog', { name: /Vente enregistrée|À rendre/ })).toContainText(`${dish} (Fromage)`)
+  await expect(page.getByRole('dialog', { name: /Vente enregistrée|À rendre/ })).toContainText(new RegExp(`${dish}.*Fromage`))
 })
 
 test('the catalog goes out to a file and comes back, and labels are printed', async ({ page }, { project }) => {

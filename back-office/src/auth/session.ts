@@ -49,6 +49,24 @@ export function useLogin() {
   })
 }
 
+export type Signup = { storeName: string; fullName: string; email: string; password: string }
+export function useSignup() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: Signup) => api('/auth/signup', { method: 'POST', body }),
+    onSuccess: () => {
+      setOpenStore(null) // another account may have left its own shop open here
+      return queryClient.invalidateQueries({ queryKey: ME })
+    },
+  })
+}
+
+export const useForgotPassword = () =>
+  useMutation({ mutationFn: (identifier: string) => api('/auth/password/forgot', { method: 'POST', body: { identifier } }) })
+
+export const useResetPassword = () =>
+  useMutation({ mutationFn: (body: { token: string; password: string }) => api('/auth/password/reset', { method: 'POST', body }) })
+
 export function useLogout() {
   const queryClient = useQueryClient()
   return useMutation({

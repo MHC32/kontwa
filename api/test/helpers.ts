@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { hashToken } from '../src/auth.js'
 import { pool } from '../src/db/pool.js'
 
 /** Somebody else's shop, with its own business: nothing of it may ever show, nor change. */
@@ -18,4 +20,14 @@ export async function putItem(shop: { businessId: number; storeId: number }, nam
     [shop.businessId, name, priceCents, shop.storeId, stock],
   )
   return rows[0]!.id
+}
+
+/** A till installed in a shop, ready for a PIN. */
+export async function installTill(storeId: number): Promise<string> {
+  const token = randomUUID()
+  await pool.query(`INSERT INTO devices (store_id, name, token_hash, installed_by) SELECT $1, 'Test', $2, min(id) FROM employees`, [
+    storeId,
+    hashToken(token),
+  ])
+  return token
 }

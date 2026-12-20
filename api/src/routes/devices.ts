@@ -1,0 +1,45 @@
+import { randomBytes } from 'node:crypto'
+import { Router } from 'express'
+import { z } from 'zod'
+import { authOf, hashToken, requireRole } from '../auth.js'
+import { pool } from '../db/pool.js'
+import { HttpError } from '../http.js'
+import { MY_STORES } from './stores.js'
+
+export const devicesRouter = Router()
+
+const name = z.string().trim().min(1).max(40)
+const id = z.coerce.number().int().positive()
+
+/** Installs a till. Its token is given once, here; the device keeps it and shows it with every PIN. */
+devicesRouter.post('/devices', requireRole('manager'), async (req, res) => {
+  const me = authOf(res.locals)
+  const body = z.object({ storeId: id, name }).parse(req.body)
+  const token = randomBytes(32).toString('base64url')
+  const { rows } = await pool.query<{ id: number }>(
+    `INSERT INTO devices (store_id, name, token_hash, installed_by) SELECT s.id, $5, $6, $2 FROM stores s WHERE s.id = $4 AND ${MY_STORES} RETURNING id`,
+    [me.businessId, me.employeeId, me.role, body.storeId, body.name, hashToken(token)],
+  )
+  if (!rows[0]) throw new HttpError(403, 'store_forbidden', 'Vous ne travaillez pas dans ce magasin')
+  res.status(201).json({ id: rows[0].id, token })
+})
+
+devicesRouter.get('/devices', requireRole('manager'), async (_req, res) => {
+  const { rows } = await pool.query(
+    `SELECT d.id, d.name, d.created_at AS "createdAt", d.last_seen_at AS "lastSeenAt", d.blocked_at IS NOT NULL AS blocked, e.full_name AS "installedBy"
+     FROM devices d JOIN employees e ON e.id = d.installed_by WHERE d.store_id = $1 ORDER BY d.blocked_at IS NOT NULL, d.id`,
+    [authOf(res.locals).storeId],
+  )
+  res.json({ devices: rows })
+})
+
+// Blocking works at the very next request, even in the middle of a shift (see requireAuth).
+devicesRouter.put('/devices/:id', requireRole('manager'), async (req, res) => {
+  const body = z.object({ name, blocked: z.boolean() }).parse(req.body)
+  const { rowCount } = await pool.query(
+    'UPDATE devices SET name = $3, blocked_at = CASE WHEN $4 THEN coalesce(blocked_at, now()) END WHERE id = $1 AND store_id = $2',
+    [id.parse(req.params.id), authOf(res.locals).storeId, body.name, body.blocked],
+  )
+  if (!rowCount) throw new HttpError(404, 'device_not_found', 'Appareil introuvable')
+  res.status(204).end()
+})

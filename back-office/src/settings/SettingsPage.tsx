@@ -17,6 +17,7 @@ import { StoreLogo } from '../ui/pictures'
 import { WithReceipt } from '../ui/WithReceipt'
 import { CardRuleForm } from './CardRuleForm'
 import { CardRulesForm } from './CardRulesForm'
+import { Devices } from './Devices'
 import { Discounts, ShiftRule } from './Discounts'
 import { MethodDialog, NewMethodDialog, RULES } from './MethodDialogs'
 import { type StoreMethod, type Tax, useReceipt, useSaveReceipt, useSaveStore, useStoreMethods, useTaxes, useUpdateMethod } from './settings'
@@ -135,8 +136,12 @@ function Settings({ store, saved }: { store: Store; saved: PaperTexts }) {
         <Taxes />
       </Setting>
 
-      <Setting title="Remises" help="Celles que la caisse peut donner, dans tous vos magasins.">
+      <Setting title="Remises" help="Celles que le vendeur peut donner à la caisse.">
         <Discounts />
+      </Setting>
+
+      <Setting title="Caisses installées" help="Les téléphones et tablettes qui vendent pour ce magasin.">
+        <Devices />
       </Setting>
 
       <Setting title="Tiroir-caisse" help="Compter l’argent au début et à la fin.">

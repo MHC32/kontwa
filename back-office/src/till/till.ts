@@ -3,7 +3,7 @@ import type { Option } from '../catalog/modifiers'
 import { api } from '../lib/api'
 import { lineTotalCents, type RoundingRule, roundCash, taxCents } from '../lib/format'
 import type { PaperTicket } from '../receipt/paper'
-import type { Discount } from '../settings/settings'
+import type { TillDiscount } from '../settings/settings'
 
 export type Product = {
   id: number
@@ -26,7 +26,7 @@ export type Product = {
 /** The price is the item's own; its extras come on top. */
 export type Line = { item: Product; quantity: number; unitPriceCents: number; options: Option[] }
 export type Buyer = { id: number; number: number; fullName: string; phone: string | null; cardId: number | null }
-export type Basket = { lines: Line[]; discount: Discount | null; buyer: Buyer | null }
+export type Basket = { lines: Line[]; discount: TillDiscount | null; buyer: Buyer | null }
 export const EMPTY: Basket = { lines: [], discount: null, buyer: null }
 
 export type Method = {

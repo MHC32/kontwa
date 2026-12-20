@@ -27,7 +27,12 @@ function setup(change: () => Response = () => reply({})) {
     if (url === '/api/settings/card-rule')
       return reply({ rule: 'free', productId: null, productName: null, purchases: null, minCents: 0, amountCents: null })
     if (url === '/api/store/payment-methods') return reply({ paymentMethods: METHODS })
-    if (url === '/api/discounts') return reply({ discounts: [{ id: 1, name: 'Bon client', kind: 'percent', value: 1250, restricted: true }] })
+    if (url === '/api/store/discounts')
+      return reply({ discounts: [{ id: 1, name: 'Bon client', kind: 'percent', value: 1250, restricted: true, storeIds: [1] }] })
+    if (url === '/api/devices')
+      return reply({
+        devices: [{ id: 8, name: 'Comptoir', createdAt: '2026-12-01T12:00:00Z', lastSeenAt: null, blocked: false, installedBy: 'Moi' }],
+      })
     if (url === '/api/taxes') return reply({ taxes: TAXES })
     if (url === '/api/settings/shifts') return reply({ required: false })
     return reply({ id: 1, fullName: 'Moi', role: 'owner', email: null, store, stores: [store] })
@@ -140,7 +145,19 @@ it('lists the discounts in words, and saves 12,5 % without rounding it', async (
   await user.clear(within(dialog).getByLabelText('Pour cent'))
   await user.type(within(dialog).getByLabelText('Pour cent'), '7,5')
   await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
-  expect(changes()).toEqual([{ call: 'POST /api/discounts', body: { name: 'Fidèle', kind: 'percent', value: 750, restricted: false } }])
+  expect(changes()).toEqual([
+    { call: 'POST /api/discounts', body: { name: 'Fidèle', kind: 'percent', value: 750, restricted: false, storeIds: [1] } },
+  ])
+})
+
+it('blocks a lost till', async () => {
+  const { user, changes } = setup()
+  expect(await screen.findByText(/Jamais utilisée, installée par Moi/)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Modifier Comptoir' }))
+  const dialog = within(screen.getByRole('dialog'))
+  await user.click(dialog.getByLabelText('Bloquer cette caisse'))
+  await user.click(dialog.getByRole('button', { name: 'Enregistrer' }))
+  expect(changes()).toEqual([{ call: 'PUT /api/devices/8', body: { name: 'Comptoir', blocked: true } }])
 })
 
 it('adds a tax, saying what the customer will pay', async () => {

@@ -13,12 +13,13 @@ const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
 const key =
   'grid h-[68px] place-items-center rounded-[18px] bg-surface font-bold font-display text-2xl text-text shadow-[0_3px_0_var(--wall-deep)] active:translate-y-0.5 active:shadow-none disabled:opacity-60'
 
-type PinPadProps = { store: TillStore; onEnter: (session: { token: string; seller: Seller }) => void; onChangeStore: () => void }
+type PinPadProps = { store: TillStore; onEnter: (session: { token: string; seller: Seller }) => void; onInstall: () => void }
 
-export function PinPad({ store, onEnter, onChangeStore }: PinPadProps) {
+export function PinPad({ store, onEnter, onInstall }: PinPadProps) {
   const [pin, setPin] = useState('')
   const login = useMutation({
-    mutationFn: (typed: string) => api<{ token: string; employee: Seller }>('/auth/pin', { method: 'POST', body: { storeId: store.id, pin: typed } }),
+    mutationFn: (typed: string) =>
+      api<{ token: string; employee: Seller }>('/auth/pin', { method: 'POST', body: { device: store.device, pin: typed } }),
     onSuccess: ({ token, employee }) => onEnter({ token, seller: employee }),
     onSettled: () => setPin(''),
   })
@@ -67,8 +68,8 @@ export function PinPad({ store, onEnter, onChangeStore }: PinPadProps) {
             <Delete className="size-6" aria-hidden="true" />
           </button>
         </div>
-        <button type="button" onClick={onChangeStore} className={`${linkClass} text-sm text-on-wall!`}>
-          Changer de magasin
+        <button type="button" onClick={onInstall} className={`${linkClass} text-sm text-on-wall!`}>
+          Réinstaller cette caisse
         </button>
       </div>
     </main>

@@ -54,13 +54,14 @@ const refusal = (status: number, code: string) => reply({ error: { code, message
 
 type Sent = { path: string; body: Record<string, unknown>; auth: string | null }
 
-function setup(answer: (path: string, body: Record<string, unknown>) => Response | undefined = () => undefined) {
+function setup(answer: (path: string, body: Record<string, unknown>, auth: string | null) => Response | undefined = () => undefined) {
   const sent: Sent[] = []
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const path = url.replace('/api', '')
     const body = init?.body ? JSON.parse(String(init.body)) : {}
-    if (init?.method === 'POST') sent.push({ path, body, auth: new Headers(init.headers).get('Authorization') })
-    const special = answer(path, body)
+    const auth = new Headers(init?.headers).get('Authorization')
+    if (init?.method === 'POST') sent.push({ path, body, auth })
+    const special = answer(path, body, auth)
     if (special) return special
     if (path === '/auth/pin') return reply({ token: 'jeton', employee: { id: 5, fullName: 'Jean Démo', role: 'seller' } })
     if (path === '/tickets') return reply(SOLD, 201)
@@ -97,7 +98,7 @@ function setup(answer: (path: string, body: Record<string, unknown>) => Response
 beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
-  saveStore({ id: 4, name: 'Boutik', logoId: null })
+  saveStore({ id: 4, name: 'Boutik', logoId: null, device: 'appareil' })
   saveSession({ token: 'jeton', seller: { id: 5, fullName: 'Jean Démo', role: 'seller' } })
 })
 
@@ -115,7 +116,30 @@ it('opens with a PIN, for the shop of this device', async () => {
   const { sent, user } = setup()
   for (const digit of '2222') await user.click(await screen.findByRole('button', { name: digit }))
   expect(await screen.findByText('Jean Démo')).toBeInTheDocument()
-  expect(sent).toEqual([{ path: '/auth/pin', body: { storeId: 4, pin: '2222' }, auth: null }])
+  expect(sent).toEqual([{ path: '/auth/pin', body: { device: 'appareil', pin: '2222' }, auth: null }])
+})
+
+it('is installed by a manager, whose account does not stay on the device', async () => {
+  saveStore(null)
+  saveSession(null)
+  const { sent, user } = setup((path, _body, auth) => {
+    if (path === '/auth/login') return reply({ token: 'compte' })
+    if (path === '/me') return auth ? reply({ stores: [{ id: 4, name: 'Boutik', logoId: null }] }) : refusal(401, 'x')
+    if (path === '/devices') return reply({ id: 1, token: 'nouvel-appareil' }, 201)
+    return undefined
+  })
+  await user.type(await screen.findByLabelText('E-mail ou téléphone'), 'patron@kontwa.app')
+  await user.type(screen.getByLabelText('Mot de passe'), 'secret')
+  await user.click(screen.getByRole('button', { name: 'Continuer' }))
+  await user.clear(await screen.findByLabelText(/Nom de cet appareil/))
+  await user.type(screen.getByLabelText(/Nom de cet appareil/), 'Comptoir')
+  await user.click(screen.getByRole('button', { name: /Boutik/ }))
+  for (const digit of '2222') await user.click(await screen.findByRole('button', { name: digit }))
+  await screen.findByText('Jean Démo')
+  expect(sent.slice(1)).toEqual([
+    { path: '/devices', body: { storeId: 4, name: 'Comptoir' }, auth: 'Bearer compte' },
+    { path: '/auth/pin', body: { device: 'nouvel-appareil', pin: '2222' }, auth: null },
+  ])
 })
 
 it('sells in cash and says first what to give back', async () => {

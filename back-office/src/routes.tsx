@@ -7,6 +7,8 @@ import { DashboardPage } from './dashboard/DashboardPage'
 import { EmployeesPage } from './employees/EmployeesPage'
 import { AppShell } from './layout/AppShell'
 import { LoginPage } from './pages/LoginPage'
+import { ForgotPage, ResetPage } from './pages/PasswordPages'
+import { SignupPage } from './pages/SignupPage'
 import { PurchasesPage } from './purchases/PurchasesPage'
 import { ReportsPage } from './reports/ReportsPage'
 import { SettingsPage } from './settings/SettingsPage'
@@ -28,6 +30,9 @@ function RequireSession() {
 
 export const routes = [
   { path: '/connexion', element: <LoginPage /> },
+  { path: '/inscription', element: <SignupPage /> },
+  { path: '/mot-de-passe-oublie', element: <ForgotPage /> },
+  { path: '/nouveau-mot-de-passe', element: <ResetPage /> },
   {
     element: <RequireSession />,
     children: [

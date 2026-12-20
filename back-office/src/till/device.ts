@@ -1,8 +1,8 @@
 import type { Role, Store } from '../auth/session'
 import { setBearer } from '../lib/bearer'
 
-/** The shop this device sells for, chosen once by someone with an account. */
-export type TillStore = Pick<Store, 'id' | 'name' | 'logoId'>
+/** The shop this device sells for, chosen once by a manager, and the token that proves it. */
+export type TillStore = Pick<Store, 'id' | 'name' | 'logoId'> & { device: string }
 export type Seller = { id: number; fullName: string; role: Role }
 type Session = { token: string; seller: Seller }
 
@@ -24,7 +24,10 @@ function write(storage: () => Storage, key: string, value: unknown) {
   }
 }
 
-export const savedStore = () => read<TillStore>(() => localStorage, STORE)
+export function savedStore(): TillStore | null {
+  const store = read<TillStore>(() => localStorage, STORE)
+  return store?.device ? store : null // installed before devices had a token: once more
+}
 export const saveStore = (store: TillStore | null) => write(() => localStorage, STORE, store)
 
 /** Survives a refresh, not a closed app: the next person types their own PIN. */

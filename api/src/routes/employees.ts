@@ -2,18 +2,8 @@ import bcrypt from 'bcryptjs'
 import { Router } from 'express'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
-import {
-  type Auth,
-  assertPinNotLocked,
-  authOf,
-  countPinFailure,
-  normalizePhone,
-  outranks,
-  pinSchema,
-  type Role,
-  requireRole,
-  sessionOf,
-} from '../auth.js'
+import { assertNotLocked, countAttempt } from '../attempts.js'
+import { type Auth, authOf, normalizePhone, outranks, passwordSchema, pinSchema, type Role, requireRole, sessionOf } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
 import { pinHmac } from '../pin.js'
@@ -22,11 +12,6 @@ import { MY_STORES } from './stores.js'
 export const employeesRouter = Router()
 
 const id = z.coerce.number().int().positive()
-// bcrypt ignores everything after 72 bytes: better refuse than pretend.
-const password = z
-  .string()
-  .min(8)
-  .refine((text) => Buffer.byteLength(text) <= 72, 'At most 72 bytes')
 /** An empty box in the form means "none". */
 const email = z
   .string()
@@ -62,7 +47,7 @@ const fields = z.object({
     .max(200)
     .transform((ids) => [...new Set(ids)])
     .optional(),
-  password: password.nullable().default(null), // only read when the account gets its first back-office access
+  password: passwordSchema.nullable().default(null), // only read when the account gets its first back-office access
 })
 const createBody = fields.extend({ pin: pinSchema.nullable() })
 
@@ -74,11 +59,11 @@ const conflict = wordConflict({
 /** "Already taken" tells which PINs exist, perhaps the owner's: guessing is limited here as it is at the till. */
 async function choosingPin<T>(me: Auth, save: () => Promise<T>): Promise<T> {
   const key = `set-pin:${me.employeeId}`
-  await assertPinNotLocked(me.storeId, key)
+  await assertNotLocked(key)
   try {
     return await save()
   } catch (error) {
-    if ((error as { constraint?: string }).constraint === 'employees_store_pin_key') await countPinFailure(me.storeId, key)
+    if ((error as { constraint?: string }).constraint === 'employees_store_pin_key') await countAttempt(key)
     return conflict(error)
   }
 }
@@ -244,7 +229,7 @@ employeesRouter.put('/employees/:id/pin', requireRole('manager'), async (req, re
   res.status(204).end()
 })
 
-const passwordBody = z.object({ password, currentPassword: z.string().optional() })
+const passwordBody = z.object({ password: passwordSchema, currentPassword: z.string().optional() })
 
 /** Your own password asks for the current one: a screen left open must not be enough to take the account over. */
 employeesRouter.put('/employees/:id/password', requireRole('manager'), async (req, res) => {

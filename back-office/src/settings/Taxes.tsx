@@ -8,6 +8,7 @@ import { Button, linkClass } from '../ui/Button'
 import { Check, Field, fieldClass } from '../ui/fields'
 import { Modal } from '../ui/Modal'
 import { Alert, Loading } from '../ui/messages'
+import { StoreChecks } from './StoreChecks'
 import { type Tax, useDeleteTax, useSaveTax, useTaxes } from './settings'
 
 export function Taxes() {
@@ -104,23 +105,11 @@ function TaxDialog({ tax, onClose }: { tax: Tax | undefined; onClose: () => void
           }
         >
           <select value={form.included ? 'in' : 'on'} onChange={(e) => set({ included: e.target.value === 'in' })} className={fieldClass}>
-            <option value="in">comprend déjà la taxe</option>
-            <option value="on">est sans la taxe, la caisse l’ajoute</option>
+            <option value="in">comprend la taxe</option>
+            <option value="on">ne la comprend pas</option>
           </select>
         </Field>
-        {stores.length > 1 && (
-          <fieldset className="grid gap-2.5">
-            <legend className="mb-2 font-semibold">Magasins qui la prennent</legend>
-            {stores.map((s) => (
-              <Check
-                key={s.id}
-                label={s.name}
-                checked={form.storeIds.includes(s.id)}
-                onChange={(on) => set({ storeIds: on ? [...form.storeIds, s.id] : form.storeIds.filter((id) => id !== s.id) })}
-              />
-            ))}
-          </fieldset>
-        )}
+        <StoreChecks legend="Magasins qui la prennent" storeIds={form.storeIds} onChange={(storeIds) => set({ storeIds })} />
         <div className="grid gap-2.5">
           <Check label="Cocher sur les nouveaux articles" checked={form.byDefault} onChange={(byDefault) => set({ byDefault })} />
           <Check label="Cocher sur tous les articles déjà créés" checked={form.everyItem} onChange={(everyItem) => set({ everyItem })} />

@@ -12,14 +12,16 @@ import { type Basket, EMPTY } from './till'
 export function TillApp() {
   const queryClient = useQueryClient()
   const [store, setStore] = useState(savedStore)
+  const [installing, setInstalling] = useState(false)
   const [seller, setSeller] = useState<Seller | null>(savedSeller)
   // Kept above the PIN: a session that ends in the middle of a sale does not empty the basket.
   const [basket, setBasket] = useState<Basket>(EMPTY)
 
-  const chooseStore = (next: TillStore | null) => {
+  const install = (next: TillStore) => {
     saveStore(next)
     setStore(next)
-    setBasket(EMPTY) // its prices belong to the other shop
+    setInstalling(false)
+    if (next.id !== store?.id) setBasket(EMPTY) // its prices belong to the other shop
   }
   const enter = (session: { token: string; seller: Seller } | null) => {
     saveSession(session)
@@ -37,10 +39,10 @@ export function TillApp() {
 
   return (
     <>
-      {!store ? (
-        <Setup onChosen={chooseStore} />
+      {!store || installing ? (
+        <Setup onInstalled={install} onCancel={store ? () => setInstalling(false) : undefined} />
       ) : !seller ? (
-        <PinPad store={store} onEnter={enter} onChangeStore={() => chooseStore(null)} />
+        <PinPad store={store} onEnter={enter} onInstall={() => setInstalling(true)} />
       ) : (
         <Sell store={store} seller={seller} basket={basket} onBasket={setBasket} onLock={() => enter(null)} />
       )}

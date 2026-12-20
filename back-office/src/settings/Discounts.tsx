@@ -1,11 +1,13 @@
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
+import { useMe } from '../auth/session'
 import { centsToText, formatHtg, parseDecimal } from '../lib/format'
 import { toast } from '../lib/toast'
 import { Button, linkClass } from '../ui/Button'
 import { Check, Field, fieldClass, Switch } from '../ui/fields'
 import { Modal } from '../ui/Modal'
 import { Alert, Loading } from '../ui/messages'
+import { StoreChecks } from './StoreChecks'
 import { type Discount, useDeleteDiscount, useDiscounts, useSaveDiscount, useSaveShiftRule, useShiftRule } from './settings'
 
 /** 1250 → "12,5 %"; an amount in HTG otherwise. */
@@ -27,6 +29,7 @@ export function Discounts() {
               <span className="block text-muted">
                 {discountValue(d)}
                 {d.restricted && ', responsables seulement'}
+                {d.storeIds.length === 0 && '. Aucun magasin ne la donne'}
               </span>
             </p>
             <button type="button" onClick={() => setOpen(d)} aria-label={`Modifier ${d.name}`} className={linkClass}>
@@ -49,6 +52,8 @@ function DiscountDialog({ discount, onClose }: { discount: Discount | undefined;
   const [kind, setKind] = useState(discount?.kind ?? 'percent')
   const [text, setText] = useState(discount ? centsToText(discount.value) : '')
   const [restricted, setRestricted] = useState(discount?.restricted ?? false)
+  const stores = useMe().data?.stores ?? []
+  const [storeIds, setStoreIds] = useState(discount?.storeIds ?? stores.map((s) => s.id))
   const save = useSaveDiscount(discount?.id)
   const remove = useDeleteDiscount()
   const value = parseDecimal(text, 2) // a percent has two decimals too: 12,5 → 1250
@@ -67,7 +72,7 @@ function DiscountDialog({ discount, onClose }: { discount: Discount | undefined;
       pending={save.isPending || remove.isPending}
       error={save.error ?? remove.error}
       onClose={onClose}
-      onSubmit={() => value && save.mutate({ name: name.trim(), kind, value, restricted }, done('Remise enregistrée'))}
+      onSubmit={() => value && save.mutate({ name: name.trim(), kind, value, restricted, storeIds }, done('Remise enregistrée'))}
     >
       <div className="mt-5 grid gap-5">
         <Field label="Nom" hint="Le client le lit sur son reçu.">
@@ -84,6 +89,7 @@ function DiscountDialog({ discount, onClose }: { discount: Discount | undefined;
             <input inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} className={fieldClass} />
           </Field>
         </div>
+        <StoreChecks legend="Magasins qui la donnent" storeIds={storeIds} onChange={setStoreIds} />
         <Check label="Réservée aux responsables" checked={restricted} onChange={setRestricted} />
         {discount && (
           <button

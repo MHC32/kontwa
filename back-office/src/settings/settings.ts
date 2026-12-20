@@ -55,9 +55,13 @@ export const useSaveStore = () =>
     if (logo !== undefined) await saveImage('/settings/store/logo', logo)
   })
 
-/** `value` is in hundredths of a percent (1000 = 10 %) or in cents. */
-export type Discount = { id: number; name: string; kind: 'percent' | 'amount'; value: number; restricted: boolean }
-export const useDiscounts = () => useQuery({ queryKey: ['discounts'], queryFn: () => api<{ discounts: Discount[] }>('/discounts') })
+/** The till's list: what may be given in its shop. */
+export type TillDiscount = Omit<Discount, 'storeIds'>
+export const useTillDiscounts = () => useQuery({ queryKey: ['discounts', 'till'], queryFn: () => api<{ discounts: TillDiscount[] }>('/discounts') })
+
+/** `value` is in hundredths of a percent (1000 = 10 %) or in cents. `storeIds`: the shops that may give it. */
+export type Discount = { id: number; name: string; kind: 'percent' | 'amount'; value: number; restricted: boolean; storeIds: number[] }
+export const useDiscounts = () => useQuery({ queryKey: ['discounts'], queryFn: () => api<{ discounts: Discount[] }>('/store/discounts') })
 export const useSaveDiscount = (id: number | undefined) =>
   useSettingsChange('discounts', (body: Omit<Discount, 'id'>) =>
     api(id === undefined ? '/discounts' : `/discounts/${id}`, { method: id === undefined ? 'POST' : 'PUT', body }),
@@ -72,6 +76,11 @@ export const useSaveTax = (id: number | undefined) =>
     api(id === undefined ? '/taxes' : `/taxes/${id}`, { method: id === undefined ? 'POST' : 'PUT', body }),
   )
 export const useDeleteTax = () => useSettingsChange(['taxes', 'item', 'items'], (id: number) => api(`/taxes/${id}`, { method: 'DELETE' }))
+
+export type Device = { id: number; name: string; createdAt: string; lastSeenAt: string | null; blocked: boolean; installedBy: string }
+export const useDevices = () => useQuery({ queryKey: ['devices'], queryFn: () => api<{ devices: Device[] }>('/devices') })
+export const useSaveDevice = (id: number) =>
+  useSettingsChange('devices', (body: Pick<Device, 'name' | 'blocked'>) => api(`/devices/${id}`, { method: 'PUT', body }))
 
 export const useShiftRule = () => useQuery({ queryKey: ['shift-rule'], queryFn: () => api<{ required: boolean }>('/settings/shifts') })
 export const useSaveShiftRule = () =>

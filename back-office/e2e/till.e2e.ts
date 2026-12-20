@@ -35,7 +35,7 @@ test('a seller installs the till, sells in cash and gives change', async ({ page
   await page.getByLabel(/Autre montant/).fill('1000')
   await page.getByRole('button', { name: 'Valider la vente' }).click()
   const receipt = page.getByRole('dialog', { name: /À rendre : 160,00/ })
-  await expect(receipt).toContainText(/Arrondi\s*1,20/)
+  await expect(receipt).toContainText(/Arrondi\s*\+1,20/)
   await receipt.getByRole('button', { name: 'Vente suivante' }).click()
   // The device stays tied to its shop, and the next person types their own PIN.
   await page.getByRole('button', { name: 'Verrouiller la caisse' }).click()
