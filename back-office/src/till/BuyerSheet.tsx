@@ -2,7 +2,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { lookupCard } from '../cards/cards'
 import { ReadCard } from '../cards/TapZone'
-import { formatPhone } from '../lib/format'
+import { formatPhone, plural } from '../lib/format'
 import { Button } from '../ui/Button'
 import { Field, fieldClass, SearchBox } from '../ui/fields'
 import { Alert } from '../ui/messages'
@@ -17,7 +17,15 @@ export function BuyerSheet({ onChosen, onClose }: { onChosen: (buyer: Buyer) => 
   const add = useAddBuyer()
   const byCard = useMutation({
     mutationFn: lookupCard,
-    onSuccess: (c) => onChosen({ id: c.customerId, number: c.customerNumber, fullName: c.holderName, phone: null, cardId: c.id }),
+    onSuccess: (c) =>
+      onChosen({
+        id: c.customerId,
+        number: c.customerNumber,
+        fullName: c.holderName,
+        phone: c.customerPhone,
+        cardId: c.id,
+        points: c.customerPoints,
+      }),
   })
   if (form) {
     return (
@@ -70,6 +78,7 @@ export function BuyerSheet({ onChosen, onClose }: { onChosen: (buyer: Buyer) => 
                   <span className="text-muted text-sm">
                     Nº {c.number}
                     {c.phone && `, ${formatPhone(c.phone)}`}
+                    {c.points > 0 && `, ${plural(c.points, 'point')}`}
                   </span>
                 </button>
               </li>

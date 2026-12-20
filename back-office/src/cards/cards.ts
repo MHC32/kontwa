@@ -8,6 +8,8 @@ export type StoreCard = {
   holderName: string
   cardNumber: string // printed on the card; it cannot pay, only the code on the chip can
   customerNumber: number
+  customerPoints: number
+  customerPhone: string | null
   design: DesignId
   balanceCents: number
   status: 'active' | 'blocked'

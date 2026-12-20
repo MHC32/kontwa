@@ -49,7 +49,9 @@ export type Ticket = Omit<TicketRow, 'methods' | 'items' | 'day'> & {
   discount: { name: string; cents: number } | null
   customer: { id: number; name: string; phone: string | null } | null
   taxes: TicketTax[]
-  cardRefundableCents: number // goes back to the store card before anything else
+  points: { earned: number; balance: number } | null
+  pointsRefundableCents: number // goes back as points before anything else
+  cardRefundableCents: number // then to the store card
   cancelledAt: string | null
   cancelReason: string | null
   cancelledByName: string | null
@@ -61,7 +63,7 @@ export type Ticket = Omit<TicketRow, 'methods' | 'items' | 'day'> & {
   payments: Array<{ id: number; name: string; kind: string; amountCents: number; tenderedCents: number | null; changeCents: number }>
 }
 
-export type PaymentMethod = { id: number; name: string; kind: 'cash' | 'card' | 'mobile' | 'store_card' | 'other' }
+export type PaymentMethod = { id: number; name: string; kind: 'cash' | 'card' | 'mobile' | 'store_card' | 'points' | 'other' }
 
 export const typeOf = (t: Pick<TicketRow, 'kind' | 'status'>): TicketType => (t.status === 'cancelled' ? 'cancelled' : t.kind)
 
@@ -97,9 +99,22 @@ function useTicketAction<T, R = unknown>(id: number, action: 'cancel' | 'refund'
     mutationFn: (body: T) => api<R>(`/tickets/${id}/${action}`, { method: 'POST', body }),
     onSuccess: () =>
       Promise.all(
-        ['ticket', 'tickets', 'summary', 'team-sales', 'items', 'item', 'stock', 'cards', 'card', 'shifts', 'reports', 'till'].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
+        [
+          'ticket',
+          'tickets',
+          'summary',
+          'team-sales',
+          'items',
+          'item',
+          'stock',
+          'cards',
+          'card',
+          'customers',
+          'customer',
+          'shifts',
+          'reports',
+          'till',
+        ].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
       ),
   })
 }

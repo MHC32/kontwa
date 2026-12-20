@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useRight } from '../auth/rights'
-import { formatHtg, formatQuantity, refundWithTaxes } from '../lib/format'
+import { formatHtg, formatQuantity, plural, refundWithTaxes } from '../lib/format'
 import { toast } from '../lib/toast'
 import { linkClass } from '../ui/Button'
 import { Field, fieldClass } from '../ui/fields'
@@ -15,7 +15,8 @@ export function CancelDialog({ ticket, onClose }: DialogProps) {
   const cancel = useCancelTicket(ticket.id)
   const approval = useRight('cancel')
   const onCard = ticket.payments.filter((p) => p.kind === 'store_card').reduce((sum, p) => sum + p.amountCents, 0)
-  const byHand = ticket.totalCents - onCard
+  const inPoints = ticket.pointsRefundableCents
+  const byHand = ticket.totalCents - onCard - inPoints
   return (
     <Modal
       title="Annuler cette vente ?"
@@ -40,6 +41,7 @@ export function CancelDialog({ ticket, onClose }: DialogProps) {
       <p className="mt-2 mb-5 text-muted">
         Les articles reviennent en stock et la vente sort des totaux. Le ticket reste visible.
         {onCard > 0 && ` ${formatHtg(onCard)} retournent seuls sur la carte du client.`}
+        {inPoints > 0 && ` ${plural(inPoints / 100, 'point')} retournent seuls chez le client.`}
         {byHand > 0 && ` Si le client a déjà payé ${formatHtg(byHand)}, rendez-lui l’argent vous-même.`}
       </p>
       <div className="grid gap-5">
@@ -68,7 +70,7 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
   const approval = useRight('refund')
 
   // For what a store card did not pay. The API cannot pay back mobile money yet, so it is not offered.
-  const methods = usePaymentMethods().data?.paymentMethods.filter((m) => m.kind !== 'mobile' && m.kind !== 'store_card') ?? []
+  const methods = usePaymentMethods().data?.paymentMethods.filter((m) => m.kind !== 'mobile' && m.kind !== 'store_card' && m.kind !== 'points') ?? []
   const method = methods.find((m) => m.id === methodId) ?? methods.find((m) => m.kind === 'cash') ?? methods[0]
 
   const chosen = lines.map((line) => ({ line, quantity: Number(quantities[line.lineId] || 0) }))
@@ -77,9 +79,11 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
   )
   const items = chosen.filter((c) => c.quantity > 0)
   const total = items.reduce((sum, { line, quantity }) => sum + refundWithTaxes(line, quantity), 0)
-  const toCard = Math.min(total, ticket.cardRefundableCents)
-  const byHand = total - toCard
-  const askMethod = toCard === 0 || byHand > 0
+  const points = Math.floor(Math.min(total, ticket.pointsRefundableCents) / 100) // whole points, like the API
+  const toCard = Math.min(total - points * 100, ticket.cardRefundableCents)
+  const alone = points * 100 + toCard
+  const byHand = total - alone
+  const askMethod = alone === 0 || byHand > 0
 
   return (
     <Modal
@@ -138,9 +142,10 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
           </li>
         ))}
       </ul>
+      {points > 0 && <p className="mb-4 font-semibold">{plural(points, 'point')} retournent seuls chez le client.</p>}
       {toCard > 0 && <p className="mb-4 font-semibold">{formatHtg(toCard)} retournent seuls sur la carte du client.</p>}
       {askMethod && (
-        <Field label={toCard > 0 ? `Rendre les ${formatHtg(byHand)} qui restent en` : 'Rendre l’argent en'}>
+        <Field label={alone > 0 ? `Rendre les ${formatHtg(byHand)} qui restent en` : 'Rendre l’argent en'}>
           <select value={method?.id ?? ''} onChange={(e) => setMethodId(Number(e.target.value))} className={fieldClass}>
             {methods.map((m) => (
               <option key={m.id} value={m.id}>

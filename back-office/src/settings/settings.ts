@@ -31,6 +31,11 @@ export const useUpdateMethod = (id: number) =>
 export type ReceiptFields = Omit<PaperTexts, 'address' | 'phone'>
 export const useSaveReceipt = () => useSettingsChange('receipt', (body: ReceiptFields) => api('/settings/receipt', { method: 'PUT', body }))
 
+export const usePointsRate = () => useQuery({ queryKey: ['points-rate'], queryFn: () => api<{ rate: number }>('/settings/points') })
+// The first time, every shop gets « Points » among its payments.
+export const useSavePointsRate = () =>
+  useSettingsChange(['points-rate', 'payment-methods'], (body: { rate: number }) => api('/settings/points', { method: 'PUT', body }))
+
 export type CardRules = { design: DesignId; pinFromCents: number; pinlessMaxCents: number }
 export const useCardRules = () => useQuery({ queryKey: ['card-rules'], queryFn: () => api<CardRules>('/settings/cards') })
 export const useSaveCardRules = () => useSettingsChange('card-rules', (body: CardRules) => api('/settings/cards', { method: 'PUT', body }))

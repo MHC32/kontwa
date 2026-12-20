@@ -11,6 +11,7 @@ import { LINE_OPTIONS, readOptions } from '../modifiers.js'
 import { discountCents, lineTotalCents, type RoundingRule, refundLineCents, roundCash, spreadDiscount } from '../money.js'
 import { cardTokenSchema, chargeCard, moveBalance, readTap } from '../payments/store-card.js'
 import { TIMEZONE } from '../period.js'
+import { movePoints, POINT_CENTS, pointsFor, pointsKept, TICKET_POINTS } from '../points.js'
 import { computeReport } from '../report.js'
 import { TILL_RIGHTS } from '../rights.js'
 import { returningShift, sellingShift } from '../shift.js'
@@ -33,6 +34,8 @@ const paymentInput = z.union([
       pin: pinSchema.optional(),
     })
     .strict(),
+  // Points of the customer of this sale, in whole points.
+  z.object({ methodId: z.number().int().positive(), points: z.number().int().positive().max(1_000_000) }).strict(),
 ])
 
 /** The same item with the same extras is one line; with other extras, another line. */
@@ -65,7 +68,8 @@ const createBody = z.object({
     .array(paymentInput)
     .min(1)
     .max(5)
-    .refine((payments) => payments.filter((p) => 'cardToken' in p).length <= 1, 'One store card per ticket'),
+    .refine((payments) => payments.filter((p) => 'cardToken' in p).length <= 1, 'One store card per ticket')
+    .refine((payments) => payments.filter((p) => 'points' in p).length <= 1, 'Points once per ticket'),
 })
 
 const listQuery = z.object({
@@ -124,7 +128,7 @@ type Ticket = {
 type Method = {
   id: number
   name: string
-  kind: 'cash' | 'mobile' | 'card' | 'store_card' | 'other'
+  kind: 'cash' | 'mobile' | 'card' | 'store_card' | 'points' | 'other'
   rounding_step_cents: number | null
   rounding_rule: RoundingRule
 }
@@ -137,7 +141,14 @@ type PaymentRow = {
   cardId: number | null
 }
 type Intent = { id: number; method_id: number; status: string; amount_cents: number; used: boolean }
-const FIELD_BY_KIND = { cash: 'tenderedCents', mobile: 'intentId', card: 'amountCents', store_card: 'cardToken', other: 'amountCents' } as const
+const FIELD_BY_KIND = {
+  cash: 'tenderedCents',
+  mobile: 'intentId',
+  card: 'amountCents',
+  store_card: 'cardToken',
+  points: 'points',
+  other: 'amountCents',
+} as const
 
 /**
  * Splits the bill between methods. Non-cash amounts are taken as given; cash pays what is left,
@@ -169,6 +180,10 @@ function settle(
       if (intent.used) throw new HttpError(409, 'payment_already_used', 'Ce paiement a déjà servi pour un autre ticket')
       nonCashCents += intent.amount_cents
       rows.push({ method, amountCents: intent.amount_cents, tenderedCents: null, changeCents: 0, intentId: intent.id, cardId: null })
+    } else if ('points' in p) {
+      const amountCents = p.points * POINT_CENTS
+      nonCashCents += amountCents
+      rows.push({ method, amountCents, tenderedCents: null, changeCents: 0, intentId: null, cardId: null })
     } else {
       nonCashCents += p.amountCents
       rows.push({ method, amountCents: p.amountCents, tenderedCents: null, changeCents: 0, intentId: null, cardId: isStoreCard ? storeCardId : null })
@@ -202,7 +217,7 @@ function settle(
 async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clientId: string): Promise<Ticket | undefined> {
   const { rows } = await db.query<Ticket>(
     `SELECT t.id, t.kind, t.refund_of AS "refundOf", t.client_id AS "clientId", t.code, t.created_at AS "createdAt", t.total_cents AS "totalCents",
-            t.rounding_cents AS "roundingCents", ${TICKET_TAXES} AS taxes,
+            t.rounding_cents AS "roundingCents", ${TICKET_TAXES} AS taxes, ${TICKET_POINTS} AS points,
             (SELECT coalesce(sum(change_cents), 0)::int FROM payments WHERE ticket_id = t.id) AS "changeCents",
             CASE WHEN t.discount_id IS NOT NULL THEN json_build_object('id', t.discount_id, 'name', t.discount_name, 'cents', t.discount_cents) END AS discount,
             (SELECT json_build_object('id', c.id, 'name', c.full_name, 'phone', c.phone) FROM customers c WHERE c.id = t.customer_id) AS customer,
@@ -238,9 +253,11 @@ const clientIdReused = () => new HttpError(422, 'client_id_reused', 'Cet identif
 function assertSameSale(ticket: Ticket, body: SaleBody): Ticket {
   if (ticket.kind !== 'sale') throw clientIdReused()
   // What the till sent for each payment: the cash handed over, or the amount charged.
-  const paid = (payments: Array<{ methodId: number; tenderedCents?: number | null; amountCents?: number; intentId?: number | null }>) =>
+  const paid = (
+    payments: Array<{ methodId: number; tenderedCents?: number | null; amountCents?: number; intentId?: number | null; points?: number }>,
+  ) =>
     payments
-      .map((p) => `${p.methodId}:${p.tenderedCents ?? (p.intentId ? `intent${p.intentId}` : p.amountCents)}`)
+      .map((p) => `${p.methodId}:${p.tenderedCents ?? (p.intentId ? `intent${p.intentId}` : p.points ? p.points * POINT_CENTS : p.amountCents)}`)
       .sort()
       .join(',')
   if (
@@ -262,6 +279,9 @@ function assertSameRefund(ticket: Ticket, saleId: number, body: RefundBody): Tic
   if (ticket.kind !== 'refund' || ticket.refundOf !== saleId || ticket.items.length !== body.items.length || !same) throw clientIdReused()
   return ticket
 }
+
+/** Cents of a ticket `t` paid, or given back, in points. */
+const PAID_IN_POINTS = `(SELECT coalesce(sum(amount_cents), 0) FROM payments WHERE ticket_id = t.id AND kind = 'points')`
 
 const isDuplicateSale = (error: unknown) => (error as { constraint?: string }).constraint === 'tickets_store_client_key'
 
@@ -398,10 +418,15 @@ ticketsRouter.post('/tickets', async (req, res) => {
       new Map(intentRows.map((i) => [i.id, i])),
       tap?.cardId ?? null,
     )
+    const spentPoints = body.payments.reduce((sum, p) => sum + ('points' in p ? p.points : 0), 0)
+    if (spentPoints && customerId === null) throw new HttpError(422, 'customer_required', 'Choisissez le client qui paie avec ses points')
+    const { rows: program } = await db.query<{ rate: number }>('SELECT points_rate AS rate FROM businesses WHERE id = $1', [businessId])
+    // Not on a tax, which is not ours, nor on the part paid with points.
+    const earnedPoints = customerId === null ? 0 : pointsFor(totalCents - addedTaxCents - spentPoints * POINT_CENTS, program[0]!.rate)
 
     const { rows } = await db.query<{ id: number }>(
-      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, shift_id, discount_id, discount_name, discount_cents, customer_id, added_tax_cents, approved_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, shift_id, discount_id, discount_name, discount_cents, customer_id, added_tax_cents, approved_by, points_earned)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
       [
         clientId,
         newCode(),
@@ -416,9 +441,15 @@ ticketsRouter.post('/tickets', async (req, res) => {
         customerId,
         addedTaxCents,
         discount?.restricted ? (approver?.id ?? null) : null,
+        earnedPoints,
       ],
     )
     const created = rows[0]!
+    if (customerId !== null) {
+      const move = { customerId, storeId, employeeId, ticketId: created.id }
+      await movePoints(db, { ...move, kind: 'spent', points: -spentPoints })
+      await movePoints(db, { ...move, kind: 'earned', points: earnedPoints })
+    }
     for (const p of paymentRows) {
       await db.query(
         `INSERT INTO payments (ticket_id, method_id, method_name, kind, amount_cents, tendered_cents, change_cents, intent_id, card_id)
@@ -528,6 +559,11 @@ ticketsRouter.post('/tickets/:id/cancel', async (req, res) => {
     )
     for (const p of charged)
       await moveBalance(db, { kind: 'cancel', cardId: p.card_id, amountCents: p.amount_cents, employeeId, storeId, ticketId: id })
+    const { rows: pointed } = await db.query<{ customer_id: number; points: number }>(
+      'SELECT customer_id, sum(points)::int AS points FROM point_movements WHERE ticket_id = $1 GROUP BY customer_id',
+      [id],
+    )
+    for (const p of pointed) await movePoints(db, { kind: 'cancel', customerId: p.customer_id, points: -p.points, storeId, employeeId, ticketId: id })
     // ponytail: other methods return no money by themselves; it is given back by hand or by a refund.
     const { rows: sold } = await db.query<{ product_id: number; quantity: number }>(
       // What really left the shelves: the item, or the components it was made of that day.
@@ -581,8 +617,17 @@ ticketsRouter.post('/tickets/:id/refund', async (req, res) => {
 
   const [status, ticket] = await withTransaction(async (db) => {
     // Locking the sale makes two refunds of it wait for each other, so together they never exceed it.
-    const { rows } = await db.query<{ status: string; kind: string; shift_id: number | null; customer_id: number | null }>(
-      'SELECT status, kind, shift_id, customer_id FROM tickets WHERE id = $1 AND store_id = $2 FOR UPDATE',
+    const { rows } = await db.query<{
+      status: string
+      kind: string
+      shift_id: number | null
+      customer_id: number | null
+      points_earned: number
+      base_cents: number
+    }>(
+      // base_cents: what earned the points
+      `SELECT t.status, t.kind, t.shift_id, t.customer_id, t.points_earned,
+              (t.total_cents - t.added_tax_cents - ${PAID_IN_POINTS})::int AS base_cents FROM tickets t WHERE t.id = $1 AND t.store_id = $2 FOR UPDATE OF t`,
       [saleId, storeId],
     )
     const sale = rows[0]
@@ -653,10 +698,35 @@ ticketsRouter.post('/tickets/:id/refund', async (req, res) => {
        FROM payments p WHERE p.ticket_id = $1 AND p.card_id IS NOT NULL`,
       [saleId],
     )
+    // Points first: whole ones, and never more than the sale took.
+    const { rows: before } = await db.query<{
+      method_id: number | null
+      method_name: string
+      spent: number
+      given: number
+      taken: number
+      base: number
+    }>(
+      `SELECT (SELECT method_id FROM payments WHERE ticket_id = $1 AND kind = 'points') AS method_id,
+              (SELECT method_name FROM payments WHERE ticket_id = $1 AND kind = 'points') AS method_name,
+              (SELECT ${PAID_IN_POINTS} FROM tickets t WHERE t.id = $1)::int AS spent, coalesce(sum(r.in_points), 0)::int AS given,
+              coalesce(sum(r.points_earned), 0)::int AS taken, coalesce(sum(r.total_cents - r.added_tax_cents - r.in_points), 0)::int AS base
+       FROM (SELECT t.points_earned, t.total_cents, t.added_tax_cents, ${PAID_IN_POINTS} AS in_points FROM tickets t WHERE t.refund_of = $1) r`,
+      [saleId],
+    )
+    const points = before[0]!
+    const backPoints = Math.floor(Math.min(totalCents, points.spent - points.given) / POINT_CENTS)
+    const pointCents = backPoints * POINT_CENTS
+    const keptBase = sale.base_cents - points.base - (totalCents - addedTaxCents - pointCents)
+    const takenPoints = sale.points_earned - points.taken - pointsKept(sale.points_earned, keptBase, sale.base_cents)
+
     const card = onCard[0]
-    const cardCents = Math.min(totalCents, card?.left_cents ?? 0)
-    const restCents = totalCents - cardCents
+    const cardCents = Math.min(totalCents - pointCents, card?.left_cents ?? 0)
+    const restCents = totalCents - pointCents - cardCents
     const paidBack: Array<{ methodId: number; name: string; kind: Method['kind']; amountCents: number; cardId: number | null }> = []
+    if (points.method_id && pointCents > 0) {
+      paidBack.push({ methodId: points.method_id, name: points.method_name, kind: 'points', amountCents: pointCents, cardId: null })
+    }
     if (card && cardCents > 0) {
       paidBack.push({ methodId: card.method_id, name: card.method_name, kind: 'store_card', amountCents: cardCents, cardId: card.card_id })
     }
@@ -671,6 +741,9 @@ ticketsRouter.post('/tickets/:id/refund', async (req, res) => {
       if (method.kind === 'mobile') {
         throw new HttpError(422, 'refund_method_unsupported', 'Le remboursement par paiement mobile n’existe pas encore : rendez en espèces')
       }
+      if (method.kind === 'points') {
+        throw new HttpError(422, 'refund_method_unsupported', 'Les points n’ont pas payé ce montant : rendez-le autrement')
+      }
       if (method.kind === 'store_card') {
         throw new HttpError(422, 'refund_method_unsupported', 'La carte du magasin n’a pas payé ce montant : rendez-le autrement')
       }
@@ -682,8 +755,8 @@ ticketsRouter.post('/tickets/:id/refund', async (req, res) => {
 
     const shiftId = await returningShift(db, storeId, employeeId, sale.shift_id)
     const { rows: created } = await db.query<{ id: number }>(
-      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, kind, refund_of, shift_id, customer_id, added_tax_cents, approved_by)
-       VALUES ($1, $2, $3, $4, $5, $6, 'refund', $7, $8, $9, $10, $11) RETURNING id`,
+      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, kind, refund_of, shift_id, customer_id, added_tax_cents, approved_by, points_earned)
+       VALUES ($1, $2, $3, $4, $5, $6, 'refund', $7, $8, $9, $10, $11, $12) RETURNING id`,
       [
         body.clientId,
         newCode(),
@@ -696,9 +769,15 @@ ticketsRouter.post('/tickets/:id/refund', async (req, res) => {
         sale.customer_id,
         addedTaxCents,
         approver?.id ?? null,
+        takenPoints,
       ],
     )
     const refundId = created[0]!.id
+    if (sale.customer_id !== null) {
+      const move = { kind: 'refund' as const, customerId: sale.customer_id, storeId, employeeId, ticketId: refundId }
+      await movePoints(db, { ...move, points: backPoints })
+      await movePoints(db, { ...move, points: -takenPoints })
+    }
     for (const p of paidBack) {
       await db.query(`INSERT INTO payments (ticket_id, method_id, method_name, kind, amount_cents, card_id) VALUES ($1, $2, $3, $4, $5, $6)`, [
         refundId,

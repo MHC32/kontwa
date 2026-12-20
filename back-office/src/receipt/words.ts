@@ -13,6 +13,8 @@ const fr = {
   change: 'Monnaie rendue',
   inside: 'compris', // "TCA 10 %, compris"
   left: 'Reste sur la carte',
+  earned: 'Points gagnés',
+  points: 'Vos points',
   phone: 'Tél.',
   taxNumber: 'NIF',
 }
@@ -29,6 +31,8 @@ const ht: typeof fr = {
   change: 'Monnen',
   inside: 'ladan l',
   left: 'Rès sou kat la',
+  earned: 'Pwen ou fè',
+  points: 'Pwen ou genyen',
   phone: 'Tel.',
   taxNumber: 'NIF',
 }

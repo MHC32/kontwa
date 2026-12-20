@@ -1,11 +1,11 @@
-import { Banknote, CreditCard, Nfc, Smartphone, Wallet } from 'lucide-react'
+import { Banknote, CreditCard, Gift, Nfc, Smartphone, Wallet } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useRight } from '../auth/rights'
 import { ReadCard } from '../cards/TapZone'
 import { AMOUNT } from '../catalog/inputs'
 import { PIN_INPUT } from '../employees/AccessDialogs'
 import { ApiError } from '../lib/api'
-import { formatHtg, formatTime, parseDecimal } from '../lib/format'
+import { centsToText, formatHtg, formatTime, formatWhole, parseDecimal, plural } from '../lib/format'
 import type { useSendOnce } from '../lib/send-once'
 import { Button } from '../ui/Button'
 import { Field, fieldClass } from '../ui/fields'
@@ -16,6 +16,7 @@ import {
   cashDue,
   type Method,
   type Payment,
+  POINT_CENTS,
   quickCash,
   type Sale,
   saleItems,
@@ -28,22 +29,36 @@ import {
   useUnusedIntents,
 } from './till'
 
-const ICONS = { cash: Banknote, store_card: Nfc, mobile: Smartphone, card: CreditCard, other: Wallet }
+const ICONS = { cash: Banknote, store_card: Nfc, mobile: Smartphone, card: CreditCard, points: Gift, other: Wallet }
 type Once = ReturnType<typeof useSendOnce>
 type PaySheetProps = { basket: Basket; saleId: string; mobile: Once; onClose: () => void; onSold: (sale: Sale) => void }
 
-// ponytail: one way to pay per sale. The API already splits a bill; add it here when shops ask.
+type Part = { payment: Payment; name: string; cents: number }
+const ONCE = new Set<Method['kind']>(['store_card', 'points']) // the API takes one card, and points once, per ticket
+
+/** The bill, paid in one go or in parts: each part is kept here, and the sale leaves when nothing is left to pay. */
 export function PaySheet({ basket, saleId, mobile, onClose, onSold }: PaySheetProps) {
   const methods = useMethods()
   const [method, setMethod] = useState<Method | null>(null)
+  const [parts, setParts] = useState<Part[]>([])
   const sell = useSell()
   const { total } = totals(basket)
+  const left = total - parts.reduce((sum, p) => sum + p.cents, 0)
+  const points = basket.buyer?.points ?? 0
   const approval = useRight('discount')
   const [approved, setApproved] = useState(false)
   const asksPin = !!basket.discount?.restricted && approval.asksPin
+  const choices = methods.data?.paymentMethods.filter(
+    (m) => (m.kind !== 'points' || points > 0) && !(ONCE.has(m.kind) && parts.some((p) => p.payment.methodId === m.id)),
+  )
   // Pressing again after a lost answer sends the same sale under the same id: the API never sells it twice.
-  const pay = (payment: Payment, onError?: (error: Error) => void) => {
-    if (sell.isPending) return
+  const pay = (payment: Payment, cents: number, onError?: (error: Error) => void) => {
+    if (sell.isPending || !method) return
+    if (cents < left) {
+      setParts([...parts, { payment, name: method.name, cents }])
+      setMethod(null)
+      return
+    }
     sell.mutate(
       {
         clientId: saleId,
@@ -51,19 +66,52 @@ export function PaySheet({ basket, saleId, mobile, onClose, onSold }: PaySheetPr
         ...(basket.discount && { discountId: basket.discount.id }),
         ...(basket.buyer && { customerId: basket.buyer.id }),
         ...(asksPin && approval.body),
-        payments: [payment],
+        payments: [...parts.map((p) => p.payment), payment],
       },
       { onSuccess: onSold, ...(onError && { onError }) },
     )
   }
-  const way = { total, pending: sell.isPending, error: sell.error, pay }
+  const taken = parts.flatMap(({ payment }) => ('intentId' in payment ? [payment.intentId] : []))
+  const way = { left, pending: sell.isPending, error: sell.error, pay }
   return (
     <Sheet
       title={method?.name ?? 'Encaisser'}
       onClose={onClose}
-      top={<p className="mt-1 font-bold font-display text-[2.2rem] tabular-nums leading-tight">{formatHtg(total)}</p>}
+      top={
+        <>
+          <p className="mt-1 font-bold font-display text-[2.2rem] tabular-nums leading-tight">{formatHtg(left)}</p>
+          {parts.length > 0 && <p className="text-on-soft">restent à payer sur {formatHtg(total)}</p>}
+        </>
+      }
     >
       <div className="flex flex-1 flex-col gap-5 px-7 py-6">
+        {parts.length > 0 && (
+          <ul aria-label="Déjà payé" className="rounded-[14px] bg-success-soft px-5 text-success">
+            {parts.map((p, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: two parts may be the same amount on the same method
+              <li key={i} className="flex items-center justify-between gap-4 py-3">
+                <span className="font-semibold">
+                  {p.name} : {formatHtg(p.cents)}
+                </span>
+                {/* Money already taken from a phone cannot be taken off the list: it waits for its ticket. */}
+                {!('intentId' in p.payment) && !sell.isPending && (
+                  <button
+                    type="button"
+                    aria-label={`Retirer ${p.name}`}
+                    onClick={() => {
+                      sell.reset()
+                      setParts(parts.filter((other) => other !== p))
+                      setMethod(null)
+                    }}
+                    className="font-semibold underline underline-offset-3"
+                  >
+                    Retirer
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
         {asksPin && !approved ? (
           <Approval name={basket.discount?.name ?? ''} approval={approval} onApproved={() => setApproved(true)} />
         ) : !method ? (
@@ -71,7 +119,7 @@ export function PaySheet({ basket, saleId, mobile, onClose, onSold }: PaySheetPr
             {methods.error && <Alert>{methods.error.message}</Alert>}
             {methods.isPending && <Loading>Chargement…</Loading>}
             <ul className="grid gap-3">
-              {methods.data?.paymentMethods.map((m) => {
+              {choices?.map((m) => {
                 const Icon = ICONS[m.kind]
                 return (
                   <li key={m.id}>
@@ -82,17 +130,24 @@ export function PaySheet({ basket, saleId, mobile, onClose, onSold }: PaySheetPr
                     >
                       <Icon className="size-7 text-link" aria-hidden="true" />
                       {m.name}
+                      {m.kind === 'points' && <span className="ml-auto font-normal text-base text-muted">{formatWhole(points * POINT_CENTS)}</span>}
                     </button>
                   </li>
                 )
               })}
             </ul>
+            <p className="text-muted">
+              Le client paie en deux fois ? Commencez par la carte, le téléphone ou les points, et finissez par les espèces.
+            </p>
           </>
         ) : (
           <>
             {method.kind === 'cash' && <Cash method={method} {...way} />}
             {method.kind === 'store_card' && <StoreCardWay method={method} {...way} />}
-            {method.kind === 'mobile' && <Mobile method={method} saleId={saleId} once={mobile} phone={basket.buyer?.phone ?? ''} {...way} />}
+            {method.kind === 'mobile' && (
+              <Mobile method={method} saleId={saleId} once={mobile} phone={basket.buyer?.phone ?? ''} taken={taken} {...way} />
+            )}
+            {method.kind === 'points' && <Points method={method} has={points} {...way} />}
             {(method.kind === 'card' || method.kind === 'other') && <Other method={method} {...way} />}
             <Button
               disabled={sell.isPending}
@@ -134,10 +189,32 @@ function Approval({ name, approval, onApproved }: { name: string; approval: Retu
 
 type WayProps = {
   method: Method
-  total: number
+  left: number
   pending: boolean
   error: Error | null
-  pay: (payment: Payment, onError?: (error: Error) => void) => void
+  pay: (payment: Payment, cents: number, onError?: (error: Error) => void) => void
+}
+
+/** How much goes on this payment: all that is left, unless the customer wants to pay the rest another way. */
+function usePart(left: number) {
+  const [text, setText] = useState(centsToText(left))
+  const typed = parseDecimal(text, 2)
+  const cents = typed && typed <= left ? typed : null
+  const field = (
+    <Field
+      label="Montant (HTG)"
+      hint={
+        cents === null
+          ? `Entre 0,01 et ${formatHtg(left)}.`
+          : cents < left
+            ? `Il restera ${formatHtg(left - cents)} à payer autrement.`
+            : 'Baissez-le si le client paie le reste autrement.'
+      }
+    >
+      <input {...AMOUNT} value={text} onChange={(e) => setText(e.target.value)} className={`${fieldClass} text-2xl`} />
+    </Field>
+  )
+  return { cents, field }
 }
 
 /** A sale sent twice with another payment: the first one went through, only its answer was lost. */
@@ -150,8 +227,8 @@ const Refusal = ({ error }: { error: Error | null }) =>
     </Alert>
   )
 
-function Cash({ method, total, pending, error, pay }: WayProps) {
-  const due = cashDue(total, method)
+function Cash({ method, left, pending, error, pay }: WayProps) {
+  const due = cashDue(left, method)
   const [text, setText] = useState('')
   const given = parseDecimal(text, 2)
   const enough = given !== null && given >= due
@@ -159,15 +236,20 @@ function Cash({ method, total, pending, error, pay }: WayProps) {
     <form
       onSubmit={(event) => {
         event.preventDefault()
-        if (enough) pay({ methodId: method.id, tenderedCents: given })
+        if (enough) pay({ methodId: method.id, tenderedCents: given }, left)
       }}
       className="grid gap-5"
     >
-      {due !== total && <p className="font-semibold">À prendre en espèces : {formatHtg(due)}</p>}
+      {due !== left && <p className="font-semibold">À prendre en espèces : {formatHtg(due)}</p>}
       <fieldset className="grid grid-cols-2 gap-3">
         <legend className="mb-2 font-semibold">Le client donne</legend>
         {quickCash(due).map((cents) => (
-          <Button key={cents} disabled={pending} onClick={() => pay({ methodId: method.id, tenderedCents: cents })} className="py-4! tabular-nums">
+          <Button
+            key={cents}
+            disabled={pending}
+            onClick={() => pay({ methodId: method.id, tenderedCents: cents }, left)}
+            className="py-4! tabular-nums"
+          >
             {formatHtg(cents)}
           </Button>
         ))}
@@ -189,23 +271,28 @@ function Cash({ method, total, pending, error, pay }: WayProps) {
   )
 }
 
-function StoreCardWay({ method, total, pending, error, pay }: WayProps) {
+function StoreCardWay({ method, left, pending, error, pay }: WayProps) {
   const [token, setToken] = useState<string | null>(null) // kept while the customer types the PIN
   const [pin, setPin] = useState('')
+  const { cents, field } = usePart(left)
   const charge = (cardToken: string, typed?: string) =>
-    pay({ methodId: method.id, amountCents: total, cardToken, ...(typed && { pin: typed }) }, (refused) => {
+    cents !== null &&
+    pay({ methodId: method.id, amountCents: cents, cardToken, ...(typed && { pin: typed }) }, cents, (refused) => {
       setPin('')
       // The API decides when a PIN is needed. Any refusal but a wrong PIN starts again from the tap.
       const asksPin = refused instanceof ApiError && (refused.code === 'card_pin_required' || refused.code === 'card_pin_invalid')
       setToken(asksPin ? cardToken : null)
     })
+  // The card is charged with the last payment, when the customer has put it away: their PIN is asked now.
+  const tap = (tapped: string) => (cents === left ? charge(tapped) : setToken(tapped))
   const shown = error instanceof ApiError && error.code === 'card_pin_required' ? null : error
   if (pending) return <Loading className="py-10 text-center">Paiement en cours…</Loading>
   if (token === null) {
     return (
       <>
+        {field}
         <Refusal error={shown} />
-        <ReadCard onToken={(tapped) => charge(tapped)} />
+        <ReadCard disabled={cents === null} onToken={tap} />
       </>
     )
   }
@@ -231,34 +318,81 @@ function StoreCardWay({ method, total, pending, error, pay }: WayProps) {
         />
       </Field>
       <Button type="submit" variant="main" disabled={pin.length !== 4} className="py-4! text-lg">
-        Payer {formatHtg(total)}
+        Payer {formatHtg(cents ?? left)}
+      </Button>
+    </form>
+  )
+}
+
+/** One point pays one gourde. The customer says how many; the rest is paid another way. */
+function Points({ method, has, left, pending, error, pay }: WayProps & { has: number }) {
+  const most = Math.min(has, Math.floor(left / POINT_CENTS))
+  const [text, setText] = useState(String(most))
+  const points = /^\d{1,7}$/.test(text.trim()) ? Number(text) : 0
+  const good = points > 0 && points <= most
+  const rest = left - points * POINT_CENTS
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (good) pay({ methodId: method.id, points }, points * POINT_CENTS)
+      }}
+      className="grid gap-5"
+    >
+      <p>
+        Ce client a <strong>{plural(has, 'point')}</strong>. Un point vaut 1 HTG.
+      </p>
+      <Field
+        label="Points à utiliser"
+        hint={!good ? `De 1 à ${formatWhole(most * POINT_CENTS)}.` : rest > 0 ? `Il restera ${formatHtg(rest)} à payer autrement.` : undefined}
+      >
+        <input inputMode="numeric" value={text} onChange={(e) => setText(e.target.value)} className={`${fieldClass} text-2xl`} />
+      </Field>
+      <Refusal error={error} />
+      <Button type="submit" variant="main" pending={pending} disabled={!good} className="py-4! text-lg">
+        Utiliser ces points
       </Button>
     </form>
   )
 }
 
 /** Payment first, ticket second: the customer confirms on their phone, then the sale is recorded by itself. */
-function Mobile({ method, saleId, once, phone: known, total, pending, error, pay }: WayProps & { saleId: string; once: Once; phone: string }) {
+function Mobile({
+  method,
+  saleId,
+  once,
+  phone: known,
+  taken,
+  left,
+  pending,
+  error,
+  pay,
+}: WayProps & { saleId: string; once: Once; phone: string; taken: number[] }) {
   const [phone, setPhone] = useState(known)
+  const { cents, field } = usePart(left)
+  const asked = useRef(left) // what the customer is confirming, whatever the box says since
   const ask = useAskMobile()
   const intent = useIntent(ask.data?.id)
   const unused = useUnusedIntents(method.id)
   const status = intent.data?.status ?? ask.data?.status
-  const late = unused.data?.intents.filter((i) => i.amountCents === total && i.id !== ask.data?.id) ?? []
-  const finish = (intentId: number) => pay({ methodId: method.id, intentId })
+  const late = unused.data?.intents.filter((i) => i.amountCents <= left && i.id !== ask.data?.id && !taken.includes(i.id)) ?? []
+  const finish = (intentId: number, amount: number) => pay({ methodId: method.id, intentId }, amount)
 
   const accepted = status === 'accepted' ? ask.data?.id : undefined
   const recorded = useRef<number>(undefined)
   useEffect(() => {
     if (accepted === undefined || recorded.current === accepted) return
     recorded.current = accepted
-    finish(accepted)
+    finish(accepted, asked.current)
   })
 
   const request = () => {
     if (status === 'declined') once.renew() // the same request would only bring back the same refusal
-    const body = { methodId: method.id, amountCents: total, ...(method.asksPhone && { phone }) }
-    ask.mutate({ clientId: once.idFor({ saleId, ...body }), ...body })
+    if (cents === null) return
+    asked.current = cents
+    // `taken`: a second part of the same amount is another request, not the money already counted.
+    const body = { methodId: method.id, amountCents: cents, ...(method.asksPhone && { phone }) }
+    ask.mutate({ clientId: once.idFor({ saleId, taken, ...body }), ...body })
   }
   if (status === 'pending') {
     return (
@@ -280,7 +414,7 @@ function Mobile({ method, saleId, once, phone: known, total, pending, error, pay
         </p>
         <Refusal error={error} />
         {error && (
-          <Button variant="main" onClick={() => finish(accepted)}>
+          <Button variant="main" onClick={() => finish(accepted, asked.current)}>
             Enregistrer la vente
           </Button>
         )}
@@ -300,12 +434,13 @@ function Mobile({ method, saleId, once, phone: known, total, pending, error, pay
           <p className="font-semibold">
             {formatHtg(i.amountCents)} reçus à {formatTime(i.createdAt)}, sans ticket.
           </p>
-          <Button disabled={pending} onClick={() => finish(i.id)} className="text-text">
+          <Button disabled={pending} onClick={() => finish(i.id, i.amountCents)} className="text-text">
             C’est ce client
           </Button>
         </div>
       ))}
       {status === 'declined' && <Alert>Paiement refusé. Rien n’a été vendu.</Alert>}
+      {field}
       {method.asksPhone && (
         <Field label={`Numéro ${method.name} du client`}>
           <input
@@ -320,19 +455,29 @@ function Mobile({ method, saleId, once, phone: known, total, pending, error, pay
         </Field>
       )}
       <Refusal error={ask.error ?? error} />
-      <Button type="submit" variant="main" pending={ask.isPending} className="py-4! text-lg">
-        {status === 'declined' ? 'Demander encore' : `Demander ${formatHtg(total)}`}
+      <Button type="submit" variant="main" pending={ask.isPending} disabled={cents === null} className="py-4! text-lg">
+        {status === 'declined' ? 'Demander encore' : `Demander ${formatHtg(cents ?? left)}`}
       </Button>
     </form>
   )
 }
 
-const Other = ({ method, total, pending, error, pay }: WayProps) => (
-  <>
-    <p className="text-muted">Encaissez d’abord {formatHtg(total)} avec votre appareil, puis validez ici.</p>
-    <Refusal error={error} />
-    <Button variant="main" pending={pending} onClick={() => pay({ methodId: method.id, amountCents: total })} className="py-4! text-lg">
-      L’argent est reçu
-    </Button>
-  </>
-)
+function Other({ method, left, pending, error, pay }: WayProps) {
+  const { cents, field } = usePart(left)
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (cents !== null) pay({ methodId: method.id, amountCents: cents }, cents)
+      }}
+      className="grid gap-5"
+    >
+      {field}
+      <p className="text-muted">Encaissez d’abord {formatHtg(cents ?? left)} avec votre appareil, puis validez ici.</p>
+      <Refusal error={error} />
+      <Button type="submit" variant="main" pending={pending} disabled={cents === null} className="py-4! text-lg">
+        L’argent est reçu
+      </Button>
+    </form>
+  )
+}

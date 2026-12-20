@@ -3,7 +3,7 @@ import type pg from 'pg'
 import { z } from 'zod'
 import { type Auth, authOf, requireRight } from '../auth.js'
 import { COST } from '../components.js'
-import { cell, money, parseCsv, sendCsv } from '../csv.js'
+import { cell, columnsAt, money, parseCsv, plain, sendCsv } from '../csv.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
 import { addItems, assertNeverSold, catalogConflict, itemFields, wholeUnits } from './catalog.js'
@@ -61,13 +61,6 @@ catalogFilesRouter.get('/store/products/export', requireRight('items'), async (_
     ]),
   )
 })
-
-const plain = (text: string) =>
-  text
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z]/g, '')
 
 /** "1 250,50", "1250.5" and "" (none). Anything else is refused, never guessed. */
 function number(text: string, label: string): number | null {
@@ -216,8 +209,7 @@ catalogFilesRouter.post('/store/products/import', requireRight('items'), async (
   const me = authOf(res.locals)
   const { csv, dryRun } = importBody.parse(req.body)
   const [header, ...lines] = parseCsv(csv)
-  const titles = header?.map(plain) ?? []
-  const at = Object.fromEntries(Object.entries(COLUMNS).map(([key, title]) => [key, titles.indexOf(plain(title))])) as Record<Column, number>
+  const at = columnsAt(header, COLUMNS)
   if (at.name < 0) throw new HttpError(422, 'no_name_column', 'La première ligne doit donner les titres des colonnes, dont « Nom »')
   if (!lines.length) throw new HttpError(422, 'empty_file', 'Ce fichier n’a aucun article')
   if (lines.length > MAX_ROWS) throw new HttpError(422, 'too_many_rows', `${MAX_ROWS} articles au plus par fichier`)

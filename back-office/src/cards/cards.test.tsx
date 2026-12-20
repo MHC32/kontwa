@@ -14,6 +14,8 @@ const CARD: StoreCard = {
   holderName: 'Nadia Essai',
   cardNumber: '950948217730',
   customerNumber: 12,
+  customerPoints: 0,
+  customerPhone: null,
   design: 'soley',
   balanceCents: 200_000,
   status: 'active',

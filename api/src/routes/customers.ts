@@ -1,13 +1,25 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { authOf, requireRight, requireRole } from '../auth.js'
-import { cardProgress, createCustomer, customerConflict, customerName, customerNotFound, customerPhone, markEarned } from '../customers.js'
+import {
+  cardProgress,
+  createCustomer,
+  customerAddress,
+  customerConflict,
+  customerEmail,
+  customerName,
+  customerNote,
+  customerNotFound,
+  customerPhone,
+  markEarned,
+} from '../customers.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
+import { movePoints } from '../points.js'
 
 export const customersRouter = Router()
 
-const body = z.object({ fullName: customerName, phone: customerPhone, note: z.string().trim().max(200).optional() })
+const body = z.object({ fullName: customerName, phone: customerPhone, note: customerNote, email: customerEmail, address: customerAddress })
 const listQuery = z.object({
   search: z.string().trim().min(2).max(40).optional(),
   card: z.enum(['with', 'without', 'waiting']).optional(), // waiting: earned, not given yet
@@ -16,7 +28,10 @@ const listQuery = z.object({
 })
 const idOf = (params: unknown) => z.object({ id: z.coerce.number().int().positive() }).parse(params).id
 
-const IDENTITY = `c.id, c.number, c.full_name AS "fullName", c.phone`
+const IDENTITY = `c.id, c.number, c.full_name AS "fullName", c.phone, c.points`
+const HISTORY = 20 // per page
+const TICKET = `t.id, t.code, t.kind, t.status, t.total_cents AS "totalCents", t.created_at AS "createdAt", t.store_id AS "storeId", s.name AS "storeName"
+  FROM tickets t JOIN stores s ON s.id = t.store_id`
 const CARD = `(SELECT k.id FROM store_cards k WHERE k.customer_id = c.id)`
 // $2 = part of the name, $3 = digits of the phone, $4 = the number on the card
 const MATCH = `c.business_id = $1 AND ($2::text IS NULL OR c.full_name ILIKE $2 OR c.phone LIKE $3 OR c.number = $4)`
@@ -70,8 +85,8 @@ customersRouter.get('/customers', requireRole('manager'), async (req, res) => {
 // A seller may add one: it happens in front of the customer, at the till.
 customersRouter.post('/customers', async (req, res) => {
   const { businessId, employeeId } = authOf(res.locals)
-  const { fullName, phone, note } = body.parse(req.body)
-  const id = await withTransaction((db) => createCustomer(db, { businessId, employeeId, fullName, phone: phone ?? null, note: note ?? null })).catch(
+  const person = body.parse(req.body)
+  const id = await withTransaction((db) => createCustomer(db, { businessId, employeeId, ...person, phone: person.phone ?? null })).catch(
     customerConflict,
   )
   const { rows } = await pool.query(`SELECT ${IDENTITY}, ${CARD} AS "cardId" FROM customers c WHERE id = $1`, [id])
@@ -79,31 +94,83 @@ customersRouter.post('/customers', async (req, res) => {
 })
 
 customersRouter.put('/customers/:id', requireRight('customers'), async (req, res) => {
-  const { fullName, phone, note } = body.parse(req.body)
+  const { fullName, phone, note, email, address } = body.parse(req.body)
   const { rows } = await pool
-    .query(`UPDATE customers c SET full_name = $3, phone = $4, note = $5 WHERE id = $1 AND business_id = $2 RETURNING ${IDENTITY}, note`, [
-      idOf(req.params),
-      authOf(res.locals).businessId,
-      fullName,
-      phone ?? null,
-      note || null,
-    ])
+    .query(
+      `UPDATE customers c SET full_name = $3, phone = $4, note = $5, email = $6, address = $7 WHERE id = $1 AND business_id = $2 RETURNING ${IDENTITY}, note, email, address`,
+      [idOf(req.params), authOf(res.locals).businessId, fullName, phone ?? null, note || null, email || null, address || null],
+    )
     .catch(customerConflict)
   if (!rows[0]) throw customerNotFound()
   res.json(rows[0])
+})
+
+// The next page of what they bought: from the ticket after the last one shown.
+customersRouter.get('/customers/:id/tickets', requireRole('manager'), async (req, res) => {
+  const { before } = z.object({ before: z.coerce.number().int().positive() }).parse(req.query)
+  const { rows } = await pool.query(
+    `SELECT ${TICKET} JOIN customers c ON c.id = t.customer_id WHERE c.id = $1 AND c.business_id = $2 AND t.id < $3 ORDER BY t.id DESC LIMIT ${HISTORY}`,
+    [idOf(req.params), authOf(res.locals).businessId, before],
+  )
+  res.json({ tickets: rows })
+})
+
+// Given for a birthday, or taken away after a mistake: by hand, with a reason that stays.
+customersRouter.post('/customers/:id/points', requireRight('customers'), async (req, res) => {
+  const { businessId, storeId, employeeId } = authOf(res.locals)
+  const { points, reason } = z
+    .object({
+      points: z
+        .number()
+        .int()
+        .min(-1_000_000)
+        .max(1_000_000)
+        .refine((n) => n !== 0),
+      reason: z.string().trim().min(1).max(200),
+    })
+    .parse(req.body)
+  const id = idOf(req.params)
+  await withTransaction(async (db) => {
+    const known = await db.query('SELECT 1 FROM customers WHERE id = $1 AND business_id = $2', [id, businessId])
+    if (!known.rowCount) throw customerNotFound()
+    await movePoints(db, { kind: 'adjust', customerId: id, points, reason, storeId, employeeId })
+  })
+  res.status(204).end()
+})
+
+customersRouter.get('/settings/points', requireRole('manager'), async (_req, res) => {
+  const { rows } = await pool.query('SELECT points_rate AS rate FROM businesses WHERE id = $1', [authOf(res.locals).businessId])
+  res.json(rows[0])
+})
+
+// The owner only, like the other rules about customers. At zero nothing more is earned, and what customers have stays theirs to spend.
+customersRouter.put('/settings/points', requireRole('owner'), async (req, res) => {
+  const { businessId } = authOf(res.locals)
+  const { rate } = z.object({ rate: z.number().int().min(0).max(2000) }).parse(req.body)
+  await withTransaction(async (db) => {
+    await db.query('UPDATE businesses SET points_rate = $2 WHERE id = $1', [businessId, rate])
+    if (rate === 0) return
+    // From the first time points exist, every shop accepts them. A new shop copies the methods of another one.
+    await db.query(
+      `INSERT INTO payment_methods (store_id, name, kind) SELECT id, 'Points', 'points' FROM stores WHERE business_id = $1 ON CONFLICT DO NOTHING`,
+      [businessId],
+    )
+  })
+  res.json({ rate })
 })
 
 customersRouter.get('/customers/:id', requireRole('manager'), async (req, res) => {
   const { businessId } = authOf(res.locals)
   const id = idOf(req.params)
   const { rows } = await pool.query(
-    `SELECT ${IDENTITY}, c.note, c.created_at AS "createdAt",
+    `SELECT ${IDENTITY}, c.note, c.email, c.address, c.created_at AS "createdAt",
             (SELECT json_build_object('id', k.id, 'cardNumber', k.card_number, 'design', k.design, 'status', k.status, 'balanceCents', k.balance_cents)
              FROM store_cards k WHERE k.customer_id = c.id) AS card,
             -- Every shop of the business: the customer is the same person in all of them.
-            (SELECT coalesce(json_agg(x ORDER BY x."createdAt" DESC), '[]') FROM (
-               SELECT t.id, t.code, t.kind, t.status, t.total_cents AS "totalCents", t.created_at AS "createdAt", t.store_id AS "storeId", s.name AS "storeName"
-               FROM tickets t JOIN stores s ON s.id = t.store_id WHERE t.customer_id = c.id ORDER BY t.created_at DESC LIMIT 20) x) AS tickets,
+            (SELECT coalesce(json_agg(x ORDER BY x.id DESC), '[]') FROM (SELECT ${TICKET} WHERE t.customer_id = c.id ORDER BY t.id DESC LIMIT ${HISTORY}) x) AS tickets,
+            (SELECT coalesce(json_agg(x ORDER BY x.id DESC), '[]') FROM (
+               SELECT m.id, m.kind, m.points, m.balance_after AS balance, m.reason, m.created_at AS "createdAt", e.full_name AS "employeeName", m.ticket_id AS "ticketId"
+               FROM point_movements m JOIN employees e ON e.id = m.employee_id WHERE m.customer_id = c.id ORDER BY m.id DESC LIMIT ${HISTORY}) x) AS "pointMovements",
             (SELECT coalesce(sum(CASE WHEN t.kind = 'sale' THEN t.total_cents ELSE -t.total_cents END), 0)::float
              FROM tickets t WHERE t.customer_id = c.id AND t.status = 'completed') AS "spentCents",
             (SELECT count(*)::int FROM tickets t WHERE t.customer_id = c.id AND t.status = 'completed' AND t.kind = 'sale') AS "saleCount"

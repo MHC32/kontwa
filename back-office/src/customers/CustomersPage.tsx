@@ -1,7 +1,9 @@
-import { Plus } from 'lucide-react'
+import { FileSpreadsheet, Plus } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
+import { useHasRight } from '../auth/rights'
 import { formatDate, formatPhone, formatWhole, plural } from '../lib/format'
 import { Button, buttonClass } from '../ui/Button'
+import { FilesSheet } from '../ui/FilesSheet'
 import { Badge, SearchBox } from '../ui/fields'
 import { Alert, Empty, Loading } from '../ui/messages'
 import { PageHeader } from '../ui/PageHeader'
@@ -21,6 +23,7 @@ const FILTERS: Array<{ id: CustomerFilter; label: string }> = [
 
 export function CustomersPage() {
   const { id } = useParams()
+  const mayChange = useHasRight('customers')
   const navigate = useNavigate()
   const filters = useFilters()
   const { params, set, page } = filters
@@ -40,10 +43,18 @@ export function CustomersPage() {
       <PageHeader
         title="Clients"
         action={
-          <Link to={{ pathname: '/clients/nouveau', search: params.toString() }} className={buttonClass('main')}>
-            <Plus className="size-5" aria-hidden="true" />
-            Nouveau client
-          </Link>
+          <span className="flex flex-wrap gap-3">
+            {mayChange && (
+              <Link to={{ pathname: '/clients/fichier', search: params.toString() }} className={buttonClass('line')}>
+                <FileSpreadsheet className="size-5" aria-hidden="true" />
+                Importer, exporter
+              </Link>
+            )}
+            <Link to={{ pathname: '/clients/nouveau', search: params.toString() }} className={buttonClass('main')}>
+              <Plus className="size-5" aria-hidden="true" />
+              Nouveau client
+            </Link>
+          </span>
         }
       >
         {data &&
@@ -93,6 +104,16 @@ export function CustomersPage() {
       />
       {id === 'nouveau' ? (
         <CustomerForm onClose={() => open(null)} onSaved={open} />
+      ) : id === 'fichier' ? (
+        <FilesSheet
+          noun="client"
+          exportPath="/customers/export"
+          importPath="/customers/import"
+          exportHelp="Tous vos clients dans un fichier pour Excel ou LibreOffice, avec leurs points. Gardez-le en lieu sûr : ce sont leurs numéros."
+          importHelp="Il faut au moins une colonne « Nom ». Une ligne avec un numéro met le client à jour, une ligne sans numéro en ajoute un, avec ses points s’il en avait déjà. Les points des clients déjà là ne bougent pas."
+          refresh={['customers', 'customer']}
+          onClose={() => open(null)}
+        />
       ) : (
         id && <CustomerSheet key={id} id={id} onClose={() => open(null)} />
       )}

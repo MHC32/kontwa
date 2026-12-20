@@ -189,6 +189,43 @@ it('sends the same sale again after a lost answer, and another id for the next o
   expect(ids[2]).not.toBe(ids[0])
 })
 
+const payRice = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole('button', { name: /^Riz 5 lb/ }))
+  await user.click(screen.getAllByRole('button', { name: /Encaisser|article/ })[0]!)
+  const pay = screen.queryByRole('button', { name: 'Encaisser' })
+  if (pay) await user.click(pay)
+}
+
+it('takes a bill in parts: two equal phone payments are two requests, and cash ends it', async () => {
+  let asked = 0
+  const { sent, sales, user } = setup((path, body) => {
+    if (path === '/payment-intents') return reply({ id: ++asked, amountCents: body.amountCents, status: 'accepted' }, 201)
+    if (/^\/payment-intents\/\d/.test(path)) return reply({ id: asked, amountCents: 20_000, status: 'accepted' })
+    return undefined
+  })
+  await payRice(user)
+  for (const left of [/550,00/, /350,00/]) {
+    await user.click(await screen.findByRole('button', { name: 'MonCash' }))
+    const amount = screen.getByLabelText(/Montant/)
+    await user.clear(amount)
+    await user.type(amount, '200')
+    await user.type(screen.getByLabelText(/Numéro/), '37000000')
+    await user.click(screen.getByRole('button', { name: /^Demander 200,00/ }))
+    expect(await screen.findByText(left)).toBeInTheDocument()
+  }
+  const asks = sent.filter((s) => s.path === '/payment-intents')
+  expect(new Set(asks.map((s) => s.body.clientId)).size).toBe(2)
+  expect(screen.queryByRole('button', { name: 'Retirer MonCash' })).not.toBeInTheDocument()
+  await user.click(await screen.findByRole('button', { name: 'Espèces' }))
+  await user.click(screen.getByRole('button', { name: /^350,00/ }))
+  await waitFor(() => expect(sales()).toHaveLength(1))
+  expect(sales()[0]!.body.payments).toEqual([
+    { methodId: 2, intentId: 1 },
+    { methodId: 2, intentId: 2 },
+    { methodId: 1, tenderedCents: 35_000 },
+  ])
+})
+
 it('weighs what is sold by weight, and adds a scanned code at once', async () => {
   const { user } = setup()
   await user.click(await screen.findByRole('button', { name: /Riz en vrac/ }))

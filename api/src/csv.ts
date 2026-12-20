@@ -15,6 +15,20 @@ export function sendCsv(res: Response, filename: string, header: string[], rows:
   res.send(`\uFEFF${[header, ...rows].map((row) => row.join(';')).join('\r\n')}\r\n`)
 }
 
+/** "Téléphone " → "telephone": titles are compared without accents, capitals or spaces. */
+export const plain = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z]/g, '')
+
+/** Where each column is in the file, by its title; -1 when it is not there. */
+export function columnsAt<C extends string>(header: string[] | undefined, titles: Record<C, string>): Record<C, number> {
+  const found = header?.map(plain) ?? []
+  return Object.fromEntries(Object.entries<string>(titles).map(([key, title]) => [key, found.indexOf(plain(title))])) as Record<C, number>
+}
+
 /** Reads a CSV file as saved by any spreadsheet: semicolons, commas or tabs, quoted cells, line breaks inside quotes. */
 export function parseCsv(text: string): string[][] {
   const source = text.replace(/^\uFEFF/, '')

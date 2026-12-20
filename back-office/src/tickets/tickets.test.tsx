@@ -37,6 +37,8 @@ const TICKET: Ticket = {
   cancelApprovedByName: null,
   approvedByName: null,
   cardRefundableCents: 0,
+  pointsRefundableCents: 0,
+  points: null,
   refundOf: null,
   refunds: [],
   items: [

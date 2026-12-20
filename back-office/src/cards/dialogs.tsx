@@ -16,7 +16,7 @@ export function TopUpDialog({ card, onClose }: DialogProps) {
   const [clientId] = useState(() => crypto.randomUUID())
   const topUp = useTopUp(card.id)
   // Same rule as the API: mobile money needs its own accepted payment, and a card cannot fill a card.
-  const methods = usePaymentMethods().data?.paymentMethods.filter((m) => m.kind !== 'mobile' && m.kind !== 'store_card') ?? []
+  const methods = usePaymentMethods().data?.paymentMethods.filter((m) => m.kind !== 'mobile' && m.kind !== 'store_card' && m.kind !== 'points') ?? []
   const method = methods.find((m) => m.id === methodId) ?? methods[0]
   const amountCents = parseDecimal(amount, 2) ?? 0
   return (

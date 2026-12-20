@@ -1,3 +1,4 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, download } from '../lib/api'
 import { plural } from '../lib/format'
@@ -6,7 +7,6 @@ import { Button } from '../ui/Button'
 import { Field, fieldClass } from '../ui/fields'
 import { Alert, Loading } from '../ui/messages'
 import { Sheet } from '../ui/Sheet'
-import { useCatalogChange } from './catalog'
 
 type Result = { created: number; updated: number; errors: Array<{ line: number; message: string }>; saved: boolean }
 const MAX_BYTES = 2_000_000 // like the API
@@ -21,11 +21,25 @@ async function readText(file: File): Promise<string> {
   }
 }
 
-/** The catalog taken out to a spreadsheet, and put back. Nothing is written before the owner has seen what will change. */
-export function FilesSheet({ onClose }: { onClose: () => void }) {
+type FilesSheetProps = {
+  noun: string // "article", "client"
+  exportPath: string
+  importPath: string
+  exportHelp: string
+  importHelp: string
+  refresh: string[] // what the screens read again after an import
+  onClose: () => void
+}
+
+/** A list taken out to a spreadsheet, and put back. Nothing is written before the owner has seen what will change. */
+export function FilesSheet({ noun, exportPath, importPath, exportHelp, importHelp, refresh, onClose }: FilesSheetProps) {
+  const queryClient = useQueryClient()
   const [csv, setCsv] = useState('')
   const [error, setError] = useState('')
-  const send = useCatalogChange((body: { csv: string; dryRun: boolean }) => api<Result>('/store/products/import', { method: 'POST', body }))
+  const send = useMutation({
+    mutationFn: (body: { csv: string; dryRun: boolean }) => api<Result>(importPath, { method: 'POST', body }),
+    onSettled: () => Promise.all(refresh.map((key) => queryClient.invalidateQueries({ queryKey: [key] }))),
+  })
   const result = send.data
   const bad = result?.errors ?? []
 
@@ -44,18 +58,15 @@ export function FilesSheet({ onClose }: { onClose: () => void }) {
       <div className="flex flex-col gap-6 px-7 py-6">
         <section className="grid gap-3">
           <h3 className="font-bold font-display text-xl">Exporter</h3>
-          <p className="text-muted">Tous vos articles en vente dans un fichier pour Excel ou LibreOffice, avec le stock de ce magasin.</p>
-          <Button onClick={() => download('/store/products/export').catch((e: Error) => setError(e.message))} className="w-fit">
-            Télécharger les articles
+          <p className="text-muted">{exportHelp}</p>
+          <Button onClick={() => download(exportPath).catch((e: Error) => setError(e.message))} className="w-fit">
+            Télécharger les {noun}s
           </Button>
         </section>
         <hr className="border-border" />
         <section className="grid gap-3">
           <h3 className="font-bold font-display text-xl">Importer</h3>
-          <p className="text-muted">
-            Partez du fichier exporté : changez un prix, ajoutez des lignes, puis enregistrez-le en CSV. Une ligne avec un code met l’article à jour,
-            une ligne sans code en crée un. Le stock des articles déjà là ne bouge pas.
-          </p>
+          <p className="text-muted">{importHelp}</p>
           <Field label="Fichier CSV">
             <input type="file" accept=".csv,text/csv" onChange={(e) => choose(e.target.files?.[0])} className={fieldClass} />
           </Field>
@@ -64,7 +75,7 @@ export function FilesSheet({ onClose }: { onClose: () => void }) {
           {result && bad.length === 0 && !result.saved && (
             <div className="rounded-[10px] bg-bg p-4">
               <p className="font-semibold">
-                {plural(result.created, 'article')} à créer, {plural(result.updated, 'article')} à mettre à jour.
+                {plural(result.created, noun)} à créer, {plural(result.updated, noun)} à mettre à jour.
               </p>
               <Button
                 variant="main"
@@ -76,7 +87,7 @@ export function FilesSheet({ onClose }: { onClose: () => void }) {
                     {
                       onSuccess: (done) => {
                         if (!done.saved) return
-                        toast('Articles importés')
+                        toast('Import terminé')
                         onClose()
                       },
                     },

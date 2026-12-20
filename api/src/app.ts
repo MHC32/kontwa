@@ -8,6 +8,7 @@ import { intentsRouter, providerRouter } from './payments/mobile.js'
 import { accountsRouter } from './routes/accounts.js'
 import { catalogRouter } from './routes/catalog.js'
 import { catalogFilesRouter } from './routes/catalog-files.js'
+import { customerFilesRouter } from './routes/customer-files.js'
 import { customersRouter } from './routes/customers.js'
 import { devicesRouter } from './routes/devices.js'
 import { discountsRouter } from './routes/discounts.js'
@@ -34,7 +35,7 @@ export function createApp() {
   app.use(helmet())
   // Only the back-office may call with its cookie; the till sends a Bearer token and needs no CORS.
   app.use(cors({ origin: config.allowedOrigins, credentials: true }))
-  app.use('/store/products/import', express.json({ limit: '3mb' })) // a whole catalog in one file
+  app.use(['/store/products/import', '/customers/import'], express.json({ limit: '3mb' })) // a whole catalog, or address book, in one file
   app.use(express.json({ limit: '100kb' }))
 
   app.get('/health', (_req, res) => {
@@ -64,6 +65,7 @@ export function createApp() {
     ticketsRouter,
     storeTicketsRouter,
     storeCardsRouter,
+    customerFilesRouter, // before customersRouter, which would read "export" as a customer
     customersRouter,
     reportsRouter,
     salesReportsRouter,

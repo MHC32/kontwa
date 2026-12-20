@@ -13,6 +13,7 @@ const ROW = {
   number: 12,
   fullName: 'Nadia Essai',
   phone: '+50937001234',
+  points: 30,
   cardId: null,
   cardEarned: true,
   saleCount: 4,
@@ -23,6 +24,9 @@ const TICKET = { kind: 'sale', status: 'completed', totalCents: 75_000, createdA
 const DETAIL = {
   ...ROW,
   note: null,
+  email: null,
+  address: 'Delmas 33',
+  pointMovements: [{ id: 5, kind: 'earned', points: 30, balance: 30, reason: null, createdAt: ROW.lastSaleAt, employeeName: 'Jean', ticketId: 8 }],
   createdAt: ROW.lastSaleAt,
   card: null,
   tickets: [
@@ -60,7 +64,7 @@ it('says who has a card to receive, and adds a customer', async () => {
   await user.type(screen.getByLabelText('Nom'), 'Nadia Essai')
   await user.type(screen.getByLabelText(/Téléphone/), '3700 1234')
   await user.click(screen.getByRole('button', { name: 'Ajouter' }))
-  expect(sent).toEqual([{ call: 'POST /api/customers', body: { fullName: 'Nadia Essai', phone: '3700 1234', note: '' } }])
+  expect(sent).toEqual([{ call: 'POST /api/customers', body: { fullName: 'Nadia Essai', phone: '3700 1234', email: '', address: '', note: '' } }])
   expect(await screen.findByRole('dialog', { name: 'Nadia Essai' })).toBeInTheDocument()
 })
 
@@ -76,6 +80,18 @@ it('shows how far the card is, and offers one only with a reason', async () => {
   await user.type(screen.getByLabelText(/Pourquoi offrir/), 'Fidèle')
   await user.click(screen.getByRole('button', { name: 'Créer la carte' }))
   expect(sent).toEqual([{ call: 'POST /api/store-cards', body: { customerId: 3, pin: '4321', offeredReason: 'Fidèle' } }])
+})
+
+it('takes points away only with a reason', async () => {
+  const { sent, user } = setup('/clients/3')
+  await user.click(await screen.findByRole('button', { name: 'Ajouter ou retirer' }))
+  await user.click(screen.getByText('Retirer'))
+  await user.type(screen.getByLabelText('Nombre de points'), '12')
+  await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+  expect(sent).toEqual([])
+  await user.type(screen.getByLabelText(/Pourquoi/), 'Erreur de caisse')
+  await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+  expect(sent).toEqual([{ call: 'POST /api/customers/3/points', body: { points: -12, reason: 'Erreur de caisse' } }])
 })
 
 it('counts what is missing in the words of each rule', () => {

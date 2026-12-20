@@ -20,6 +20,7 @@ import { CardRulesForm } from './CardRulesForm'
 import { Devices } from './Devices'
 import { Discounts, ShiftRule } from './Discounts'
 import { MethodDialog, NewMethodDialog, RULES } from './MethodDialogs'
+import { PointsForm } from './PointsForm'
 import { type StoreMethod, type Tax, useReceipt, useSaveReceipt, useSaveStore, useStoreMethods, useTaxes, useUpdateMethod } from './settings'
 import { Taxes } from './Taxes'
 import { TeamRights } from './TeamRights'
@@ -29,6 +30,7 @@ const KIND_LABEL: Record<StoreMethod['kind'], string> = {
   card: 'Carte bancaire',
   mobile: 'Paiement mobile',
   store_card: 'Carte rechargeable du magasin',
+  points: 'Points des clients',
   other: 'Autre',
 }
 
@@ -151,6 +153,10 @@ function Settings({ store, saved }: { store: Store; saved: PaperTexts }) {
 
       <Setting title="Tiroir-caisse" help="Compter l’argent au début et à la fin.">
         <ShiftRule />
+      </Setting>
+
+      <Setting title="Points des clients" help="Un client choisi à la caisse gagne des points. Un point vaut 1 HTG dans tous vos magasins.">
+        <PointsForm />
       </Setting>
 
       <Setting title="Gagner une carte" help="À qui vous donnez une carte du magasin.">

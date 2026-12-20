@@ -6,6 +6,7 @@ import { pool } from '../db/pool.js'
 import { HttpError } from '../http.js'
 import { LINE_OPTIONS } from '../modifiers.js'
 import { periodDays, TIMEZONE } from '../period.js'
+import { TICKET_POINTS } from '../points.js'
 import { TICKET_TAXES } from '../taxes.js'
 
 // The back-office view of tickets: the whole store. The till's own list stays in tickets.ts.
@@ -116,7 +117,7 @@ storeTicketsRouter.get('/tickets/:id', async (req, res) => {
   const { storeId, employeeId, rights } = authOf(res.locals)
   const { rows } = await pool.query<{ employeeId: number }>(
     `SELECT t.id, t.code, t.kind, t.status, t.created_at AS "createdAt", t.total_cents AS "totalCents", t.rounding_cents AS "roundingCents",
-            ${TICKET_TAXES} AS taxes,
+            ${TICKET_TAXES} AS taxes, ${TICKET_POINTS} AS points,
             CASE WHEN t.discount_cents > 0 THEN json_build_object('name', t.discount_name, 'cents', t.discount_cents) END AS discount,
             (SELECT json_build_object('id', cu.id, 'name', cu.full_name, 'phone', cu.phone) FROM customers cu WHERE cu.id = t.customer_id) AS customer,
             t.employee_id AS "employeeId", e.full_name AS "employeeName", ${REFUNDED} AS "refundedCents", ap.full_name AS "approvedByName",
@@ -142,7 +143,10 @@ storeTicketsRouter.get('/tickets/:id', async (req, res) => {
             -- What a refund sends back to the store card before anything else.
             coalesce((SELECT sum(CASE WHEN p.ticket_id = t.id THEN p.amount_cents ELSE -p.amount_cents END)::int
                       FROM payments p JOIN tickets pt ON pt.id = p.ticket_id
-                      WHERE p.card_id IS NOT NULL AND t.kind = 'sale' AND (pt.id = t.id OR pt.refund_of = t.id)), 0) AS "cardRefundableCents"
+                      WHERE p.card_id IS NOT NULL AND t.kind = 'sale' AND (pt.id = t.id OR pt.refund_of = t.id)), 0) AS "cardRefundableCents",
+            coalesce((SELECT sum(CASE WHEN p.ticket_id = t.id THEN p.amount_cents ELSE -p.amount_cents END)::int
+                      FROM payments p JOIN tickets pt ON pt.id = p.ticket_id
+                      WHERE p.kind = 'points' AND t.kind = 'sale' AND (pt.id = t.id OR pt.refund_of = t.id)), 0) AS "pointsRefundableCents"
      FROM tickets t JOIN employees e ON e.id = t.employee_id LEFT JOIN employees c ON c.id = t.cancelled_by
           LEFT JOIN employees ap ON ap.id = t.approved_by LEFT JOIN employees cap ON cap.id = t.cancel_approved_by
      WHERE t.id = $1 AND t.store_id = $2`,

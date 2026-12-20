@@ -27,6 +27,7 @@ const SCREENS = [
   '/clients/1',
   '/clients/2',
   '/clients/nouveau',
+  '/clients/fichier',
   '/cartes',
   '/cartes/nouvelle',
   '/cartes/encaisser',

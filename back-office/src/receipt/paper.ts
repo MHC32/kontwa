@@ -21,6 +21,7 @@ export type PaperTicket = {
     lineTotalCents: number
     discountCents: number
   }>
+  points?: { earned: number; balance: number } | null // none: no point moved
   payments: Array<{ name: string; amountCents: number; tenderedCents: number | null; changeCents?: number }>
 }
 /** What the shop wants around it. */
@@ -99,6 +100,8 @@ export function readPaper(t: PaperTicket, { texts, servedBy, refundOf, cardLeftC
       ...t.payments.map((p) => ({ label: p.name, value: formatAmount(p.tenderedCents ?? p.amountCents) })),
       ...(change > 0 ? [{ label: w.change, value: formatAmount(change) }] : []),
       ...(cardLeftCents === undefined ? [] : [{ label: w.left, value: formatAmount(cardLeftCents) }]),
+      ...(t.points?.earned ? [{ label: w.earned, value: formatQuantity(t.points.earned) }] : []),
+      ...(t.points ? [{ label: w.points, value: formatQuantity(t.points.balance) }] : []),
     ],
     footer: texts.footer,
   }

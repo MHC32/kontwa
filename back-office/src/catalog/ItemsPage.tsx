@@ -6,6 +6,7 @@ import { formatAmount, formatQuantity, plural } from '../lib/format'
 import { imageUrl } from '../lib/image'
 import { whatsappUrl } from '../receipt/paper'
 import { Button, buttonClass, linkClass } from '../ui/Button'
+import { FilesSheet } from '../ui/FilesSheet'
 import { Badge, SearchBox } from '../ui/fields'
 import { Alert, Empty, Loading } from '../ui/messages'
 import { PageHeader } from '../ui/PageHeader'
@@ -16,7 +17,6 @@ import { useExistingPage, useFilters } from '../ui/useFilters'
 import { CategoryDialog } from './CategoryDialog'
 import { type Category, type ListedItem, useCategories, useItems } from './catalog'
 import { FamilySheet } from './FamilySheet'
-import { FilesSheet } from './FilesSheet'
 import { ItemSheet } from './ItemSheet'
 import { LabelsSheet } from './LabelsSheet'
 import { ModifiersSheet } from './ModifiersSheet'
@@ -177,7 +177,18 @@ export function ItemsPage() {
 function OpenSheet({ id, onClose }: { id: string; onClose: () => void }) {
   if (id === 'supplements') return <ModifiersSheet onClose={onClose} />
   if (id === 'etiquettes') return <LabelsSheet onClose={onClose} />
-  if (id === 'fichier') return <FilesSheet onClose={onClose} />
+  if (id === 'fichier')
+    return (
+      <FilesSheet
+        noun="article"
+        exportPath="/store/products/export"
+        importPath="/store/products/import"
+        exportHelp="Tous vos articles en vente dans un fichier pour Excel ou LibreOffice, avec le stock de ce magasin."
+        importHelp="Partez du fichier exporté : changez un prix, ajoutez des lignes, puis enregistrez-le en CSV. Une ligne avec un code met l’article à jour, une ligne sans code en crée un. Le stock des articles déjà là ne bouge pas."
+        refresh={['items', 'item', 'family', 'categories', 'summary', 'stock']}
+        onClose={onClose}
+      />
+    )
   if (id === 'variantes') return <FamilySheet id={undefined} onClose={onClose} />
   if (id.startsWith('famille-')) return <FamilySheet id={Number(id.slice('famille-'.length))} onClose={onClose} />
   return <ItemSheet id={id} onClose={onClose} />

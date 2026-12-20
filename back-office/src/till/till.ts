@@ -27,14 +27,14 @@ export type Product = {
 }
 /** The price is the item's own; its extras come on top. */
 export type Line = { item: Product; quantity: number; unitPriceCents: number; options: Option[] }
-export type Buyer = { id: number; number: number; fullName: string; phone: string | null; cardId: number | null }
+export type Buyer = { id: number; number: number; fullName: string; phone: string | null; cardId: number | null; points: number }
 export type Basket = { lines: Line[]; discount: TillDiscount | null; buyer: Buyer | null }
 export const EMPTY: Basket = { lines: [], discount: null, buyer: null }
 
 export type Method = {
   id: number
   name: string
-  kind: 'cash' | 'card' | 'mobile' | 'store_card' | 'other'
+  kind: 'cash' | 'card' | 'mobile' | 'store_card' | 'points' | 'other'
   roundingStepCents: number | null
   roundingRule: RoundingRule
   asksPhone: boolean // the provider calls the customer's phone
@@ -43,6 +43,7 @@ export type Payment =
   | { methodId: number; tenderedCents: number }
   | { methodId: number; amountCents: number; cardToken?: string; pin?: string }
   | { methodId: number; intentId: number }
+  | { methodId: number; points: number }
 export type Sale = Omit<PaperTicket, 'payments'> & {
   id: number
   changeCents: number
@@ -81,6 +82,8 @@ export function totals({ lines, discount }: Basket) {
   const added = addedTaxes(lines, gross, off)
   return { gross, off, added, total: gross - off + added.reduce((sum, t) => sum + t.cents, 0) }
 }
+/** One point pays one gourde. */
+export const POINT_CENTS = 100
 export const cashDue = (totalCents: number, method: Method) => roundCash(totalCents, method.roundingStepCents, method.roundingRule)
 
 /** Notes a customer is likely to hand over: the exact amount, then the next round ones. */
@@ -162,7 +165,7 @@ export type SaleBody = {
   discountId?: number
   customerId?: number
   approverPin?: string
-  payments: [Payment]
+  payments: Payment[]
 }
 export function useSell() {
   const queryClient = useQueryClient()

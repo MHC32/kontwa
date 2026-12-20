@@ -1,5 +1,6 @@
 import type pg from 'pg'
 import { z } from 'zod'
+import { emailSchema } from './auth.js'
 import { HttpError, wordConflict } from './http.js'
 import { phoneSchema } from './phone.js'
 
@@ -7,18 +8,30 @@ export const customerName = z.string().trim().min(1).max(60)
 /** An empty box is no phone, not a wrong one. */
 export const customerPhone = z.union([z.literal('').transform(() => null), phoneSchema]).nullish()
 
+export const customerEmail = z.union([z.literal('').transform(() => null), emailSchema]).nullish()
+export const customerAddress = z.string().trim().max(160).nullish()
+export const customerNote = z.string().trim().max(200).nullish()
+
 export const customerNotFound = () => new HttpError(404, 'customer_not_found', 'Client introuvable')
 export const customerConflict = wordConflict({ customers_phone_key: ['customer_exists', 'Un client a déjà ce numéro de téléphone'] })
 
-type NewCustomer = { businessId: number; employeeId: number; fullName: string; phone: string | null; note?: string | null }
+type NewCustomer = {
+  businessId: number
+  employeeId: number
+  fullName: string
+  phone: string | null
+  note?: string | null
+  email?: string | null
+  address?: string | null
+}
 
 export async function createCustomer(db: pg.PoolClient, c: NewCustomer): Promise<number> {
   // Two customers created at the same moment wait for each other here, so they never take the same number.
   await db.query('SELECT 1 FROM businesses WHERE id = $1 FOR NO KEY UPDATE', [c.businessId])
   const { rows } = await db.query<{ id: number }>(
-    `INSERT INTO customers (business_id, number, full_name, phone, note, created_by)
-     VALUES ($1, (SELECT coalesce(max(number), 0) + 1 FROM customers WHERE business_id = $1), $2, $3, $4, $5) RETURNING id`,
-    [c.businessId, c.fullName, c.phone, c.note || null, c.employeeId],
+    `INSERT INTO customers (business_id, number, full_name, phone, note, created_by, email, address)
+     VALUES ($1, (SELECT coalesce(max(number), 0) + 1 FROM customers WHERE business_id = $1), $2, $3, $4, $5, $6, $7) RETURNING id`,
+    [c.businessId, c.fullName, c.phone, c.note || null, c.employeeId, c.email || null, c.address || null],
   )
   return rows[0]!.id
 }

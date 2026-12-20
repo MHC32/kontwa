@@ -1,7 +1,7 @@
 import { Trash2, UserRound, X } from 'lucide-react'
 import { useState } from 'react'
 import { useRight } from '../auth/rights'
-import { formatAmount, formatHtg, formatQuantity, lineTotalCents } from '../lib/format'
+import { formatAmount, formatHtg, formatQuantity, lineTotalCents, plural } from '../lib/format'
 import { formatRate } from '../receipt/paper'
 import { discountValue } from '../settings/Discounts'
 import { useTillDiscounts } from '../settings/settings'
@@ -82,7 +82,10 @@ export function BasketPanel({ basket, blocked, onChange, onPay }: PanelProps) {
         {buyer ? (
           <p className="flex items-center gap-2">
             <UserRound className="size-5 shrink-0 text-muted" aria-hidden="true" />
-            <strong className="min-w-0 flex-1 truncate">{buyer.fullName}</strong>
+            <span className="min-w-0 flex-1">
+              <strong className="block truncate">{buyer.fullName}</strong>
+              {buyer.points > 0 && <span className="text-muted text-sm">{plural(buyer.points, 'point')}</span>}
+            </span>
             <button
               type="button"
               aria-label="Retirer le client"

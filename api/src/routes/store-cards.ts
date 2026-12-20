@@ -19,7 +19,7 @@ import { returningShift, sellingShift } from '../shift.js'
 
 export const storeCardsRouter = Router()
 
-const SELECT_CARD = `SELECT k.id, k.customer_id AS "customerId", c.full_name AS "holderName", k.card_number AS "cardNumber", c.number AS "customerNumber",
+const SELECT_CARD = `SELECT k.id, k.customer_id AS "customerId", c.full_name AS "holderName", k.card_number AS "cardNumber", c.number AS "customerNumber", c.points AS "customerPoints", c.phone AS "customerPhone",
   k.design, k.balance_cents AS "balanceCents", k.status, k.created_at AS "createdAt"
   FROM store_cards k JOIN customers c ON c.id = k.customer_id`
 const idOf = (params: Record<string, unknown>) => z.coerce.number().int().positive().parse(params.id)
@@ -135,7 +135,7 @@ storeCardsRouter.post('/store-cards/:id/top-ups', requireRight('customers'), asy
     if (rows[0].status === 'blocked') throw new HttpError(409, 'card_blocked', 'Cette carte est bloquée')
     // Mobile money needs an accepted payment behind it, and a card cannot fill a card.
     const method = await db.query(
-      `SELECT 1 FROM payment_methods WHERE id = $1 AND store_id = $2 AND active AND kind NOT IN ('mobile', 'store_card')`,
+      `SELECT 1 FROM payment_methods WHERE id = $1 AND store_id = $2 AND active AND kind NOT IN ('mobile', 'store_card', 'points')`,
       [methodId, storeId],
     )
     if (!method.rowCount) throw new HttpError(404, 'payment_method_not_found', 'Moyen de paiement introuvable pour une recharge')
