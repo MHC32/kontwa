@@ -159,6 +159,7 @@ describe('ticket detail', () => {
     expect(res.body.items).toEqual([
       {
         lineId: expect.any(Number),
+        note: null,
         options: [],
         productId: 1,
         name: 'Riz 5 lb',
