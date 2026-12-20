@@ -64,3 +64,25 @@ it('keeps some hours of the day, and shows taxes without any profit', async () =
   expect(await screen.findByRole('columnheader', { name: 'Ventes hors taxe' })).toBeInTheDocument()
   expect(screen.queryByRole('columnheader', { name: 'Bénéfice' })).not.toBeInTheDocument()
 })
+
+it('does not read the rows of another cut while the next ones load', async () => {
+  const { user } = setup('/rapports')
+  expect(await screen.findByText('Riz')).toBeInTheDocument()
+  let answer = (_: Response) => {}
+  vi.stubGlobal('fetch', (url: string) =>
+    url.includes('by=day')
+      ? new Promise<Response>((resolve) => {
+          answer = resolve
+        })
+      : reply({ total: {}, rows: [] }),
+  )
+  await user.click(screen.getByRole('radio', { name: 'Jours' }))
+  expect(screen.queryByText('Riz')).not.toBeInTheDocument() // a product name is not a day
+  answer(
+    reply({
+      total: { saleCount: 1, quantity: 1, netCents: 1, costCents: 0, profitCents: 1, uncostedCents: 0 },
+      rows: [{ ...row, key: '2026-12-17', name: '2026-12-17', netCents: 1, profitCents: 1 }],
+    }),
+  )
+  expect(await screen.findByText('Jeudi 17 décembre')).toBeInTheDocument()
+})

@@ -26,6 +26,9 @@ export const useSalesReport = (query: string) =>
   useQuery({
     queryKey: ['reports', query],
     queryFn: () => api<{ total: Figures; rows: ReportRow[] }>(`/reports/sales?${query}`),
-    placeholderData: (previous) => previous,
+    // Old figures stay on screen while the next period loads, but not old rows of another cut:
+    // a product name read as a day breaks the page.
+    placeholderData: (previous, before) =>
+      new URLSearchParams(String(before?.queryKey[1])).get('by') === new URLSearchParams(query).get('by') ? previous : undefined,
     staleTime: 0, // sales go on while the page is open
   })
