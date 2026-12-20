@@ -22,6 +22,7 @@ const item = (change: Partial<Product>): Product => ({
   color: null,
   description: null,
   modifierIds: [],
+  taxes: [],
   ...change,
 })
 const RICE = item({})
@@ -44,6 +45,7 @@ const SOLD = {
   changeCents: 25_000,
   discount: null,
   customer: null,
+  taxes: [],
   items: [],
   payments: [],
 }
@@ -102,7 +104,7 @@ beforeEach(() => {
 it('prices a basket like the API', () => {
   const discount = { id: 1, name: 'x', kind: 'percent' as const, value: 1250, restricted: false }
   const lines = withItem(withItem([], RICE, 1, 75_000), LOOSE, 0.74, 12_000)
-  expect(totals({ lines, discount, buyer: null })).toEqual({ gross: 83_880, off: 10_485, total: 73_395 })
+  expect(totals({ lines, discount, buyer: null })).toEqual({ added: [], gross: 83_880, off: 10_485, total: 73_395 })
   expect(withItem(withItem(lines, RICE, 1, 75_000), LOOSE, 0.1, 12_000).map((l) => l.quantity)).toEqual([2, 0.84])
   expect(quickCash(73_500)).toEqual([73_500, 75_000, 80_000, 100_000])
   expect(quickCash(100_000)).toEqual([100_000, 500_000])
@@ -237,4 +239,14 @@ it('asks the choices of an item, and keeps two different plates apart', async ()
 it('shows the versions of an item as one tile', () => {
   const shirt = (id: number, size: string) => item({ id, name: `T-shirt (${size})`, familyId: 4, familyName: 'T-shirt', optionValues: [size] })
   expect(tiles([RICE, LOOSE, shirt(5, 'S'), shirt(6, 'M'), SOAP]).map((t) => t.map((p) => p.id))).toEqual([[1], [2], [5, 6], [3]])
+})
+
+it('adds the taxes like the API: after the discount, on the price without the tax already inside', () => {
+  const inside = { id: 1, name: 'TCA', rate: 1000, included: true }
+  const onTop = { id: 2, name: 'Service', rate: 500, included: false }
+  const plate = item({ id: 8, priceCents: 11_000, taxes: [inside, onTop] })
+  const basket = { lines: withItem([], plate, 2, 11_000), discount: null, buyer: null }
+  expect(totals(basket)).toMatchObject({ added: [{ name: 'Service', cents: 1_000 }], total: 23_000 })
+  const half = { id: 1, name: 'Moitié', kind: 'percent', value: 5_000, restricted: false } as const
+  expect(totals({ ...basket, discount: half })).toMatchObject({ off: 11_000, added: [{ cents: 500 }], total: 11_500 })
 })

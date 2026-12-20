@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { formatHtg, formatQuantity, refundLineCents } from '../lib/format'
+import { formatHtg, formatQuantity, refundWithTaxes } from '../lib/format'
 import { toast } from '../lib/toast'
 import { linkClass } from '../ui/Button'
 import { Field, fieldClass } from '../ui/fields'
@@ -70,7 +70,7 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
     ({ line, quantity }) => quantity >= 0 && quantity <= line.refundable && (line.soldBy === 'weight' || Number.isInteger(quantity)),
   )
   const items = chosen.filter((c) => c.quantity > 0)
-  const total = items.reduce((sum, { line, quantity }) => sum + refundLineCents(line, quantity), 0)
+  const total = items.reduce((sum, { line, quantity }) => sum + refundWithTaxes(line, quantity), 0)
   const toCard = Math.min(total, ticket.cardRefundableCents)
   const byHand = total - toCard
   const askMethod = toCard === 0 || byHand > 0

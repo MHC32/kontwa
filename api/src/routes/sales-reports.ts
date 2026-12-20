@@ -41,7 +41,16 @@ const reportQuery = z.object({
 })
 type Query = z.infer<typeof reportQuery>
 
-type Figures = { saleCount: number; quantity: number; netCents: number; costCents: number; uncostedCents: number; discountCents: number }
+type Figures = {
+  saleCount: number
+  quantity: number
+  netCents: number
+  costCents: number
+  uncostedCents: number
+  discountCents: number
+  taxCents: number
+  owedCents: number
+}
 type Row = Figures & { key: string | number | null; name: string; soldBy?: 'unit' | 'weight'; photoId?: string | null; rate?: number }
 
 async function storeIds(me: Auth, store: Query['store']): Promise<number[]> {
@@ -64,17 +73,22 @@ const TICKETS = `
   WHERE t.store_id = ANY($1::int[]) AND t.status = 'completed'
     AND t.created_at >= ($2::date)::timestamp AT TIME ZONE $4 AND t.created_at < ($3::date + 1)::timestamp AT TIME ZONE $4
     AND ($5::int IS NULL OR coalesce(s.employee_id, t.employee_id) = $5)`
-const LINES = `WITH t AS (${TICKETS}), l AS (SELECT t.*, i.product_id, i.quantity, i.line_total_cents, i.cost_cents, i.discount_cents FROM ticket_items i JOIN t ON t.id = i.ticket_id)`
+const LINES = `WITH t AS (${TICKETS}), l AS (SELECT t.*, i.product_id, i.quantity, i.line_total_cents, i.cost_cents, i.discount_cents, i.included_tax_cents, i.added_tax_cents FROM ticket_items i JOIN t ON t.id = i.ticket_id)`
 // The cost was copied on each line the day of the sale: a later price never rewrites the past.
 const FIGURES = `(count(DISTINCT l.id) FILTER (WHERE l.kind = 'sale'))::int AS "saleCount",
   coalesce(sum(l.sign * l.quantity), 0)::float AS quantity,
   coalesce(sum(l.sign * l.line_total_cents), 0)::float AS "netCents",
   coalesce(sum(l.sign * l.discount_cents), 0)::float AS "discountCents",
   coalesce(sum(l.sign * round(l.cost_cents * l.quantity)), 0)::float AS "costCents",
-  coalesce(sum(l.sign * l.line_total_cents) FILTER (WHERE l.cost_cents IS NULL), 0)::float AS "uncostedCents"`
+  coalesce(sum(l.sign * l.line_total_cents) FILTER (WHERE l.cost_cents IS NULL), 0)::float AS "uncostedCents",
+  coalesce(sum(l.sign * (l.included_tax_cents + l.added_tax_cents)), 0)::float AS "taxCents",
+  coalesce(sum(l.sign * l.included_tax_cents) FILTER (WHERE l.cost_cents IS NOT NULL), 0)::float AS "owedCents"`
 
 /** Profit only where the cost is known; `uncostedCents` says how much of the sales it leaves out. */
-const withProfit = <T extends Figures>(row: T) => ({ ...row, profitCents: row.netCents - row.uncostedCents - row.costCents })
+const withProfit = <T extends Figures>({ owedCents, ...row }: T) => ({
+  ...row,
+  profitCents: row.netCents - row.uncostedCents - row.costCents - owedCents, // a tax inside the price is not earned
+})
 
 async function salesReport(me: Auth, q: Query) {
   periodDays(q.from, q.to)

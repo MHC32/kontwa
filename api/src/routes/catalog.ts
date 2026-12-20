@@ -5,9 +5,11 @@ import { type Auth, authOf, requireRole } from '../auth.js'
 import { COST, componentsSchema, setComponents } from '../components.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
-import { MODIFIER_IDS, modifierIdsSchema, setModifiers } from '../modifiers.js'
+import { linkIdsSchema, setLinks } from '../links.js'
+import { MODIFIER_IDS } from '../modifiers.js'
 import { TIMEZONE } from '../period.js'
 import { assertCountable, lockProducts, moveStock, noteSchema, quantitySchema } from '../stock.js'
+import { TAX_IDS } from '../taxes.js'
 import { MY_STORES } from './stores.js'
 
 // The back-office view of items: cost, alert level, archived ones. The till's own list stays in store.ts.
@@ -47,7 +49,8 @@ export const itemFields = z.object({
     .nullable()
     .default(null),
   components: componentsSchema.default([]),
-  modifierIds: modifierIdsSchema.default([]),
+  modifierIds: linkIdsSchema.default([]),
+  taxIds: linkIdsSchema.optional(), // left out: the usual taxes for a new item, no change for an old one
 })
 /** Sold by the piece, and its stock is the one of its components. */
 const composite = (item: { components: unknown[]; soldBy: string; trackStock: boolean }) =>
@@ -77,7 +80,7 @@ const ITEM = `p.id, p.name, p.category_id AS "categoryId", c.name AS "categoryNa
   sp.stock::float AS stock, sp.available, p.track_stock AS "trackStock", sp.low_stock_at::float AS "lowStockAt",
   p.photo_id AS "photoId", p.description, p.color, p.archived_at IS NOT NULL AS archived, (${LOW_STOCK}) AS low,
   p.family_id AS "familyId", f.name AS "familyName", p.option_values AS "optionValues",
-  EXISTS (SELECT 1 FROM product_components pc WHERE pc.product_id = p.id) AS composite, ${MODIFIER_IDS} AS "modifierIds"`
+  EXISTS (SELECT 1 FROM product_components pc WHERE pc.product_id = p.id) AS composite, ${MODIFIER_IDS} AS "modifierIds", ${TAX_IDS} AS "taxIds"`
 
 export const catalogConflict = wordConflict({
   products_store_sku_key: ['sku_taken', 'Cette référence est déjà utilisée par un autre article, peut-être archivé'],
@@ -174,7 +177,7 @@ catalogRouter.put('/store/products/:id/stores/:storeId', requireRole('manager'),
   res.status(204).end()
 })
 
-type NewItem = Omit<z.infer<typeof createBody>, 'components' | 'modifierIds'>
+type NewItem = Omit<z.infer<typeof createBody>, 'components' | 'modifierIds' | 'taxIds'>
 
 type Details = 'description' | 'color'
 
@@ -214,6 +217,10 @@ export async function addItems(
       productId,
       item.lowStockAt,
     ])
+    await db.query(
+      'INSERT INTO product_taxes (product_id, tax_id) SELECT $1, id FROM taxes WHERE business_id = $2 AND by_default AND archived_at IS NULL',
+      [productId, businessId],
+    )
     if (item.stock > 0) await moveStock(db, { storeId, productId, quantity: item.stock, reason: 'initial', employeeId })
     ids.push(productId)
   }
@@ -227,7 +234,8 @@ catalogRouter.post('/store/products', requireRole('manager'), async (req, res) =
   const created = await withTransaction(async (db) => {
     const [productId] = (await addItems(db, me, [item])) as [number]
     await setComponents(db, me.businessId, productId, item.components)
-    await setModifiers(db, me.businessId, productId, item.modifierIds)
+    await setLinks(db, 'modifier', me.businessId, productId, item.modifierIds)
+    if (item.taxIds) await setLinks(db, 'tax', me.businessId, productId, item.taxIds)
     return productId
   }).catch(catalogConflict)
   res.status(201).json({ id: created })
@@ -274,7 +282,8 @@ catalogRouter.put('/store/products/:id', requireRole('manager'), async (req, res
       )
     }
     await db.query('UPDATE products SET description = $2, color = $3 WHERE id = $1', [productId, item.description, item.color])
-    await setModifiers(db, businessId, productId, item.modifierIds)
+    await setLinks(db, 'modifier', businessId, productId, item.modifierIds)
+    if (item.taxIds) await setLinks(db, 'tax', businessId, productId, item.taxIds)
     await db.query('UPDATE store_products SET low_stock_at = $3 WHERE store_id = $1 AND product_id = $2', [storeId, productId, item.lowStockAt])
   }).catch(catalogConflict)
   res.json({ id: productId })

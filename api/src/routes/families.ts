@@ -184,6 +184,12 @@ familiesRouter.post('/store/families/:id/variants', requireRole('manager'), asyn
       'INSERT INTO product_modifiers (product_id, group_id) SELECT p, group_id FROM unnest($1::int[]) p, product_modifiers WHERE product_id = $2',
       [ids, versions[0]!.id],
     )
+    // And pays the same taxes, rather than the usual ones of a new item.
+    await db.query('DELETE FROM product_taxes WHERE product_id = ANY($1::int[])', [ids])
+    await db.query('INSERT INTO product_taxes (product_id, tax_id) SELECT p, tax_id FROM unnest($1::int[]) p, product_taxes WHERE product_id = $2', [
+      ids,
+      versions[0]!.id,
+    ])
     return ids
   }).catch(catalogConflict)
   res.status(201).json({ ids })

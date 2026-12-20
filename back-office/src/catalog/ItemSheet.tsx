@@ -5,6 +5,8 @@ import { centsToText, formatAmount, formatQuantity, parseDecimal } from '../lib/
 import { useImageDraft } from '../lib/image'
 import { useSendOnce } from '../lib/send-once'
 import { toast } from '../lib/toast'
+import { formatRate } from '../receipt/paper'
+import { useTaxes } from '../settings/settings'
 import { Button, linkClass } from '../ui/Button'
 import { ColorPicker } from '../ui/ColorPicker'
 import { Check, Field, fieldClass } from '../ui/fields'
@@ -51,6 +53,7 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
     description: item?.description ?? '',
     color: item?.color ?? null,
     modifierIds: item?.modifierIds ?? [],
+    taxIds: item?.taxIds ?? null, // null: a new item, with the usual taxes
     parts: item?.components ?? [],
   })
   const set = (change: Partial<typeof form>) => setForm({ ...form, ...change })
@@ -63,6 +66,8 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
   const [composing, setComposing] = useState(false)
   const [managing, setManaging] = useState(false)
   const modifiers = useModifiers().data?.modifiers ?? []
+  const taxes = useTaxes().data?.taxes ?? []
+  const taxIds = form.taxIds ?? taxes.filter((t) => t.byDefault).map((t) => t.id)
   const { search } = useLocation()
   const isVersion = item?.familyId != null // its name, its shelf, its unit and its tracking are the family's
   const openStoreId = useMe().data?.store.id
@@ -100,6 +105,7 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
           description: form.description.trim() || null,
           color: form.color,
           modifierIds: weight ? [] : form.modifierIds,
+          ...(form.taxIds && { taxIds: form.taxIds }), // untouched on a new item: the API ticks the usual ones
           components: form.parts.map((p) => ({ productId: p.item.id, quantity: p.quantity })),
         },
         stock: trackStock ? stock : 0,
@@ -242,6 +248,21 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
           </p>
         )}
         <Check label="Prix saisi à la caisse (recharge, service)" checked={form.priceAtTill} onChange={(priceAtTill) => set({ priceAtTill })} />
+
+        {taxes.length > 0 && (
+          <fieldset className="grid gap-2">
+            <legend className="mb-2 font-semibold">Taxes</legend>
+            {taxes.map((t) => (
+              <Check
+                key={t.id}
+                label={`${t.name} ${formatRate(t.rate)}, ${t.included ? 'comprise dans le prix' : 'ajoutée au prix'}`}
+                checked={taxIds.includes(t.id)}
+                onChange={(on) => set({ taxIds: on ? [...taxIds, t.id] : taxIds.filter((i) => i !== t.id) })}
+              />
+            ))}
+            {isVersion && <p className="text-muted text-sm">Les mêmes pour toutes les variantes.</p>}
+          </fieldset>
+        )}
 
         <Field label="Description">
           <textarea

@@ -120,6 +120,7 @@ describe('items', () => {
       composite: false, // not made of other items
       components: [],
       modifierIds: [],
+      taxIds: [],
       description: null,
       color: null,
       sold: false,

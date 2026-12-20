@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import bcrypt from 'bcryptjs'
 import { setComponents } from '../components.js'
 import { markEarned } from '../customers.js'
-import { setModifiers } from '../modifiers.js'
+import { setLinks } from '../links.js'
 import { TIMEZONE } from '../period.js'
 import { pinHmac } from '../pin.js'
 import { addItems } from '../routes/catalog.js'
@@ -225,8 +225,9 @@ export async function addDemoCatalog(): Promise<void> {
     const [sandwich] = await addItems(db, me, [
       { ...composite, name: 'Sandwich', categoryId: null, priceCents: 35_000, costCents: 18_000, color: '#f8b347' },
     ])
-    await setModifiers(
+    await setLinks(
       db,
+      'modifier',
       1,
       sandwich!,
       groups.map((g) => g.id),

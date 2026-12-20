@@ -16,6 +16,7 @@ export type ItemFields = {
   description: string | null
   color: string | null // of its tile when it has no photo
   modifierIds: number[]
+  taxIds?: number[]
 }
 
 export type ItemRow = ItemFields & {

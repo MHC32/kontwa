@@ -80,6 +80,7 @@ describe('store summary', () => {
       costCents: 95_000, // 1 550 HTG sold at cost, minus the refunded Riz (600 HTG)
       profitCents: 25_000,
       uncostedCents: 0,
+      taxCents: 0,
       saleCount: 1,
       refundCount: 1,
       cancelledCount: 1,

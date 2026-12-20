@@ -49,6 +49,15 @@ export function spreadDiscount(lineCents: number[], discount: number): number[] 
 }
 
 /**
+ * The part of a price that is a tax. `includedRates` adds up the taxes already inside that price, in hundredths of a
+ * percent: 110 HTG with 10 % inside is 100 HTG of goods, and every tax, inside or on top, is counted on those 100.
+ */
+export function taxCents(priceCents: number, rate: number, includedRates: number): number {
+  const goods = BigInt(10_000 + includedRates)
+  return Number((BigInt(priceCents) * BigInt(rate) * 2n + goods) / (goods * 2n))
+}
+
+/**
  * What one line gives back for `quantity` more, discount included. Counted from everything returned so far:
  * three refunds of one third add up to exactly what was paid.
  */

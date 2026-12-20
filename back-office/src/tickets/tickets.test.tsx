@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { vi } from 'vitest'
 import { periodRange } from '../lib/period'
+import { NO_TEXTS } from '../receipt/paper'
 import { TicketsPage } from './TicketsPage'
 import { itemsSummary, type Ticket, type TicketRow } from './tickets'
 
@@ -28,6 +29,7 @@ const TICKET: Ticket = {
   roundingCents: 0,
   discount: null,
   customer: null,
+  taxes: [],
   cancelledAt: null,
   cancelReason: null,
   cancelledByName: null,
@@ -47,6 +49,7 @@ const TICKET: Ticket = {
       refundable: 2,
       discountCents: 0,
       refundedCents: 0,
+      addedTaxes: [],
     },
     {
       lineId: 102,
@@ -60,6 +63,7 @@ const TICKET: Ticket = {
       refundable: 0,
       discountCents: 0,
       refundedCents: 45_000,
+      addedTaxes: [],
     },
   ],
   payments: [{ id: 1, name: 'Espèces', kind: 'cash', amountCents: 195_000, tenderedCents: 200_000, changeCents: 5_000 }],
@@ -86,7 +90,7 @@ function setup(path: string, ticket: Ticket = TICKET, post: Response[] = [], lis
     if (url.startsWith('/api/store/tickets')) return reply(list)
     if (url === '/api/employees') return reply({ employees: [{ id: 1, fullName: 'Vendeur Démo' }] })
     if (url === '/api/payment-methods' || url === '/api/store/payment-methods') return reply({ paymentMethods: METHODS })
-    if (url === '/api/settings/receipt') return reply({ footer: 'Mèsi anpil' })
+    if (url === '/api/settings/receipt') return reply({ ...NO_TEXTS, footer: 'Mèsi anpil' })
     if (url === '/api/me') return reply({ id: 2, fullName: 'Moi', role: 'owner', email: null, store: STORE })
     return reply(ticket)
   })

@@ -14,6 +14,7 @@ import { TIMEZONE } from '../period.js'
 import { computeReport } from '../report.js'
 import { returningShift, sellingShift } from '../shift.js'
 import { type LockedProduct, lockProducts, moveStock } from '../stock.js'
+import { type LineTax, lineTaxes, refundTaxes, sumTaxes, TICKET_TAXES, taxesOf, writeLineTaxes } from '../taxes.js'
 
 // Cash: the till sends what the customer handed over, the server works out what is due and the change.
 // Other methods: the till sends the amount charged on them.
@@ -199,12 +200,13 @@ function settle(
 async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clientId: string): Promise<Ticket | undefined> {
   const { rows } = await db.query<Ticket>(
     `SELECT t.id, t.kind, t.refund_of AS "refundOf", t.client_id AS "clientId", t.code, t.created_at AS "createdAt", t.total_cents AS "totalCents",
-            t.rounding_cents AS "roundingCents",
+            t.rounding_cents AS "roundingCents", ${TICKET_TAXES} AS taxes,
             (SELECT coalesce(sum(change_cents), 0)::int FROM payments WHERE ticket_id = t.id) AS "changeCents",
             CASE WHEN t.discount_id IS NOT NULL THEN json_build_object('id', t.discount_id, 'name', t.discount_name, 'cents', t.discount_cents) END AS discount,
-            (SELECT json_build_object('id', c.id, 'name', c.full_name) FROM customers c WHERE c.id = t.customer_id) AS customer,
+            (SELECT json_build_object('id', c.id, 'name', c.full_name, 'phone', c.phone) FROM customers c WHERE c.id = t.customer_id) AS customer,
             (SELECT json_agg(json_build_object('lineId', i.id, 'saleLineId', i.sale_line_id, 'productId', product_id, 'quantity', quantity, 'name', name, 'options', ${LINE_OPTIONS},
-                                               'unitPriceCents', unit_price_cents, 'discountCents', discount_cents, 'lineTotalCents', line_total_cents) ORDER BY product_id, i.id)
+                                               'unitPriceCents', unit_price_cents, 'discountCents', discount_cents, 'lineTotalCents', line_total_cents, 'addedTaxCents', added_tax_cents,
+                                               'soldBy', (SELECT sold_by FROM products WHERE id = i.product_id)) ORDER BY product_id, i.id)
              FROM ticket_items i WHERE ticket_id = t.id) AS items,
             (SELECT json_agg(json_build_object('methodId', method_id, 'name', method_name, 'kind', kind,
                                                'amountCents', amount_cents, 'tenderedCents', tendered_cents,
@@ -378,7 +380,14 @@ ticketsRouter.post('/tickets', async (req, res) => {
       lines[i]!.discountCents = share
       lines[i]!.lineTotalCents -= share
     })
-    const totalCents = grossCents - offCents
+    const taxed = await taxesOf(
+      db,
+      storeId,
+      items.map((i) => i.productId),
+    )
+    const taxes = lines.map((line, i) => lineTaxes(line.lineTotalCents, taxed.get(items[i]!.productId)))
+    const addedTaxCents = sumTaxes(taxes.flat(), false)
+    const totalCents = grossCents - offCents + addedTaxCents
     // Mobile money even when switched off: it only counts with an accepted payment, so the customer has already paid.
     const { rows: methodRows } = await db.query<Method>(
       `SELECT id, name, kind, rounding_step_cents, rounding_rule FROM payment_methods WHERE store_id = $1 AND (active OR kind = 'mobile')`,
@@ -403,8 +412,8 @@ ticketsRouter.post('/tickets', async (req, res) => {
     )
 
     const { rows } = await db.query<{ id: number }>(
-      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, shift_id, discount_id, discount_name, discount_cents, customer_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, shift_id, discount_id, discount_name, discount_cents, customer_id, added_tax_cents)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
       [
         clientId,
         newCode(),
@@ -417,6 +426,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
         discount?.name ?? null,
         offCents,
         customerId,
+        addedTaxCents,
       ],
     )
     const created = rows[0]!
@@ -434,8 +444,8 @@ ticketsRouter.post('/tickets', async (req, res) => {
       const line = lines[i]!
       const recipe = recipes.get(product.id) ?? []
       const { rows: written } = await db.query<{ id: number }>(
-        `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity, cost_cents, line_total_cents, discount_cents)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity, cost_cents, line_total_cents, discount_cents, included_tax_cents, added_tax_cents)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
         [
           created.id,
           product.id,
@@ -445,8 +455,11 @@ ticketsRouter.post('/tickets', async (req, res) => {
           recipe.length ? recipeCost(recipe, byId) : product.costCents,
           line.lineTotalCents,
           line.discountCents,
+          sumTaxes(taxes[i]!, true),
+          sumTaxes(taxes[i]!, false),
         ],
       )
+      await writeLineTaxes(db, written[0]!.id, taxes[i]!)
       for (const o of options[i]!) {
         await db.query('INSERT INTO ticket_item_options (line_id, option_id, group_name, name, price_cents) VALUES ($1, $2, $3, $4, $5)', [
           written[0]!.id,
@@ -596,9 +609,12 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
       paidCents: number
       refundedQuantity: number
       refundedCents: number
+      taxes: LineTax[]
     }>(
       `SELECT ti.id, ti.product_id, ti.name, ti.unit_price_cents, ti.cost_cents, p.sold_by, ti.quantity::float AS quantity, ti.line_total_cents AS "paidCents",
-              back.quantity AS "refundedQuantity", back.cents AS "refundedCents"
+              back.quantity AS "refundedQuantity", back.cents AS "refundedCents",
+              (SELECT coalesce(json_agg(json_build_object('id', tax_id, 'name', name, 'rate', rate, 'included', included, 'cents', cents)), '[]')
+               FROM ticket_item_taxes WHERE line_id = ti.id) AS taxes
        FROM ticket_items ti JOIN products p ON p.id = ti.product_id,
             LATERAL (SELECT coalesce(sum(ri.quantity), 0)::float AS quantity, coalesce(sum(ri.line_total_cents), 0)::int AS cents
                      FROM ticket_items ri JOIN tickets r ON r.id = ri.ticket_id
@@ -607,7 +623,8 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
       [saleId],
     )
     let totalCents = 0
-    const back = new Map<number, { line: (typeof lines)[number]; quantity: number; cents: number }>()
+    let addedTaxCents = 0
+    const back = new Map<number, { line: (typeof lines)[number]; quantity: number; cents: number; taxes: LineTax[] }>()
     for (const item of body.items) {
       const matching = lines.filter((l) => l.product_id === item.productId && (item.lineId === undefined || l.id === item.lineId))
       if (matching.length > 1) throw new HttpError(422, 'line_required', `${matching[0]!.name} est sur plusieurs lignes : dire laquelle`)
@@ -626,8 +643,10 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
         throw new HttpError(422, 'quantity_not_whole', `${line.name} se rembourse à l’unité`)
       }
       const cents = refundLineCents(line, item.quantity)
-      back.set(line.id, { line, quantity: item.quantity, cents })
-      totalCents += cents
+      const taxes = refundTaxes(line.taxes, line, item.quantity)
+      back.set(line.id, { line, quantity: item.quantity, cents, taxes })
+      addedTaxCents += sumTaxes(taxes, false)
+      totalCents += cents + sumTaxes(taxes, false)
     }
     if (totalCents === 0) throw new HttpError(422, 'nothing_to_refund', 'Le client n’a rien payé pour ces articles')
 
@@ -669,9 +688,9 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
 
     const shiftId = await returningShift(db, storeId, employeeId, sale.shift_id)
     const { rows: created } = await db.query<{ id: number }>(
-      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, kind, refund_of, shift_id, customer_id)
-       VALUES ($1, $2, $3, $4, $5, $6, 'refund', $7, $8, $9) RETURNING id`,
-      [body.clientId, newCode(), storeId, employeeId, totalCents, roundingCents, saleId, shiftId, sale.customer_id],
+      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, kind, refund_of, shift_id, customer_id, added_tax_cents)
+       VALUES ($1, $2, $3, $4, $5, $6, 'refund', $7, $8, $9, $10) RETURNING id`,
+      [body.clientId, newCode(), storeId, employeeId, totalCents, roundingCents, saleId, shiftId, sale.customer_id, addedTaxCents],
     )
     const refundId = created[0]!.id
     for (const p of paidBack) {
@@ -698,14 +717,11 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
       returned.map((r) => r.productId),
     )
     for (const r of returned) await moveStock(db, { storeId, ...r, reason: 'refund', employeeId, ticketId: refundId })
-    for (const { line, quantity, cents } of back.values()) {
-      await db.query(
-        `WITH i AS (
-           INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity, cost_cents, line_total_cents, discount_cents, sale_line_id)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, sale_line_id
-         )
-         INSERT INTO ticket_item_options (line_id, option_id, group_name, name, price_cents)
-         SELECT i.id, o.option_id, o.group_name, o.name, o.price_cents FROM i JOIN ticket_item_options o ON o.line_id = i.sale_line_id ORDER BY o.id`,
+    for (const { line, quantity, cents, taxes } of back.values()) {
+      const { rows: written } = await db.query<{ id: number }>(
+        `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity, cost_cents, line_total_cents, discount_cents, sale_line_id,
+                                   included_tax_cents, added_tax_cents)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
         [
           refundId,
           line.product_id,
@@ -716,7 +732,16 @@ ticketsRouter.post('/tickets/:id/refund', requireRole('manager'), async (req, re
           cents,
           Math.max(0, lineTotalCents(line.unit_price_cents, quantity) - cents), // the share of the discount taken back
           line.id,
+          sumTaxes(taxes, true),
+          sumTaxes(taxes, false),
         ],
+      )
+      const lineId = written[0]!.id
+      await writeLineTaxes(db, lineId, taxes)
+      await db.query(
+        `INSERT INTO ticket_item_options (line_id, option_id, group_name, name, price_cents)
+         SELECT $1, option_id, group_name, name, price_cents FROM ticket_item_options WHERE line_id = $2 ORDER BY id`,
+        [lineId, line.id],
       )
     }
     return [201, (await findByClientId(db, storeId, body.clientId))!] as const
@@ -738,9 +763,9 @@ ticketsRouter.get('/reports', async (req, res) => {
     `SELECT
        count(*) FILTER (WHERE t.kind = 'sale' AND t.status = 'completed' AND t.employee_id = $1) AS sold,
        count(*) FILTER (WHERE t.kind = 'sale' AND t.status = 'cancelled' AND t.employee_id = $1) AS cancelled,
-       coalesce(sum(t.total_cents) FILTER (WHERE t.kind = 'sale' AND t.status = 'completed' AND t.employee_id = $1), 0) AS sales,
+       coalesce(sum(t.total_cents - t.added_tax_cents) FILTER (WHERE t.kind = 'sale' AND t.status = 'completed' AND t.employee_id = $1), 0) AS sales,
        count(*) FILTER (WHERE t.kind = 'refund' AND t.status = 'completed' AND s.employee_id = $1) AS refunds,
-       coalesce(sum(t.total_cents) FILTER (WHERE t.kind = 'refund' AND t.status = 'completed' AND s.employee_id = $1), 0) AS refunded,
+       coalesce(sum(t.total_cents - t.added_tax_cents) FILTER (WHERE t.kind = 'refund' AND t.status = 'completed' AND s.employee_id = $1), 0) AS refunded,
        (SELECT commission_rate FROM employees WHERE id = $1) AS rate
      FROM tickets t LEFT JOIN tickets s ON s.id = t.refund_of
      WHERE (t.employee_id = $1 OR s.employee_id = $1)

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { formatQuantity } from '../lib/format'
+import type { TicketTax } from '../receipt/paper'
 
 type Kind = 'sale' | 'refund'
 type Status = 'completed' | 'cancelled'
@@ -37,6 +38,7 @@ export type TicketItem = {
   unitPriceCents: number // extras included
   lineTotalCents: number // what was paid, its share of the discount taken away
   discountCents: number
+  addedTaxes: number[] // cents paid on top, one figure per tax
   refundedCents: number
   soldBy: 'unit' | 'weight'
   refundable: number
@@ -45,7 +47,8 @@ export type TicketItem = {
 export type Ticket = Omit<TicketRow, 'methods' | 'items' | 'day'> & {
   roundingCents: number
   discount: { name: string; cents: number } | null
-  customer: { id: number; name: string } | null
+  customer: { id: number; name: string; phone: string | null } | null
+  taxes: TicketTax[]
   cardRefundableCents: number // goes back to the store card before anything else
   cancelledAt: string | null
   cancelReason: string | null

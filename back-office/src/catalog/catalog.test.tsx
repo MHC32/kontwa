@@ -30,6 +30,7 @@ const RICE: Item = {
   description: null,
   color: null,
   modifierIds: [],
+  taxIds: [],
   composite: false,
   components: [],
   sold: true,

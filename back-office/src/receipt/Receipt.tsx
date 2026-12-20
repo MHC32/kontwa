@@ -12,7 +12,7 @@ export function ReceiptPrinter({ animation = 'animate-print', children }: { anim
   )
 }
 
-type ReceiptProps = { store: string; logo: string | null; detail: string; className?: string; children: ReactNode }
+type ReceiptProps = { store: string; logo: string | null; detail: string | string[]; className?: string; children: ReactNode }
 
 /** The logo prints in black on white, as it would on a till's thermal paper. */
 export function Receipt({ store, logo, detail, className = 'text-[14.5px]', children }: ReceiptProps) {
@@ -20,7 +20,14 @@ export function Receipt({ store, logo, detail, className = 'text-[14.5px]', chil
     <div className={`torn relative bg-paper px-[1.5em] pt-[2.3em] pb-[2.5em] font-receipt text-paper-ink tabular-nums leading-[1.75] ${className}`}>
       {logo && <img src={logo} alt="" className="mx-auto mb-[.5em] size-[3.4em] object-contain [filter:grayscale(1)_contrast(1.6)]" />}
       <p className="text-center font-bold">{store}</p>
-      {detail && <p className="text-center text-[.84em] text-paper-muted">{detail}</p>}
+      {[detail]
+        .flat()
+        .filter(Boolean)
+        .map((line) => (
+          <p key={line} className="text-center text-[.84em] text-paper-muted">
+            {line}
+          </p>
+        ))}
       {children}
     </div>
   )

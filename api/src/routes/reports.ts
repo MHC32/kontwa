@@ -13,6 +13,7 @@ const toDay = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
 // The period bounds, as calendar days in Haiti, inclusive on both ends. $2 = from, $3 = to, $4 = time zone.
 const IN_PERIOD = `t.created_at >= ($2::date)::timestamp AT TIME ZONE $4 AND t.created_at < ($3::date + 1)::timestamp AT TIME ZONE $4`
+// Every figure leaves out the taxes added on top of the prices: the customer pays them, the shop does not earn them.
 // A refund ticket counts against the money: +1 for a sale, -1 for a refund.
 const SIGN = `CASE WHEN t.kind = 'sale' THEN 1 ELSE -1 END`
 
@@ -29,11 +30,13 @@ async function totals(storeId: number, from: string, to: string) {
        (SELECT count(*) FROM done WHERE kind = 'sale') AS sales,
        (SELECT count(*) FROM done WHERE kind = 'refund') AS refunds,
        (SELECT count(*) FROM t WHERE kind = 'sale' AND status = 'cancelled') AS cancelled,
-       (SELECT coalesce(sum(total_cents), 0) FROM done WHERE kind = 'sale') AS gross,
-       (SELECT coalesce(sum(total_cents), 0) FROM done WHERE kind = 'refund') AS refunded,
+       (SELECT coalesce(sum(total_cents - added_tax_cents), 0) FROM done WHERE kind = 'sale') AS gross,
+       (SELECT coalesce(sum(total_cents - added_tax_cents), 0) FROM done WHERE kind = 'refund') AS refunded,
        -- Cost was copied on each line at the time of the sale: a later price change does not rewrite the past.
        (SELECT coalesce(sum(sign * round(cost_cents * quantity)), 0) FROM lines WHERE cost_cents IS NOT NULL) AS cost,
-       (SELECT coalesce(sum(sign * line_total_cents), 0) FROM lines WHERE cost_cents IS NULL) AS uncosted`,
+       (SELECT coalesce(sum(sign * line_total_cents), 0) FROM lines WHERE cost_cents IS NULL) AS uncosted,
+       (SELECT coalesce(sum(sign * included_tax_cents) FILTER (WHERE cost_cents IS NOT NULL), 0) FROM lines) AS owed,
+       (SELECT coalesce(sum(sign * (included_tax_cents + added_tax_cents)), 0) FROM lines) AS taxes`,
     [storeId, from, to, TIMEZONE],
   )
   const r = rows[0]!
@@ -53,7 +56,9 @@ async function totals(storeId: number, from: string, to: string) {
     netCents,
     costCents,
     // Profit only on lines whose cost is known; uncostedCents says how much of the sales it leaves out.
-    profitCents: netCents - uncostedCents - costCents,
+    // A tax inside the price was collected for the State: it is not earned.
+    profitCents: netCents - uncostedCents - costCents - Number(r.owed),
+    taxCents: Number(r.taxes), // inside the prices and on top of them
     uncostedCents,
     saleCount,
     refundCount: Number(r.refunds),
@@ -83,7 +88,7 @@ reportsRouter.get('/reports/summary', requireRole('manager'), async (req, res) =
     ),
     days === 1
       ? pool.query(
-          `SELECT lpad(h::text, 2, '0') AS label, coalesce(sum(${SIGN} * t.total_cents), 0)::int AS "netCents"
+          `SELECT lpad(h::text, 2, '0') AS label, coalesce(sum(${SIGN} * (t.total_cents - t.added_tax_cents)), 0)::int AS "netCents"
            FROM generate_series(0, 23) h
            LEFT JOIN tickets t ON t.store_id = $1 AND t.status = 'completed' AND ${IN_PERIOD}
              AND extract(hour FROM t.created_at AT TIME ZONE $4) = h
@@ -91,7 +96,7 @@ reportsRouter.get('/reports/summary', requireRole('manager'), async (req, res) =
           params,
         )
       : pool.query(
-          `SELECT to_char(d, 'YYYY-MM-DD') AS label, coalesce(sum(${SIGN} * t.total_cents), 0)::int AS "netCents"
+          `SELECT to_char(d, 'YYYY-MM-DD') AS label, coalesce(sum(${SIGN} * (t.total_cents - t.added_tax_cents)), 0)::int AS "netCents"
            FROM generate_series($2::date, $3::date, interval '1 day') d
            LEFT JOIN tickets t ON t.store_id = $1 AND t.status = 'completed' AND ${IN_PERIOD}
              AND (t.created_at AT TIME ZONE $4)::date = d::date
@@ -132,7 +137,7 @@ reportsRouter.get('/reports/employees', requireRole('manager'), async (req, res)
   periodDays(from, to)
   const { rows } = await pool.query(
     `SELECT coalesce(s.employee_id, t.employee_id) AS "employeeId", (count(*) FILTER (WHERE t.kind = 'sale'))::int AS "saleCount",
-            sum(${SIGN} * t.total_cents)::float AS "netCents"
+            sum(${SIGN} * (t.total_cents - t.added_tax_cents))::float AS "netCents"
      FROM tickets t LEFT JOIN tickets s ON s.id = t.refund_of
      WHERE t.store_id = $1 AND t.status = 'completed' AND ${IN_PERIOD}
      GROUP BY 1 ORDER BY "netCents" DESC, 1`,

@@ -1,10 +1,12 @@
 import { Plus } from 'lucide-react'
 import { type FormEvent, type ReactNode, useId, useState } from 'react'
 import { type Store, useMe } from '../auth/session'
-import { formatAmount, roundCash } from '../lib/format'
+import { roundCash, taxCents } from '../lib/format'
 import { useImageDraft } from '../lib/image'
 import { toast } from '../lib/toast'
-import { Receipt, ReceiptLine, ReceiptPrinter, ReceiptRule } from '../receipt/Receipt'
+import { PaperReceipt } from '../receipt/PaperReceipt'
+import { type PaperTexts, readPaper } from '../receipt/paper'
+import { ReceiptPrinter } from '../receipt/Receipt'
 import { AppearancePicker } from '../ui/AppearancePicker'
 import { Button, linkClass } from '../ui/Button'
 import { Field, fieldClass, Switch } from '../ui/fields'
@@ -17,7 +19,8 @@ import { CardRuleForm } from './CardRuleForm'
 import { CardRulesForm } from './CardRulesForm'
 import { Discounts, ShiftRule } from './Discounts'
 import { MethodDialog, NewMethodDialog, RULES } from './MethodDialogs'
-import { type StoreMethod, useReceipt, useSaveReceipt, useSaveStore, useStoreMethods, useUpdateMethod } from './settings'
+import { type StoreMethod, type Tax, useReceipt, useSaveReceipt, useSaveStore, useStoreMethods, useTaxes, useUpdateMethod } from './settings'
+import { Taxes } from './Taxes'
 
 const KIND_LABEL: Record<StoreMethod['kind'], string> = {
   cash: 'Espèces',
@@ -30,7 +33,7 @@ const KIND_LABEL: Record<StoreMethod['kind'], string> = {
 export function SettingsPage() {
   const me = useMe()
   const receipt = useReceipt()
-  if (me.data && receipt.data) return <Settings store={me.data.store} savedFooter={receipt.data.footer} />
+  if (me.data && receipt.data) return <Settings store={me.data.store} saved={receipt.data} />
   return (
     <>
       <PageHeader title="Réglages" />
@@ -40,21 +43,25 @@ export function SettingsPage() {
 }
 
 /** The drafts live here, above the forms, because the receipt beside them shows what is being typed. */
-function Settings({ store, savedFooter }: { store: Store; savedFooter: string }) {
+function Settings({ store, saved }: { store: Store; saved: PaperTexts }) {
   const [name, setName] = useState(store.name)
   const [address, setAddress] = useState(store.address ?? '')
-  const [footer, setFooter] = useState(savedFooter)
+  const [phone, setPhone] = useState(store.phone ?? '')
+  const [draft, setDraft] = useState({ header: saved.header, footer: saved.footer, language: saved.language, taxNumber: saved.taxNumber ?? '' })
+  const write = (change: Partial<typeof draft>) => setDraft({ ...draft, ...change })
   const logo = useImageDraft(store.logoId)
   const methods = useStoreMethods()
+  const taxes = useTaxes()
   const saveStore = useSaveStore()
   const saveReceipt = useSaveReceipt()
-  const storeChanged = name.trim() !== store.name || address.trim() !== (store.address ?? '') || logo.change !== undefined
+  const storeChanged =
+    name.trim() !== store.name || address.trim() !== (store.address ?? '') || phone.trim() !== (store.phone ?? '') || logo.change !== undefined
 
   const submitStore = (event: FormEvent) => {
     event.preventDefault()
     if (saveStore.isPending) return
     saveStore.mutate(
-      { name: name.trim(), address: address.trim(), logo: logo.change },
+      { name: name.trim(), address: address.trim(), phone: phone.trim(), logo: logo.change },
       {
         onSuccess: () => {
           logo.setChange(undefined) // from now on it is the saved one
@@ -63,9 +70,11 @@ function Settings({ store, savedFooter }: { store: Store; savedFooter: string })
       },
     )
   }
-  const submitFooter = (event: FormEvent) => {
+  const texts = { ...draft, header: draft.header.trim(), footer: draft.footer.trim(), taxNumber: draft.taxNumber.trim() || null }
+  const textsChanged = (Object.keys(texts) as Array<keyof typeof texts>).some((key) => texts[key] !== saved[key])
+  const submitTexts = (event: FormEvent) => {
     event.preventDefault()
-    if (!saveReceipt.isPending) saveReceipt.mutate(footer.trim(), { onSuccess: () => toast('Message enregistré') })
+    if (!saveReceipt.isPending) saveReceipt.mutate(texts, { onSuccess: () => toast('Reçu enregistré') })
   }
 
   return (
@@ -78,9 +87,9 @@ function Settings({ store, savedFooter }: { store: Store; savedFooter: string })
           <ReceiptPrinter>
             <Preview
               name={name}
-              address={address}
               logo={logo.src}
-              footer={footer}
+              texts={{ ...texts, address, phone }}
+              tax={taxes.data?.taxes[0]}
               cash={methods.data?.paymentMethods.find((m) => m.kind === 'cash')}
             />
           </ReceiptPrinter>
@@ -104,6 +113,9 @@ function Settings({ store, savedFooter }: { store: Store; savedFooter: string })
           <Field label="Adresse">
             <input maxLength={80} value={address} onChange={(e) => setAddress(e.target.value)} className={fieldClass} />
           </Field>
+          <Field label="Téléphone">
+            <input type="tel" maxLength={25} value={phone} onChange={(e) => setPhone(e.target.value)} className={fieldClass} />
+          </Field>
           {saveStore.isError && <Alert>{saveStore.error.message}</Alert>}
           <Button type="submit" variant="main" pending={saveStore.isPending} disabled={!storeChanged || !name.trim()} className="justify-self-start">
             Enregistrer
@@ -117,6 +129,10 @@ function Settings({ store, savedFooter }: { store: Store; savedFooter: string })
 
       <Setting title="Moyens de paiement" help="Les boutons que le vendeur voit à la caisse.">
         <PaymentMethods methods={methods.data?.paymentMethods} error={methods.error} />
+      </Setting>
+
+      <Setting title="Taxes" help="Ce que la loi vous demande de prendre au client.">
+        <Taxes />
       </Setting>
 
       <Setting title="Remises" help="Celles que la caisse peut donner, dans tous vos magasins.">
@@ -135,25 +151,39 @@ function Settings({ store, savedFooter }: { store: Store; savedFooter: string })
         <CardRulesForm />
       </Setting>
 
-      <Setting title="Bas du reçu" help="Un merci, vos horaires ou une promotion.">
-        <form onSubmit={submitFooter} className="grid gap-5">
-          <Field label="Message" hint={`${footer.length} / 200 caractères`}>
+      <Setting title="Reçu" help="Les mots imprimés autour de la vente.">
+        <form onSubmit={submitTexts} className="grid gap-5">
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field label="Langue du reçu">
+              <select value={draft.language} onChange={(e) => write({ language: e.target.value === 'ht' ? 'ht' : 'fr' })} className={fieldClass}>
+                <option value="fr">Français</option>
+                <option value="ht">Kreyòl</option>
+              </select>
+            </Field>
+            <Field label="NIF" hint="Laissez vide pour ne pas l’imprimer.">
+              <input maxLength={30} value={draft.taxNumber} onChange={(e) => write({ taxNumber: e.target.value })} className={fieldClass} />
+            </Field>
+          </div>
+          <Field label="Message en haut" hint={`${draft.header.length} / 200 caractères`}>
+            <textarea
+              rows={2}
+              maxLength={200}
+              value={draft.header}
+              onChange={(e) => write({ header: e.target.value })}
+              className={`${fieldClass} resize-y leading-snug`}
+            />
+          </Field>
+          <Field label="Message en bas" hint={`Un merci, vos horaires ou une promotion. ${draft.footer.length} / 200 caractères`}>
             <textarea
               rows={3}
               maxLength={200}
-              value={footer}
-              onChange={(e) => setFooter(e.target.value)}
+              value={draft.footer}
+              onChange={(e) => write({ footer: e.target.value })}
               className={`${fieldClass} resize-y leading-snug`}
             />
           </Field>
           {saveReceipt.isError && <Alert>{saveReceipt.error.message}</Alert>}
-          <Button
-            type="submit"
-            variant="main"
-            pending={saveReceipt.isPending}
-            disabled={footer.trim() === savedFooter}
-            className="justify-self-start"
-          >
+          <Button type="submit" variant="main" pending={saveReceipt.isPending} disabled={!textsChanged} className="justify-self-start">
             Enregistrer
           </Button>
         </form>
@@ -177,34 +207,34 @@ function Setting({ title, help, children }: { title: string; help: string; child
   )
 }
 
-const TOTAL = 53_880
+const GOODS = 53_880
 
-type PreviewProps = { name: string; address: string; logo: string | null; footer: string; cash: StoreMethod | undefined }
+type PreviewProps = { name: string; logo: string | null; texts: PaperTexts; tax: Tax | undefined; cash: StoreMethod | undefined }
 
-/** A made-up sale whose total needs rounding, so the cash setting shows too. */
-function Preview({ name, address, logo, footer, cash }: PreviewProps) {
-  const step = cash?.roundingStepCents ?? null
-  const due = cash ? roundCash(TOTAL, step, cash.roundingRule) : TOTAL
-  return (
-    <Receipt store={name} logo={logo} detail={address}>
-      <ReceiptRule />
-      <dl>
-        <ReceiptLine label="1 × Huile 1 L" value="450,00" />
-        <ReceiptLine label="Riz en vrac" value="88,80" />
-      </dl>
-      <p className="text-[.84em] text-paper-muted">0,740 kg × 120,00</p>
-      <ReceiptRule />
-      <dl>
-        <ReceiptLine label="Total" value={formatAmount(TOTAL)} />
-        {step !== null && (
-          <ReceiptLine label={`Arrondi à ${step / 100} HTG`} value={`${due < TOTAL ? '−' : '+'}${formatAmount(Math.abs(due - TOTAL))}`} />
-        )}
-        <ReceiptLine label="À payer" value={formatAmount(due)} kind="due" />
-      </dl>
-      <ReceiptRule />
-      <p className="whitespace-pre-line break-words text-center">{footer}</p>
-    </Receipt>
+/** A made-up sale, printed by the same code as the real ones. Its total needs rounding, so the cash setting shows too. */
+function Preview({ name, logo, texts, tax, cash }: PreviewProps) {
+  const cents = tax ? taxCents(GOODS, tax.rate, tax.included ? tax.rate : 0) : 0
+  const totalCents = GOODS + (tax && !tax.included ? cents : 0)
+  const due = cash ? roundCash(totalCents, cash.roundingStepCents, cash.roundingRule) : totalCents
+  const line = { options: [], discountCents: 0 }
+  const paper = readPaper(
+    {
+      code: 'KT-EXEMPLE',
+      createdAt: '2026-01-15T15:30:00Z',
+      totalCents,
+      roundingCents: due - totalCents,
+      discount: null,
+      customer: null,
+      taxes: tax ? [{ ...tax, cents }] : [],
+      items: [
+        { ...line, lineId: 1, name: 'Huile 1 L', quantity: 1, soldBy: 'unit', unitPriceCents: 45_000, lineTotalCents: 45_000 },
+        { ...line, lineId: 2, name: 'Riz en vrac', quantity: 0.74, soldBy: 'weight', unitPriceCents: 12_000, lineTotalCents: 8_880 },
+      ],
+      payments: [{ name: cash?.name ?? 'Espèces', amountCents: due, tenderedCents: null }],
+    },
+    { texts, servedBy: 'Vous' },
   )
+  return <PaperReceipt store={name} logo={logo} paper={paper} />
 }
 
 function PaymentMethods({ methods, error }: { methods: StoreMethod[] | undefined; error: Error | null }) {

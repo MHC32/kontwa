@@ -23,6 +23,7 @@ import { storeRouter } from './routes/store.js'
 import { storeCardsRouter } from './routes/store-cards.js'
 import { storeTicketsRouter } from './routes/store-tickets.js'
 import { storesRouter } from './routes/stores.js'
+import { taxesRouter } from './routes/taxes.js'
 import { ticketsRouter } from './routes/tickets.js'
 
 export function createApp() {
@@ -50,6 +51,7 @@ export function createApp() {
     catalogRouter,
     familiesRouter,
     modifiersRouter,
+    taxesRouter,
     purchasesRouter,
     stockRouter,
     shiftsRouter,

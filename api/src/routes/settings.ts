@@ -8,29 +8,46 @@ import { cardDesignSchema } from '../payments/store-card.js'
 
 export const settingsRouter = Router()
 
-const receiptBody = z.object({ footer: z.string().trim().max(200) })
+const text = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .transform((t) => t || null)
+const receiptBody = z.object({
+  header: z.string().trim().max(200).default(''),
+  footer: z.string().trim().max(200),
+  language: z.enum(['fr', 'ht']).default('fr'),
+  taxNumber: text(30).default(null),
+})
+const RECEIPT = `receipt_header AS header, receipt_footer AS footer, receipt_language AS language, tax_number AS "taxNumber"`
 
+// Everything printed around a sale, also read by the till.
 settingsRouter.get('/settings/receipt', async (_req, res) => {
-  const { storeId } = authOf(res.locals)
-  const { rows } = await pool.query('SELECT receipt_footer AS footer FROM stores WHERE id = $1', [storeId])
+  const { rows } = await pool.query(`SELECT ${RECEIPT}, address, phone FROM stores WHERE id = $1`, [authOf(res.locals).storeId])
   res.json(rows[0])
 })
 
 settingsRouter.put('/settings/receipt', requireRole('manager'), async (req, res) => {
-  const { storeId } = authOf(res.locals)
-  const { footer } = receiptBody.parse(req.body)
-  await pool.query('UPDATE stores SET receipt_footer = $1 WHERE id = $2', [footer, storeId])
-  res.json({ footer })
+  const r = receiptBody.parse(req.body)
+  const { rows } = await pool.query(
+    `UPDATE stores SET receipt_header = $2, receipt_footer = $3, receipt_language = $4, tax_number = $5 WHERE id = $1 RETURNING ${RECEIPT}`,
+    [authOf(res.locals).storeId, r.header, r.footer, r.language, r.taxNumber],
+  )
+  res.json(rows[0])
 })
 
-const storeBody = z.object({ name: z.string().trim().min(1).max(40), address: z.string().trim().max(80) })
+const storeBody = z.object({ name: z.string().trim().min(1).max(40), address: z.string().trim().max(80), phone: text(25).optional() })
 
 // Read through /me, which every screen already has.
 settingsRouter.put('/settings/store', requireRole('manager'), async (req, res) => {
-  const { storeId } = authOf(res.locals)
-  const { name, address } = storeBody.parse(req.body)
-  await pool.query('UPDATE stores SET name = $1, address = $2 WHERE id = $3', [name, address, storeId])
-  res.json({ name, address })
+  const { name, address, phone } = storeBody.parse(req.body)
+  const { rows } = await pool.query(
+    'UPDATE stores SET name = $2, address = $3, phone = CASE WHEN $4 THEN $5 ELSE phone END WHERE id = $1 RETURNING name, address, phone',
+    [authOf(res.locals).storeId, name, address, phone !== undefined, phone ?? null],
+  )
+  res.json(rows[0])
 })
 
 const CARD_RULES = 'card_design AS design, card_pin_from_cents AS "pinFromCents", card_pinless_max_cents AS "pinlessMaxCents"'

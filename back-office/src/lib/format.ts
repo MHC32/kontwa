@@ -70,6 +70,10 @@ export function parseDecimal(text: string, decimals: number): number | null {
 /** The opposite, to fill a form: 195050 → "1950,50", 75000 → "750". */
 export const centsToText = (cents: number | null) => (cents === null ? '' : (cents / 100).toFixed(cents % 100 ? 2 : 0).replace('.', ','))
 
+/** The tax inside or on top of a price, like the API: every tax is counted on the price without the ones already inside it. */
+export const taxCents = (priceCents: number, rate: number, includedRates: number) =>
+  Math.floor((2 * priceCents * rate + 10_000 + includedRates) / (2 * (10_000 + includedRates)))
+
 /** What a customer gets back for `quantity` more of a line, its discount included: the API's own sum, shown before confirming. */
 export function refundLineCents(
   line: { lineTotalCents: number; quantity: number; refundable: number; refundedCents: number },
@@ -79,3 +83,14 @@ export function refundLineCents(
   const back = Math.round((line.quantity - line.refundable + quantity) * 1000)
   return quantity > 0 ? Math.max(0, Math.round((line.lineTotalCents * back) / sold) - line.refundedCents) : 0
 }
+
+/** The same, with the taxes paid on top: each one is given back by its own cumulative sum, as it was paid. */
+export const refundWithTaxes = (line: Parameters<typeof refundLineCents>[0] & { addedTaxes: number[] }, quantity: number): number =>
+  line.addedTaxes.reduce(
+    (sum, cents) => {
+      const tax = { lineTotalCents: cents, quantity: line.quantity, refundable: line.quantity, refundedCents: 0 }
+      const before = refundLineCents(tax, line.quantity - line.refundable)
+      return sum + refundLineCents({ ...tax, refundable: line.refundable, refundedCents: before }, quantity)
+    },
+    refundLineCents(line, quantity),
+  )

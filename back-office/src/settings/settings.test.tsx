@@ -3,31 +3,34 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import { roundCash } from '../lib/format'
+import { NO_TEXTS } from '../receipt/paper'
 import { SettingsPage } from './SettingsPage'
 
 const METHODS = [
   { id: 1, name: 'Espèces', kind: 'cash', active: true, roundingStepCents: 500, roundingRule: 'nearest' },
   { id: 2, name: 'Carte', kind: 'card', active: true, roundingStepCents: null, roundingRule: 'nearest' },
 ]
+const TAXES = [{ id: 4, name: 'TCA', rate: 1000, included: true, byDefault: true, storeIds: [1], itemCount: 14 }]
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
 function setup(change: () => Response = () => reply({})) {
-  let footer = 'Mèsi'
-  let store = { id: 1, name: 'Boutik', address: 'Jacmel', logoId: null }
+  let receipt = { ...NO_TEXTS, footer: 'Mèsi' }
+  let store = { id: 1, name: 'Boutik', address: 'Jacmel', phone: null, logoId: null }
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== 'GET') {
-      if (url === '/api/settings/receipt') footer = JSON.parse(String(init.body)).footer
+      if (url === '/api/settings/receipt') receipt = { ...receipt, ...JSON.parse(String(init.body)) }
       if (url === '/api/settings/store') store = { ...store, ...JSON.parse(String(init.body)) }
       return change()
     }
-    if (url === '/api/settings/receipt') return reply({ footer })
+    if (url === '/api/settings/receipt') return reply(receipt)
     if (url === '/api/settings/cards') return reply({ design: 'soley', pinFromCents: 100_000, pinlessMaxCents: 200_000 })
     if (url === '/api/settings/card-rule')
       return reply({ rule: 'free', productId: null, productName: null, purchases: null, minCents: 0, amountCents: null })
     if (url === '/api/store/payment-methods') return reply({ paymentMethods: METHODS })
     if (url === '/api/discounts') return reply({ discounts: [{ id: 1, name: 'Bon client', kind: 'percent', value: 1250, restricted: true }] })
+    if (url === '/api/taxes') return reply({ taxes: TAXES })
     if (url === '/api/settings/shifts') return reply({ required: false })
-    return reply({ id: 1, fullName: 'Moi', role: 'owner', email: null, store })
+    return reply({ id: 1, fullName: 'Moi', role: 'owner', email: null, store, stores: [store] })
   })
   vi.stubGlobal('fetch', fetchMock)
   render(
@@ -74,14 +77,15 @@ it('switches a method off on the spot', async () => {
 it('previews the store on a receipt while typing, then saves it', async () => {
   const { user, changes } = setup()
   const receipt = await screen.findByRole('complementary', { name: 'Aperçu du reçu' })
-  await vi.waitFor(() => expect(receipt).toHaveTextContent(/Arrondi à 5 HTG\+1,20À payer540,00/))
+  await vi.waitFor(() => expect(receipt).toHaveTextContent(/Total538,80TCA 10 %, compris48,98Arrondi\+1,20Espèces540,00/))
   const name = screen.getByLabelText('Nom du magasin')
   await user.clear(name)
   await user.type(name, 'Chez Rose')
+  await user.type(screen.getByLabelText('Téléphone'), '37001234')
   expect(receipt).toHaveTextContent('Chez Rose')
   const store = within(screen.getByRole('region', { name: 'Mon magasin' }))
   await user.click(store.getByRole('button', { name: 'Enregistrer' }))
-  expect(changes()).toEqual([{ call: 'PUT /api/settings/store', body: { name: 'Chez Rose', address: 'Jacmel' } }])
+  expect(changes()).toEqual([{ call: 'PUT /api/settings/store', body: { name: 'Chez Rose', address: 'Jacmel', phone: '37001234' } }])
   await vi.waitFor(() => expect(store.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()) // nothing left to save
 })
 
@@ -95,15 +99,21 @@ it('keeps the window open when the name is taken', async () => {
   expect(changes()).toEqual([{ call: 'POST /api/store/payment-methods', body: { name: 'Carte', kind: 'other' } }])
 })
 
-it('saves the receipt message', async () => {
+it('saves the words of the receipt, in Creole', async () => {
   const { user, changes } = setup()
-  const field = await screen.findByLabelText('Message')
-  const save = within(screen.getByRole('region', { name: 'Bas du reçu' })).getByRole('button', { name: 'Enregistrer' })
+  const field = await screen.findByLabelText('Message en bas')
+  const save = within(screen.getByRole('region', { name: 'Reçu' })).getByRole('button', { name: 'Enregistrer' })
   expect(save).toBeDisabled()
   await user.type(field, ' anpil !')
-  expect(screen.getByRole('complementary')).toHaveTextContent('Mèsi anpil !')
+  await user.selectOptions(screen.getByLabelText('Langue du reçu'), 'ht')
+  await user.type(screen.getByLabelText('NIF'), '000-123')
+  const paper = screen.getByRole('complementary')
+  expect(paper).toHaveTextContent('Mèsi anpil !')
+  expect(paper).toHaveTextContent(/NIF 000-123.*Resi.*ladan l/)
   await user.click(save)
-  expect(changes()).toEqual([{ call: 'PUT /api/settings/receipt', body: { footer: 'Mèsi anpil !' } }])
+  expect(changes()).toEqual([
+    { call: 'PUT /api/settings/receipt', body: { header: '', footer: 'Mèsi anpil !', language: 'ht', taxNumber: '000-123' } },
+  ])
   await vi.waitFor(() => expect(save).toBeDisabled())
 })
 
@@ -131,4 +141,19 @@ it('lists the discounts in words, and saves 12,5 % without rounding it', async (
   await user.type(within(dialog).getByLabelText('Pour cent'), '7,5')
   await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }))
   expect(changes()).toEqual([{ call: 'POST /api/discounts', body: { name: 'Fidèle', kind: 'percent', value: 750, restricted: false } }])
+})
+
+it('adds a tax, saying what the customer will pay', async () => {
+  const { user, changes } = setup()
+  expect(await screen.findByText(/Comprise dans le prix, sur 14 articles/)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Ajouter une taxe' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Ajouter une taxe' }))
+  await user.type(dialog.getByLabelText('Nom'), 'Service')
+  await user.type(dialog.getByLabelText('Pour cent'), '5')
+  expect(dialog.getByText(/le client paie 100,00 HTG, dont 4,76 HTG de taxe/)).toBeInTheDocument()
+  await user.selectOptions(dialog.getByLabelText('Le prix affiché'), 'on')
+  expect(dialog.getByText(/le client paie 105,00 HTG/)).toBeInTheDocument()
+  await user.click(dialog.getByRole('button', { name: 'Enregistrer' }))
+  const body = { name: 'Service', rate: 500, included: false, byDefault: true, storeIds: [1], everyItem: true }
+  expect(changes()).toEqual([{ call: 'POST /api/taxes', body }])
 })

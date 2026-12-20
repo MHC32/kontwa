@@ -88,7 +88,7 @@ describe('purchases', () => {
     const id = await add()
     const clientId = randomUUID()
     const sale = await sell(id, RICE, 2, clientId)
-    expect(sale.body.customer).toEqual({ id, name: 'Nadia Essai' })
+    expect(sale.body.customer).toMatchObject({ id, name: 'Nadia Essai' })
     expect((await sell(id, RICE, 2, clientId)).status).toBe(200)
     expect((await sell(await add('Autre'), RICE, 2, clientId)).body.error.code).toBe('client_id_reused')
     const card = (await giveCard({ customerId: id })).body

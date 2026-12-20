@@ -166,6 +166,7 @@ describe('ticket detail', () => {
         unitPriceCents: 75_000,
         lineTotalCents: 150_000,
         discountCents: 0,
+        addedTaxes: [],
         soldBy: 'unit',
         refundable: 1,
         refundedCents: 75_000,

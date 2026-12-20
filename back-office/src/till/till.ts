@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Option } from '../catalog/modifiers'
 import { api } from '../lib/api'
-import { lineTotalCents, type RoundingRule, roundCash } from '../lib/format'
+import { lineTotalCents, type RoundingRule, roundCash, taxCents } from '../lib/format'
+import type { PaperTicket } from '../receipt/paper'
 import type { Discount } from '../settings/settings'
 
 export type Product = {
@@ -20,6 +21,7 @@ export type Product = {
   color: string | null
   description: string | null
   modifierIds: number[] // the questions to ask before it goes in the basket
+  taxes: Array<{ id: number; name: string; rate: number; included: boolean }> // in this shop
 }
 /** The price is the item's own; its extras come on top. */
 export type Line = { item: Product; quantity: number; unitPriceCents: number; options: Option[] }
@@ -39,25 +41,9 @@ export type Payment =
   | { methodId: number; tenderedCents: number }
   | { methodId: number; amountCents: number; cardToken?: string; pin?: string }
   | { methodId: number; intentId: number }
-export type Sale = {
+export type Sale = Omit<PaperTicket, 'payments'> & {
   id: number
-  code: string
-  createdAt: string
-  totalCents: number
-  roundingCents: number
   changeCents: number
-  discount: { name: string; cents: number } | null
-  customer: { id: number; name: string } | null
-  items: Array<{
-    lineId: number
-    options: Array<{ name: string; priceCents: number }>
-    productId: number
-    quantity: number
-    name: string
-    unitPriceCents: number
-    discountCents: number
-    lineTotalCents: number
-  }>
   payments: Array<{ name: string; kind: Method['kind']; amountCents: number; tenderedCents: number | null; card: { balanceCents: number } | null }>
   warnings?: Array<{ message: string }>
   cardEarned?: boolean
@@ -67,11 +53,31 @@ export type Sale = {
 export const lineKey = ({ item, options }: Pick<Line, 'item' | 'options'>) => [item.id, ...options.map((o) => o.id).sort((a, b) => a - b)].join('+')
 export const linePrice = (line: Line) => line.unitPriceCents + line.options.reduce((sum, o) => sum + o.priceCents, 0)
 
+/** The taxes put on top, one figure per tax. Each line first takes its share of the discount, cut exactly as the API cuts it. */
+function addedTaxes(lines: Line[], gross: number, off: number) {
+  const found = new Map<number, { id: number; name: string; rate: number; cents: number }>()
+  let running = 0
+  let given = 0
+  for (const line of lines) {
+    const full = lineTotalCents(linePrice(line), line.quantity)
+    running += full
+    const until = gross ? Math.floor((off * running) / gross) : 0
+    const paid = full - (until - given)
+    given = until
+    const inside = line.item.taxes.reduce((sum, t) => sum + (t.included ? t.rate : 0), 0)
+    for (const { id, name, rate, included } of line.item.taxes) {
+      if (!included) found.set(id, { id, name, rate, cents: (found.get(id)?.cents ?? 0) + taxCents(paid, rate, inside) })
+    }
+  }
+  return [...found.values()]
+}
+
 /** The price of a basket, worked out like the API so the seller can say it before anything is sent. The API has the last word. */
 export function totals({ lines, discount }: Basket) {
   const gross = lines.reduce((sum, l) => sum + lineTotalCents(linePrice(l), l.quantity), 0)
   const off = !discount ? 0 : discount.kind === 'amount' ? discount.value : Math.floor((gross * discount.value + 5000) / 10_000)
-  return { gross, off, total: gross - off }
+  const added = addedTaxes(lines, gross, off)
+  return { gross, off, added, total: gross - off + added.reduce((sum, t) => sum + t.cents, 0) }
 }
 export const cashDue = (totalCents: number, method: Method) => roundCash(totalCents, method.roundingStepCents, method.roundingRule)
 

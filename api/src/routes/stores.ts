@@ -21,7 +21,7 @@ storesRouter.get('/stores', requireRole('manager'), async (_req, res) => {
             today.count AS "saleCount", today.net AS "netCents"
      FROM stores s, LATERAL (
        SELECT (count(*) FILTER (WHERE t.kind = 'sale'))::int AS count,
-              coalesce(sum(CASE WHEN t.kind = 'sale' THEN t.total_cents ELSE -t.total_cents END), 0)::float AS net
+              coalesce(sum(CASE WHEN t.kind = 'sale' THEN 1 ELSE -1 END * (t.total_cents - t.added_tax_cents)), 0)::float AS net
        FROM tickets t WHERE t.store_id = s.id AND t.status = 'completed' AND t.created_at >= (now() AT TIME ZONE $4)::date::timestamp AT TIME ZONE $4
      ) today
      WHERE ${MY_STORES} ORDER BY s.id`,
@@ -40,8 +40,8 @@ storesRouter.post('/stores', requireRole('owner'), async (req, res) => {
     // An item created at the same moment waits for this lock (see POST /store/products), so no shop misses a row.
     await db.query('SELECT 1 FROM businesses WHERE id = $1 FOR UPDATE', [businessId])
     const { rows } = await db.query<{ id: number }>(
-      `INSERT INTO stores (business_id, name, address, receipt_footer)
-       SELECT business_id, $2, $3, receipt_footer FROM stores WHERE id = $1 RETURNING id`,
+      `INSERT INTO stores (business_id, name, address, receipt_footer, receipt_header, receipt_language, tax_number)
+       SELECT business_id, $2, $3, receipt_footer, receipt_header, receipt_language, tax_number FROM stores WHERE id = $1 RETURNING id`,
       [storeId, name, address],
     )
     const created = rows[0]!.id
@@ -51,6 +51,7 @@ storesRouter.post('/stores', requireRole('owner'), async (req, res) => {
        SELECT $1, name, kind, active, rounding_step_cents, rounding_rule FROM payment_methods WHERE store_id = $2 ORDER BY id`,
       [created, storeId],
     )
+    await db.query('INSERT INTO tax_stores (tax_id, store_id) SELECT tax_id, $1 FROM tax_stores WHERE store_id = $2', [created, storeId])
     return created
   })
   res.status(201).json({ id })

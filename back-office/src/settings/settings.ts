@@ -4,6 +4,7 @@ import type { CardRule } from '../customers/customers'
 import { api } from '../lib/api'
 import type { RoundingRule } from '../lib/format'
 import { type ImageChange, saveImage } from '../lib/image'
+import type { PaperTexts } from '../receipt/paper'
 import type { PaymentMethod } from '../tickets/tickets'
 
 export type StoreMethod = PaymentMethod & { active: boolean; roundingStepCents: number | null; roundingRule: RoundingRule }
@@ -13,7 +14,7 @@ export type MethodFields = Pick<StoreMethod, 'name' | 'active' | 'roundingStepCe
 export const useStoreMethods = () =>
   useQuery({ queryKey: ['payment-methods', 'all'], queryFn: () => api<{ paymentMethods: StoreMethod[] }>('/store/payment-methods') })
 
-export const useReceipt = () => useQuery({ queryKey: ['receipt'], queryFn: () => api<{ footer: string }>('/settings/receipt') })
+export const useReceipt = () => useQuery({ queryKey: ['receipt'], queryFn: () => api<PaperTexts>('/settings/receipt') })
 
 function useSettingsChange<T>(key: string | string[], call: (input: T) => Promise<unknown>) {
   const queryClient = useQueryClient()
@@ -26,7 +27,8 @@ export const useCreateMethod = () =>
 export const useUpdateMethod = (id: number) =>
   useSettingsChange('payment-methods', (body: MethodFields) => api(`/store/payment-methods/${id}`, { method: 'PUT', body }))
 
-export const useSaveReceipt = () => useSettingsChange('receipt', (footer: string) => api('/settings/receipt', { method: 'PUT', body: { footer } }))
+export type ReceiptFields = Omit<PaperTexts, 'address' | 'phone'>
+export const useSaveReceipt = () => useSettingsChange('receipt', (body: ReceiptFields) => api('/settings/receipt', { method: 'PUT', body }))
 
 export type CardRules = { design: DesignId; pinFromCents: number; pinlessMaxCents: number }
 export const useCardRules = () => useQuery({ queryKey: ['card-rules'], queryFn: () => api<CardRules>('/settings/cards') })
@@ -48,8 +50,8 @@ export const useSaveCardRule = () =>
 
 /** Read through /me, like everything the menu shows. */
 export const useSaveStore = () =>
-  useSettingsChange(['me', 'stores'], async ({ name, address, logo }: { name: string; address: string; logo: ImageChange }) => {
-    await api('/settings/store', { method: 'PUT', body: { name, address } })
+  useSettingsChange(['me', 'stores', 'receipt'], async ({ logo, ...body }: { name: string; address: string; phone: string; logo: ImageChange }) => {
+    await api('/settings/store', { method: 'PUT', body })
     if (logo !== undefined) await saveImage('/settings/store/logo', logo)
   })
 
@@ -61,6 +63,15 @@ export const useSaveDiscount = (id: number | undefined) =>
     api(id === undefined ? '/discounts' : `/discounts/${id}`, { method: id === undefined ? 'POST' : 'PUT', body }),
   )
 export const useDeleteDiscount = () => useSettingsChange('discounts', (id: number) => api(`/discounts/${id}`, { method: 'DELETE' }))
+
+/** `rate` is in hundredths of a percent, like a discount. */
+export type Tax = { id: number; name: string; rate: number; included: boolean; byDefault: boolean; storeIds: number[]; itemCount: number }
+export const useTaxes = () => useQuery({ queryKey: ['taxes'], queryFn: () => api<{ taxes: Tax[] }>('/taxes') })
+export const useSaveTax = (id: number | undefined) =>
+  useSettingsChange(['taxes', 'item', 'items'], (body: Omit<Tax, 'id' | 'itemCount'> & { everyItem: boolean }) =>
+    api(id === undefined ? '/taxes' : `/taxes/${id}`, { method: id === undefined ? 'POST' : 'PUT', body }),
+  )
+export const useDeleteTax = () => useSettingsChange(['taxes', 'item', 'items'], (id: number) => api(`/taxes/${id}`, { method: 'DELETE' }))
 
 export const useShiftRule = () => useQuery({ queryKey: ['shift-rule'], queryFn: () => api<{ required: boolean }>('/settings/shifts') })
 export const useSaveShiftRule = () =>

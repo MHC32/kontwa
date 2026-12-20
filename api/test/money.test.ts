@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lineTotalCents, roundCash } from '../src/money.js'
+import { lineTotalCents, roundCash, taxCents } from '../src/money.js'
 
 describe('roundCash', () => {
   // [amount due, step, rule, expected] in cents. 500 = 5 HTG.
@@ -29,5 +29,19 @@ describe('lineTotalCents', () => {
     [12_345, 1.001, 12_357], // 123,57345 HTG
   ])('%i cents × %f = %i cents', (unit, quantity, expected) => {
     expect(lineTotalCents(unit, quantity)).toBe(expected)
+  })
+})
+
+describe('taxCents', () => {
+  // [price, rate, rates already inside the price, expected]
+  it.each([
+    [11_000, 1000, 1000, 1_000], // 110 HTG with 10 % inside: 100 of goods, 10 of tax
+    [10_000, 1000, 0, 1_000], // 10 % on top of 100
+    [11_000, 500, 1000, 500], // 5 % on top, counted on the 100 of goods and not on the 110
+    [12_500, 1000, 1000, 1_136], // 11,3636
+    [5, 1000, 0, 1], // half a cent goes up
+    [0, 1000, 1000, 0],
+  ])('%i cents, rate %i, %i inside → %i', (price, rate, inside, expected) => {
+    expect(taxCents(price, rate, inside)).toBe(expected)
   })
 })

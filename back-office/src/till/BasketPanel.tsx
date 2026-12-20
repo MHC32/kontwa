@@ -1,6 +1,7 @@
 import { Trash2, UserRound, X } from 'lucide-react'
 import { useState } from 'react'
 import { formatAmount, formatHtg, formatQuantity, lineTotalCents } from '../lib/format'
+import { formatRate } from '../receipt/paper'
 import { discountValue } from '../settings/Discounts'
 import { useDiscounts } from '../settings/settings'
 import { withOptions } from '../tickets/tickets'
@@ -17,7 +18,7 @@ export function BasketPanel({ basket, seller, blocked, onChange, onPay }: PanelP
   const [choosing, setChoosing] = useState(false)
   const discounts = useDiscounts().data?.discounts.filter((d) => !d.restricted || seller.role !== 'seller') ?? []
   const { lines, discount, buyer } = basket
-  const { gross, off, total } = totals(basket)
+  const { gross, off, added, total } = totals(basket)
   const setQuantity = (key: string, quantity: number) =>
     onChange({ ...basket, lines: lines.map((l) => (lineKey(l) === key ? { ...l, quantity } : l)).filter((l) => l.quantity > 0) })
   const tooMuch = off > 0 && off >= gross
@@ -118,6 +119,14 @@ export function BasketPanel({ basket, seller, blocked, onChange, onPay }: PanelP
               <dd>{formatAmount(-off)}</dd>
             </div>
           )}
+          {added.map((tax) => (
+            <div key={tax.id} className="flex justify-between gap-4 text-muted">
+              <dt>
+                {tax.name} {formatRate(tax.rate)}
+              </dt>
+              <dd>{formatAmount(tax.cents)}</dd>
+            </div>
+          ))}
           <div className="flex items-baseline justify-between font-bold font-display text-[1.9rem]">
             <dt className="text-xl">Total</dt>
             <dd>{formatHtg(Math.max(0, total))}</dd>

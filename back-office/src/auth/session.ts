@@ -5,7 +5,7 @@ import { openStore, setOpenStore } from '../lib/open-store'
 export type Role = 'owner' | 'manager' | 'seller'
 export const ROLE_LABEL: Record<Role, string> = { owner: 'Propriétaire', manager: 'Gestionnaire', seller: 'Vendeur' }
 
-export type Store = { id: number; name: string; address: string | null; logoId: string | null }
+export type Store = { id: number; name: string; address: string | null; phone: string | null; logoId: string | null }
 
 export type Me = {
   id: number

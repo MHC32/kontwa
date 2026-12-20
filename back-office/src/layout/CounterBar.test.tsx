@@ -12,7 +12,7 @@ const ME: Me = {
   email: null,
   fullName: 'Patronne Essai',
   role: 'owner',
-  store: { id: 1, name: 'Boutik Essai', address: null, logoId: null },
+  store: { id: 1, name: 'Boutik Essai', address: null, phone: null, logoId: null },
   stores: [],
 }
 
