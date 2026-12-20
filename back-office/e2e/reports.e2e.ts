@@ -16,6 +16,7 @@ test('reports answer for every shop, some hours, and what is not a sale', async 
   await page.getByRole('table').waitFor()
   await check(page, 'report by hours', project.name)
   await page.getByText('Remises', { exact: true }).click()
+  await expect(page.getByRole('radio', { name: 'Remises' })).toBeChecked() // or its colour starts to change during the check
   await page.waitForLoadState('networkidle')
   await check(page, 'report of discounts', project.name)
 

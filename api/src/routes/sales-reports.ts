@@ -18,6 +18,11 @@ const CUTS = {
   customer: { key: 'l.customer_id', name: `coalesce(cu.full_name, 'Sans client')`, sort: '"netCents" DESC, name' },
   store: { key: 'l.store_id', name: 'st.name', sort: '"netCents" DESC, name' },
   day: { key: 'l.day', name: 'l.day', sort: 'key DESC' },
+  service: {
+    key: 'l.service',
+    name: `CASE l.service WHEN 'here' THEN 'Sur place' WHEN 'takeaway' THEN 'À emporter' WHEN 'delivery' THEN 'Livraison' ELSE 'Non précisé' END`,
+    sort: '"netCents" DESC, name',
+  },
   hour: { key: 'l.hour', name: 'l.hour', sort: 'key' },
 } as const
 const TITLES = {
@@ -28,6 +33,7 @@ const TITLES = {
   store: 'Magasin',
   day: 'Jour',
   hour: 'Heure',
+  service: 'Service',
   payment: 'Paiement',
   discount: 'Remise',
   tax: 'Taxe',
@@ -45,7 +51,7 @@ export const reportScope = z.object({ store: storeChoice, employeeId: z.coerce.n
 
 const reportQuery = reportScope
   .extend({
-    by: z.enum(['item', 'category', 'employee', 'customer', 'store', 'day', 'hour', 'payment', 'discount', 'tax', 'option']),
+    by: z.enum(['item', 'category', 'employee', 'customer', 'store', 'day', 'hour', 'service', 'payment', 'discount', 'tax', 'option']),
     from: z.iso.date(),
     to: z.iso.date(),
     // From 11 to 14: the sales of 11:00 to 13:59. From 22 to 2 goes over midnight.
@@ -85,7 +91,7 @@ export async function storeIds(me: Auth, store: Query['store']): Promise<number[
 // A refund takes away from the person who made the sale, on the day it is paid back: the same rule as the commission.
 const TICKETS = `
   SELECT t.id, t.kind, t.store_id, t.customer_id, CASE WHEN t.kind = 'sale' THEN 1 ELSE -1 END AS sign, coalesce(s.employee_id, t.employee_id) AS employee_id,
-         coalesce(s.id, t.id) AS sale_id,
+         coalesce(s.id, t.id) AS sale_id, coalesce(s.service, t.service) AS service,
          to_char(t.created_at AT TIME ZONE $4, 'YYYY-MM-DD') AS day, to_char(t.created_at AT TIME ZONE $4, 'HH24') AS hour
   FROM tickets t LEFT JOIN tickets s ON s.id = t.refund_of
   WHERE t.store_id = ANY($1::int[]) AND t.status = 'completed'

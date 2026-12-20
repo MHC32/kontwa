@@ -19,10 +19,10 @@ export function PaperReceipt({ store, logo, paper, className, children }: PaperR
         ))}
       </dl>
       <ReceiptRule />
-      {paper.refundOf && (
+      {paper.kind && (
         <>
-          <p className="text-center font-bold">{paper.refundTitle}</p>
-          <p className="text-center text-[.84em] text-paper-muted">{paper.refundOf}</p>
+          <p className="text-center font-bold">{paper.kind.title}</p>
+          <p className="text-center text-[.84em] text-paper-muted">{paper.kind.detail}</p>
           <ReceiptRule />
         </>
       )}

@@ -6,6 +6,7 @@ import { download } from '../lib/api'
 import { formatDay, formatQuantity, formatWhole, plural } from '../lib/format'
 import { imageUrl } from '../lib/image'
 import { haitiDay, PERIODS, periodRange } from '../lib/period'
+import { useOpenRestaurant } from '../settings/restaurant'
 import { Button } from '../ui/Button'
 import { Field, Filter, fieldClass } from '../ui/fields'
 import { Alert, Empty, Loading } from '../ui/messages'
@@ -24,6 +25,7 @@ const CUTS: Array<{ id: Cut; label: string; head: string }> = [
   { id: 'payment', label: 'Paiements', head: 'Moyen de paiement' },
   { id: 'day', label: 'Jours', head: 'Jour' },
   { id: 'hour', label: 'Heures', head: 'Heure' },
+  { id: 'service', label: 'Service', head: 'Service' },
   { id: 'store', label: 'Magasins', head: 'Magasin' },
   { id: 'discount', label: 'Remises', head: 'Remise' },
   { id: 'tax', label: 'Taxes', head: 'Taxe' },
@@ -47,7 +49,8 @@ export function ReportsPage() {
   const me = useMe().data
   const { period, from, to } = usePeriod(params)
   const several = (me?.stores.length ?? 1) > 1
-  const cuts = several ? CUTS : CUTS.filter((c) => c.id !== 'store')
+  const restaurant = useOpenRestaurant()
+  const cuts = CUTS.filter((c) => (c.id !== 'store' || several) && (c.id !== 'service' || restaurant))
   const cut = cuts.find((c) => c.id === params.get('by')) ?? cuts[0]!
   const hours = /^\d{1,2}-\d{1,2}$/.test(params.get('hours') ?? '') ? (params.get('hours') ?? '') : ''
   const query = scopeOf(params)

@@ -19,6 +19,7 @@ import { modifiersRouter } from './routes/modifiers.js'
 import { openTicketsRouter } from './routes/open-tickets.js'
 import { purchasesRouter } from './routes/purchases.js'
 import { reportsRouter } from './routes/reports.js'
+import { restaurantRouter } from './routes/restaurant.js'
 import { salesReportsRouter } from './routes/sales-reports.js'
 import { settingsRouter } from './routes/settings.js'
 import { shiftsRouter } from './routes/shifts.js'
@@ -64,6 +65,7 @@ export function createApp() {
     timecardsRouter,
     discountsRouter,
     openTicketsRouter,
+    restaurantRouter,
     ticketsRouter,
     storeTicketsRouter,
     storeCardsRouter,

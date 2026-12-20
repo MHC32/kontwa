@@ -58,12 +58,14 @@ storeRouter.get('/products', async (req, res) => {
 
 // What the till shows as tabs above the items.
 storeRouter.get('/categories', async (_req, res) => {
-  const { businessId } = authOf(res.locals)
+  const { businessId, storeId } = authOf(res.locals)
   const { rows } = await pool.query(
     `SELECT id, name, color,
-            (SELECT count(*)::int FROM products p WHERE p.category_id = c.id AND p.archived_at IS NULL) AS "itemCount"
+            (SELECT count(*)::int FROM products p WHERE p.category_id = c.id AND p.archived_at IS NULL) AS "itemCount",
+            EXISTS (SELECT 1 FROM products p JOIN store_products sp ON sp.product_id = p.id AND sp.store_id = $2
+                    WHERE p.category_id = c.id AND p.archived_at IS NULL AND sp.available) AS "soldHere"
      FROM categories c WHERE business_id = $1 ORDER BY name`,
-    [businessId],
+    [businessId, storeId],
   )
   res.json({ categories: rows })
 })

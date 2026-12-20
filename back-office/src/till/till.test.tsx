@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { saveSession, saveStore } from './device'
 import { TillApp } from './TillApp'
-import { type Method, type Product, quickCash, tiles, totals, withItem } from './till'
+import { EMPTY, lineKey, type Method, type Product, quickCash, takenOff, tiles, totals, withItem, withNote } from './till'
 
 const item = (change: Partial<Product>): Product => ({
   id: 1,
@@ -339,11 +339,11 @@ it('asks a manager’s PIN for a reserved discount before the customer pays', as
   const pin = await screen.findByLabelText(/PIN d’un responsable/)
   expect(screen.queryByRole('button', { name: 'Espèces' })).not.toBeInTheDocument()
   await user.type(pin, '9999')
-  await user.click(screen.getByRole('button', { name: 'Autoriser la remise' }))
+  await user.click(screen.getByRole('button', { name: 'Autoriser' }))
   expect(await screen.findByText('refus invalid_pin')).toBeInTheDocument()
   await user.clear(pin)
   await user.type(pin, '1111')
-  await user.click(screen.getByRole('button', { name: 'Autoriser la remise' }))
+  await user.click(screen.getByRole('button', { name: 'Autoriser' }))
   await user.click(await screen.findByRole('button', { name: 'Espèces' }))
   await user.type(screen.getByLabelText(/Autre montant/), '1000')
   await user.click(screen.getByRole('button', { name: 'Valider la vente' }))
@@ -453,4 +453,30 @@ it('gives the basket back as it was put aside, and pays that very version', asyn
     note: 'Sans sel',
     items: [{ productId: 3, quantity: 2 }],
   })
+})
+
+it('keeps a dish with its own note apart, and puts two equal lines together', () => {
+  const plain = withItem([], RICE, 2, 75_000)
+  const lines = withItem(plain, RICE, 1, 75_000, [], 'Sans sel')
+  expect(lines.map((l) => [l.note, l.quantity])).toEqual([
+    ['', 2],
+    ['Sans sel', 1],
+  ])
+  expect(withNote(lines, lines[1]!, '').map((l) => l.quantity)).toEqual([3])
+})
+
+it('sees what was taken off an order already sent', () => {
+  const lines = withItem([], RICE, 2, 75_000)
+  const open = { id: 1, version: 1, name: 'Table 1', tableId: 1, saved: lines.map((l) => ({ key: lineKey(l), quantity: l.quantity })) }
+  expect(takenOff({ ...EMPTY, lines, open })).toBe(false)
+  expect(takenOff({ ...EMPTY, lines: withItem(lines, SOAP, 1, 5_000), open })).toBe(false)
+  expect(takenOff({ ...EMPTY, lines: withItem([], RICE, 1, 75_000), open })).toBe(true)
+})
+
+it('counts a tax only on the orders that pay it', () => {
+  const plate = item({ priceCents: 10_000, taxes: [{ id: 1, name: 'Service', rate: 1_000, included: false, services: ['here'] }] })
+  const basket = { lines: withItem([], plate, 1, 10_000), discounts: [] }
+  expect(totals({ ...basket, service: 'here' }).total).toBe(11_000)
+  expect(totals({ ...basket, service: 'takeaway' }).total).toBe(10_000)
+  expect(totals(basket).total).toBe(11_000)
 })

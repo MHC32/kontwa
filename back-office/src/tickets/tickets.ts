@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { formatQuantity } from '../lib/format'
 import type { TicketTax } from '../receipt/paper'
+import type { Service } from '../settings/restaurant'
 
 type Kind = 'sale' | 'refund'
 type Status = 'completed' | 'cancelled'
@@ -32,6 +33,7 @@ export type TicketList = {
 export type TicketItem = {
   lineId: number // the same item twice on a ticket, with other extras, is two lines
   options: Array<{ name: string; priceCents: number }>
+  note?: string | null // in a restaurant: "sans piment"
   productId: number
   name: string
   quantity: number
@@ -48,6 +50,8 @@ export type Ticket = Omit<TicketRow, 'methods' | 'items' | 'day'> & {
   roundingCents: number
   discounts: Array<{ name: string; cents: number }>
   note: string | null
+  service?: Service | null
+  orderName?: string | null
   recordedAt: string | null // sold without a connection: when it reached the API
   customer: { id: number; name: string; phone: string | null } | null
   taxes: TicketTax[]
@@ -75,9 +79,11 @@ export function itemsSummary(items: TicketRow['items']) {
   return names.length > 3 ? `${names.slice(0, 2).join(', ')} et ${names.length - 2} autres` : names.join(', ')
 }
 
-/** "Griot (Fromage, Bien cuit)". */
-export const withOptions = ({ name, options }: Pick<TicketItem, 'name' | 'options'>) =>
-  options.length ? `${name} (${options.map((o) => o.name).join(', ')})` : name
+/** "Griot (Fromage, sans piment)". */
+export function withOptions({ name, options, note }: { name: string; options: Array<{ name: string }>; note?: string | null | undefined }) {
+  const said = [...options.map((o) => o.name), note].filter(Boolean)
+  return said.length ? `${name} (${said.join(', ')})` : name
+}
 
 /** `filters` is a ready query string, e.g. "from=…&to=…&type=refund". */
 export const useTickets = (filters: string, enabled = true) =>

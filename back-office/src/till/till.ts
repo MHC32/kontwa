@@ -4,6 +4,7 @@ import type { Option } from '../catalog/modifiers'
 import { api } from '../lib/api'
 import { lineTotalCents, type RoundingRule, roundCash, taxCents } from '../lib/format'
 import type { PaperTicket } from '../receipt/paper'
+import { type DiningTable, type Service, useRestaurant } from '../settings/restaurant'
 import { type TillDiscount, useReceipt, useTillDiscounts } from '../settings/settings'
 import type { TicketRow } from '../tickets/tickets'
 import { isCut, SHELF, searchShelf } from './offline'
@@ -24,19 +25,22 @@ export type Product = {
   color: string | null
   description: string | null
   modifierIds: number[] // the questions to ask before it goes in the basket
-  taxes: Array<{ id: number; name: string; rate: number; included: boolean }> // in this shop
+  taxes: Array<{ id: number; name: string; rate: number; included: boolean; services?: Service[] }> // in this shop
 }
 /** The price is the item's own; its extras come on top. */
-export type Line = { item: Product; quantity: number; unitPriceCents: number; options: Option[] }
+export type Line = { item: Product; quantity: number; unitPriceCents: number; options: Option[]; note?: string }
 export type Buyer = { id: number; number: number; fullName: string; phone: string | null; cardId: number | null; points: number }
 export type Basket = {
   lines: Line[]
   discounts: TillDiscount[]
   buyer: Buyer | null
   note: string
-  open: { id: number; version: number; name: string } | null // put aside before, and taken back
+  service: Service | null // in a restaurant
+  table: Pick<DiningTable, 'id' | 'name'> | null
+  /** Put aside before, and taken back. `saved`: what it held then, already served perhaps. */
+  open: { id: number; version: number; name: string; tableId: number | null; saved: Array<{ key: string; quantity: number }> } | null
 }
-export const EMPTY: Basket = { lines: [], discounts: [], buyer: null, note: '', open: null }
+export const EMPTY: Basket = { lines: [], discounts: [], buyer: null, note: '', service: null, table: null, open: null }
 
 export type Method = {
   id: number
@@ -60,12 +64,16 @@ export type Sale = Omit<PaperTicket, 'payments'> & {
   waiting?: boolean // made without a connection, still on this device
 }
 
-/** The same item with other extras is another line. */
-export const lineKey = ({ item, options }: Pick<Line, 'item' | 'options'>) => [item.id, ...options.map((o) => o.id).sort((a, b) => a - b)].join('+')
+/** The same item with other extras, or another note, is another line. */
+export const lineKey = ({ item, options, note = '' }: Pick<Line, 'item' | 'options' | 'note'>) =>
+  `${[item.id, ...options.map((o) => o.id).sort((a, b) => a - b)].join('+')}:${note}`
+/** Something that was put aside is no longer there: a manager has to agree, as for a cancelled sale. */
+export const takenOff = ({ open, lines }: Basket) =>
+  open?.saved.some((s) => (lines.find((l) => lineKey(l) === s.key)?.quantity ?? 0) < s.quantity) ?? false
 export const linePrice = (line: Line) => line.unitPriceCents + line.options.reduce((sum, o) => sum + o.priceCents, 0)
 
 /** Each line's share of the discount, cut exactly as the API cuts it, and the taxes counted on what is left: one figure per tax. */
-function share(lines: Line[], gross: number, off: number) {
+function share(lines: Line[], gross: number, off: number, service: Service | null) {
   const found = new Map<number, { id: number; name: string; rate: number; included: boolean; cents: number }>()
   const shared: Array<Line & { grossCents: number; offCents: number }> = []
   let running = 0
@@ -77,8 +85,9 @@ function share(lines: Line[], gross: number, off: number) {
     const paid = full - (until - given)
     shared.push({ ...line, grossCents: full, offCents: until - given })
     given = until
-    const inside = line.item.taxes.reduce((sum, t) => sum + (t.included ? t.rate : 0), 0)
-    for (const { id, name, rate, included } of line.item.taxes) {
+    const due = line.item.taxes.filter((t) => !service || !t.services || t.services.includes(service))
+    const inside = due.reduce((sum, t) => sum + (t.included ? t.rate : 0), 0)
+    for (const { id, name, rate, included } of due) {
       found.set(id, { id, name, rate, included, cents: (found.get(id)?.cents ?? 0) + taxCents(paid, rate, inside) })
     }
   }
@@ -86,7 +95,7 @@ function share(lines: Line[], gross: number, off: number) {
 }
 
 /** The price of a basket, worked out like the API so the seller can say it before anything is sent. The API has the last word. */
-export function totals({ lines, discounts }: Pick<Basket, 'lines' | 'discounts'>) {
+export function totals({ lines, discounts, service = null }: Pick<Basket, 'lines' | 'discounts'> & { service?: Service | null }) {
   const gross = lines.reduce((sum, l) => sum + lineTotalCents(linePrice(l), l.quantity), 0)
   // Each one on the full price, then added up.
   const offs = discounts.map((d) => ({
@@ -95,7 +104,7 @@ export function totals({ lines, discounts }: Pick<Basket, 'lines' | 'discounts'>
     cents: d.kind === 'amount' ? d.value : Math.floor((gross * d.value + 5000) / 10_000),
   }))
   const off = offs.reduce((sum, d) => sum + d.cents, 0)
-  const { shared, taxes } = share(lines, gross, off)
+  const { shared, taxes } = share(lines, gross, off, service)
   const added = taxes.filter((t) => !t.included)
   return { gross, off, offs, lines: shared, taxes, added, total: gross - off + added.reduce((sum, t) => sum + t.cents, 0) }
 }
@@ -110,18 +119,34 @@ export function quickCash(dueCents: number): number[] {
 }
 
 /** One more of an item, or a weight on top of the first. */
-export function withItem(lines: Line[], item: Product, quantity: number, unitPriceCents: number, options: Option[] = []): Line[] {
-  const key = lineKey({ item, options })
-  if (!lines.some((l) => lineKey(l) === key)) return [...lines, { item, quantity, unitPriceCents, options }]
+export function withItem(lines: Line[], item: Product, quantity: number, unitPriceCents: number, options: Option[] = [], note = ''): Line[] {
+  const key = lineKey({ item, options, note })
+  if (!lines.some((l) => lineKey(l) === key)) return [...lines, { item, quantity, unitPriceCents, options, note }]
   return lines.map((l) => (lineKey(l) === key ? { ...l, unitPriceCents, quantity: Math.round((l.quantity + quantity) * 1000) / 1000 } : l))
 }
 
+/** Changes what is said of a line. It may become the same as another one: the two are then added. */
+export function withNote(lines: Line[], changed: Line, note: string): Line[] {
+  const next = { ...changed, note }
+  const twin = lines.find((l) => l !== changed && lineKey(l) === lineKey(next))
+  if (!twin) return lines.map((l) => (l === changed ? next : l))
+  return withItem(
+    lines.filter((l) => l !== changed),
+    next.item,
+    next.quantity,
+    next.unitPriceCents,
+    next.options,
+    note,
+  )
+}
+
 export const saleItems = (lines: Line[]) =>
-  lines.map(({ item, quantity, unitPriceCents, options }) => ({
+  lines.map(({ item, quantity, unitPriceCents, options, note }) => ({
     productId: item.id,
     quantity,
     ...(item.priceCents === null && { unitPriceCents }),
     ...(options.length > 0 && { optionIds: options.map((o) => o.id) }),
+    ...(note && { note }),
   }))
 
 const readShelf = () => api<{ products: Product[] }>(SHELF)
@@ -147,6 +172,7 @@ export function useOfflineCopies() {
   useMethods()
   useTillDiscounts()
   useReceipt()
+  useRestaurant()
 }
 
 /** One tile per item: the versions of a family, which the API sends side by side, stand behind a single one. */
@@ -183,7 +209,7 @@ export async function findByCode(code: string): Promise<Product | null> {
 export const useCategories = () =>
   useQuery({
     queryKey: ['till', 'categories'],
-    queryFn: () => api<{ categories: Array<{ id: number; name: string; color: string | null; itemCount: number }> }>('/categories'),
+    queryFn: () => api<{ categories: Array<{ id: number; name: string; color: string | null; soldHere: boolean }> }>('/categories'),
   })
 export const useMethods = () => useQuery({ queryKey: ['till', 'methods'], queryFn: () => api<{ paymentMethods: Method[] }>('/payment-methods') })
 
@@ -202,6 +228,7 @@ export type SaleBody = {
   items: ReturnType<typeof saleItems>
   discountIds: number[]
   note?: string
+  service?: Service
   openTicket?: { id: number; version: number }
   customerId?: number
   approverPin?: string
@@ -225,6 +252,8 @@ export type OpenTicketRow = {
   id: number
   name: string
   note: string | null
+  service: Service | null
+  tableId: number | null
   version: number
   createdAt: string
   employeeName: string
@@ -241,36 +270,46 @@ export async function readOpenTicket(id: number, discounts: TillDiscount[]): Pro
     id: number
     name: string
     note: string | null
+    service: Service | null
+    tableId: number | null
     version: number
     discountIds: number[]
     customer: Buyer | null
     goneItems: string[]
-    lines: Array<{ item: Product; quantity: number; unitPriceCents: number | null; options: Option[] }>
+    lines: Array<{ item: Product; quantity: number; unitPriceCents: number | null; options: Option[]; note: string }>
   }>(`/open-tickets/${id}`)
+  const lines = t.lines.map((l) => ({ ...l, unitPriceCents: l.item.priceCents ?? l.unitPriceCents ?? 0 }))
+  const saved = lines.map((l) => ({ key: lineKey(l), quantity: l.quantity }))
+  // An item no longer on sale counts as taken off: the API will say the same.
+  if (t.goneItems.length) saved.push({ key: 'gone', quantity: 1 })
   return {
     goneItems: t.goneItems,
     basket: {
-      lines: t.lines.map((l) => ({ ...l, unitPriceCents: l.item.priceCents ?? l.unitPriceCents ?? 0 })),
+      lines,
       discounts: discounts.filter((d) => t.discountIds.includes(d.id)),
       buyer: t.customer,
       note: t.note ?? '',
-      open: { id: t.id, version: t.version, name: t.name },
+      service: t.service,
+      table: t.tableId === null ? null : { id: t.tableId, name: t.name },
+      open: { id: t.id, version: t.version, name: t.name, tableId: t.tableId, saved },
     },
   }
 }
 export function usePutAside() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ basket, name, clientId }: { basket: Basket; name: string; clientId: string }) => {
+    mutationFn: ({ basket, name, clientId, approval }: { basket: Basket; name: string; clientId: string; approval: { approverPin?: string } }) => {
       const body = {
         name,
         note: basket.note,
+        service: basket.service,
+        tableId: basket.service === 'here' ? (basket.table?.id ?? null) : null,
         customerId: basket.buyer?.id ?? null,
         discountIds: basket.discounts.map((d) => d.id),
         items: saleItems(basket.lines),
       }
       return basket.open
-        ? api(`/open-tickets/${basket.open.id}`, { method: 'PUT', body: { ...body, version: basket.open.version } })
+        ? api(`/open-tickets/${basket.open.id}`, { method: 'PUT', body: { ...body, ...approval, version: basket.open.version } })
         : api('/open-tickets', { method: 'POST', body: { ...body, clientId } })
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: OPEN }),
@@ -284,8 +323,24 @@ export function useDiscard(id: number) {
   })
 }
 
+export const useSplit = (id: number) =>
+  useOpenChange((body: { version: number; clientId: string; name: string; items: ReturnType<typeof saleItems> }) =>
+    api(`/open-tickets/${id}/split`, { method: 'POST', body }),
+  )
+export const useMerge = (id: number) =>
+  useOpenChange((body: { version: number; other: { id: number; version: number } }) => api(`/open-tickets/${id}/merge`, { method: 'POST', body }))
+function useOpenChange<T>(call: (body: T) => Promise<unknown>) {
+  const queryClient = useQueryClient()
+  return useMutation({ mutationFn: call, onSettled: () => queryClient.invalidateQueries({ queryKey: OPEN }) })
+}
+
 /** Checks a manager's PIN before the customer pays. The sale sends it again: this alone allows nothing. */
-export const useApprove = () => useMutation({ mutationFn: (body: { right: TillRight; pin: string }) => api('/approvals', { method: 'POST', body }) })
+export const useApprove = () =>
+  useMutation({
+    mutationFn: async ({ rights, pin }: { rights: TillRight[]; pin: string }) => {
+      for (const right of rights) await api('/approvals', { method: 'POST', body: { right, pin } })
+    },
+  })
 
 /** What this person sold: the only tickets a seller opens without the right to see the others'. */
 export type OwnTicket = Pick<TicketRow, 'id' | 'code' | 'kind' | 'status' | 'totalCents' | 'createdAt'>

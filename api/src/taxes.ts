@@ -1,11 +1,12 @@
 import type pg from 'pg'
+import type { Service } from './kitchen.js'
 import { refundLineCents, taxCents } from './money.js'
 
 export type Tax = { id: number; name: string; rate: number; included: boolean }
 export type LineTax = Tax & { cents: number }
 
 /** The taxes an item ("p") pays in the shop "sp", for the till. */
-export const ITEM_TAXES = `(SELECT coalesce(json_agg(json_build_object('id', x.id, 'name', x.name, 'rate', x.rate, 'included', x.included) ORDER BY x.id), '[]')
+export const ITEM_TAXES = `(SELECT coalesce(json_agg(json_build_object('id', x.id, 'name', x.name, 'rate', x.rate, 'included', x.included, 'services', x.services) ORDER BY x.id), '[]')
   FROM product_taxes pt JOIN taxes x ON x.id = pt.tax_id AND x.archived_at IS NULL JOIN tax_stores ts ON ts.tax_id = x.id AND ts.store_id = sp.store_id
   WHERE pt.product_id = p.id)`
 
@@ -18,13 +19,14 @@ export const TICKET_TAXES = `(SELECT coalesce(json_agg(json_build_object('name',
   FROM (SELECT it.name, it.rate, it.included, sum(it.cents)::int AS cents FROM ticket_item_taxes it JOIN ticket_items ii ON ii.id = it.line_id
         WHERE ii.ticket_id = t.id GROUP BY it.name, it.rate, it.included) x)`
 
-/** What each item pays in this shop. An item without any is not in the map. */
-export async function taxesOf(db: pg.PoolClient, storeId: number, productIds: number[]): Promise<Map<number, Tax[]>> {
-  const { rows } = await db.query<{ id: number; taxes: Tax[] }>(
+/** What each item pays in this shop, served this way. An item without any is not in the map. */
+export async function taxesOf(db: pg.PoolClient, storeId: number, productIds: number[], service: Service): Promise<Map<number, Tax[]>> {
+  const { rows } = await db.query<{ id: number; taxes: Array<Tax & { services: string[] }> }>(
     `SELECT p.id, ${ITEM_TAXES} AS taxes FROM products p JOIN store_products sp ON sp.product_id = p.id WHERE sp.store_id = $1 AND p.id = ANY($2::int[])`,
     [storeId, productIds],
   )
-  return new Map(rows.filter((r) => r.taxes.length).map((r) => [r.id, r.taxes]))
+  const due = rows.map((r) => [r.id, r.taxes.filter((t) => service === null || t.services.includes(service))] as const)
+  return new Map(due.filter(([, taxes]) => taxes.length))
 }
 
 /** The taxes of one line, on what the customer really pays for it: the discount is already off, the extras already in. */

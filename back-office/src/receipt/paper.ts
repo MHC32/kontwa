@@ -1,21 +1,25 @@
 import { formatAmount, formatDate, formatPhone, formatQuantity, formatTime } from '../lib/format'
+import type { Service } from '../settings/restaurant'
 import { type ReceiptLanguage, WORDS } from './words'
 
 export type TicketTax = { name: string; rate: number; included: boolean; cents: number }
 /** What a till and the back-office both know of a ticket: enough to print it. */
 export type PaperTicket = {
-  code: string
+  code: string | null // null: a bill given before paying
   createdAt: string
   totalCents: number
   roundingCents: number
   discounts: Array<{ name: string; cents: number }>
   note: string | null
+  service?: Service | null // in a restaurant
+  orderName?: string | null // "Table 4"
   customer: { id: number; name: string; phone?: string | null } | null
   taxes: TicketTax[]
   items: Array<{
     lineId: number
     name: string
     options: Array<{ name: string }>
+    note?: string | null // "sans piment"
     quantity: number
     soldBy: 'unit' | 'weight'
     unitPriceCents: number
@@ -49,8 +53,8 @@ type Line = { label: string; value: string }
 export type Paper = {
   detail: string[]
   about: Line[]
-  refundOf: string | null
-  refundTitle: string
+  /** What this paper is, when it is not a sale. */
+  kind: { title: string; detail: string } | null
   items: Array<Line & { lineId: number; notes: string[] }>
   /** Before the total: what changes it. */
   changes: Line[]
@@ -66,6 +70,7 @@ type Around = { texts: PaperTexts; servedBy: string; refundOf?: string | undefin
 export function readPaper(t: PaperTicket, { texts, servedBy, refundOf, cardLeftCents, changeCents }: Around): Paper {
   const w = WORDS[texts.language]
   const change = changeCents ?? t.payments.reduce((sum, p) => sum + (p.changeCents ?? 0), 0)
+  const order = [t.orderName, t.service && w[t.service]].filter(Boolean).join(', ')
   return {
     detail: [
       texts.address ?? '',
@@ -74,20 +79,21 @@ export function readPaper(t: PaperTicket, { texts, servedBy, refundOf, cardLeftC
     ].filter(Boolean),
     header: texts.header,
     about: [
-      { label: w.ticket, value: t.code },
+      ...(t.code ? [{ label: w.ticket, value: t.code }] : []),
       { label: day(t.createdAt, texts.language), value: formatTime(t.createdAt) },
       { label: w.servedBy, value: servedBy },
+      ...(order ? [{ label: w.order, value: order }] : []),
       ...(t.customer ? [{ label: w.customer, value: t.customer.name }] : []),
       ...(t.note ? [{ label: w.note, value: t.note }] : []),
     ],
-    refundOf: refundOf ? `${w.ofSale} ${refundOf}` : null,
-    refundTitle: w.refund,
+    kind: !t.code ? { title: w.bill, detail: w.unpaid } : refundOf ? { title: w.refund, detail: `${w.ofSale} ${refundOf}` } : null,
     items: t.items.map((i) => ({
       lineId: i.lineId,
       label: i.soldBy === 'weight' ? i.name : `${formatQuantity(i.quantity)} × ${i.name}`,
       value: formatAmount(i.lineTotalCents + i.discountCents),
       notes: [
         i.options.map((o) => o.name).join(', '),
+        i.note ?? '',
         i.soldBy === 'weight' ? `${formatQuantity(i.quantity)} kg × ${formatAmount(i.unitPriceCents)}` : '',
       ].filter(Boolean),
     })),
@@ -95,7 +101,7 @@ export function readPaper(t: PaperTicket, { texts, servedBy, refundOf, cardLeftC
       ...t.discounts.map((d) => ({ label: d.name, value: formatAmount(-d.cents) })),
       ...t.taxes.filter((x) => !x.included).map((x) => ({ label: taxLabel(x, texts.language), value: formatAmount(x.cents) })),
     ],
-    total: { label: refundOf ? w.givenBack : w.total, value: formatAmount(t.totalCents) },
+    total: { label: !t.code ? w.due : refundOf ? w.givenBack : w.total, value: formatAmount(t.totalCents) },
     after: [
       ...t.taxes.filter((x) => x.included).map((x) => ({ label: taxLabel(x, texts.language), value: formatAmount(x.cents) })),
       ...(t.roundingCents ? [{ label: w.rounding, value: `${t.roundingCents > 0 ? '+' : '−'}${formatAmount(Math.abs(t.roundingCents))}` }] : []),
@@ -115,7 +121,7 @@ export function paperText(store: string, paper: Paper): string {
   const blocks = [
     [`*${store}*`, ...paper.detail, paper.header],
     paper.about.map(say),
-    paper.refundOf ? [paper.refundTitle, paper.refundOf] : [],
+    paper.kind ? [paper.kind.title, paper.kind.detail] : [],
     paper.items.flatMap((i) => [say(i), ...i.notes.map((n) => `  ${n}`)]),
     [...paper.changes.map(say), `*${paper.total.label} : ${paper.total.value} HTG*`, ...paper.after.map(say)],
     [paper.footer],

@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { authOf, requireRole } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError, wordConflict } from '../http.js'
+import { SERVICES } from '../kitchen.js'
 
 export const taxesRouter = Router()
 
@@ -13,6 +14,10 @@ const body = z.object({
   included: z.boolean(),
   byDefault: z.boolean(),
   storeIds: z.array(z.number().int().positive()).max(100),
+  services: z
+    .array(z.enum(SERVICES))
+    .min(1)
+    .default([...SERVICES]), // a tax may spare what is taken away
   everyItem: z.boolean().default(false), // also ticks it on every item already there
 })
 const conflict = wordConflict({ taxes_name_key: ['tax_exists', 'Une taxe porte déjà ce nom'] })
@@ -21,7 +26,7 @@ const idOf = (params: unknown) => z.object({ id: z.coerce.number().int().positiv
 
 taxesRouter.get('/taxes', requireRole('manager'), async (_req, res) => {
   const { rows } = await pool.query(
-    `SELECT x.id, x.name, x.rate, x.included, x.by_default AS "byDefault",
+    `SELECT x.id, x.name, x.rate, x.included, x.by_default AS "byDefault", x.services,
             ARRAY(SELECT store_id FROM tax_stores WHERE tax_id = x.id ORDER BY store_id) AS "storeIds",
             (SELECT count(*)::int FROM product_taxes pt JOIN products p ON p.id = pt.product_id WHERE pt.tax_id = x.id AND p.archived_at IS NULL) AS "itemCount"
      FROM taxes x WHERE x.business_id = $1 AND x.archived_at IS NULL ORDER BY lower(x.name)`,
@@ -52,8 +57,8 @@ taxesRouter.post('/taxes', requireRole('owner'), async (req, res) => {
   const tax = body.parse(req.body)
   const id = await withTransaction(async (db) => {
     const { rows } = await db.query<{ id: number }>(
-      'INSERT INTO taxes (business_id, name, rate, included, by_default) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-      [businessId, tax.name, tax.rate, tax.included, tax.byDefault],
+      'INSERT INTO taxes (business_id, name, rate, included, by_default, services) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+      [businessId, tax.name, tax.rate, tax.included, tax.byDefault, tax.services],
     )
     await writeShops(db, businessId, rows[0]!.id, tax)
     return rows[0]!.id
@@ -67,8 +72,8 @@ taxesRouter.put('/taxes/:id', requireRole('owner'), async (req, res) => {
   const tax = body.parse(req.body)
   await withTransaction(async (db) => {
     const { rowCount } = await db.query(
-      'UPDATE taxes SET name = $3, rate = $4, included = $5, by_default = $6 WHERE id = $1 AND business_id = $2 AND archived_at IS NULL',
-      [id, businessId, tax.name, tax.rate, tax.included, tax.byDefault],
+      'UPDATE taxes SET name = $3, rate = $4, included = $5, by_default = $6, services = $7 WHERE id = $1 AND business_id = $2 AND archived_at IS NULL',
+      [id, businessId, tax.name, tax.rate, tax.included, tax.byDefault, tax.services],
     )
     if (!rowCount) throw notFound()
     await writeShops(db, businessId, id, tax)

@@ -25,7 +25,7 @@ test('a seller gives back money and a special discount only with a manager besid
   await page.getByRole('button', { name: 'Encaisser' }).click()
   await page.getByLabel(/PIN d’un responsable/).fill(MANAGER_PIN)
   await check(page, 'approve a discount', project.name)
-  await page.getByRole('button', { name: 'Autoriser la remise' }).click()
+  await page.getByRole('button', { name: 'Autoriser' }).click()
   await page.getByRole('button', { name: 'Espèces' }).click()
   await page.getByLabel(/Autre montant/).fill('1000')
   await page.getByRole('button', { name: 'Valider la vente' }).click()

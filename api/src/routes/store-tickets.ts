@@ -118,7 +118,7 @@ storeTicketsRouter.get('/tickets/:id', async (req, res) => {
   const { rows } = await pool.query<{ employeeId: number }>(
     `SELECT t.id, t.code, t.kind, t.status, t.created_at AS "createdAt", t.total_cents AS "totalCents", t.rounding_cents AS "roundingCents",
             ${TICKET_TAXES} AS taxes, ${TICKET_POINTS} AS points,
-            ${TICKET_DISCOUNTS} AS discounts, t.note, t.recorded_at AS "recordedAt",
+            ${TICKET_DISCOUNTS} AS discounts, t.note, t.service, t.order_name AS "orderName", t.recorded_at AS "recordedAt",
             (SELECT json_build_object('id', cu.id, 'name', cu.full_name, 'phone', cu.phone) FROM customers cu WHERE cu.id = t.customer_id) AS customer,
             t.employee_id AS "employeeId", e.full_name AS "employeeName", ${REFUNDED} AS "refundedCents", ap.full_name AS "approvedByName",
             t.cancelled_at AS "cancelledAt", t.cancel_reason AS "cancelReason", c.full_name AS "cancelledByName", cap.full_name AS "cancelApprovedByName",
@@ -128,7 +128,7 @@ storeTicketsRouter.get('/tickets/:id', async (req, res) => {
              FROM tickets r WHERE r.refund_of = t.id) AS refunds,
             -- "refundable" guides the screen; POST /tickets/:id/refund checks it again under a lock.
             (SELECT coalesce(json_agg(json_build_object(
-                      'lineId', i.id, 'productId', i.product_id, 'name', i.name, 'options', ${LINE_OPTIONS}, 'quantity', i.quantity::float, 'unitPriceCents', i.unit_price_cents,
+                      'lineId', i.id, 'productId', i.product_id, 'name', i.name, 'options', ${LINE_OPTIONS}, 'note', i.note, 'quantity', i.quantity::float, 'unitPriceCents', i.unit_price_cents,
                       'lineTotalCents', i.line_total_cents, 'discountCents', i.discount_cents, 'addedTaxes', (SELECT coalesce(json_agg(it.cents ORDER BY it.tax_id), '[]') FROM ticket_item_taxes it WHERE it.line_id = i.id AND NOT it.included), 'soldBy', p.sold_by,
                       'refundedCents', coalesce((SELECT sum(ri.line_total_cents) FROM ticket_items ri JOIN tickets r ON r.id = ri.ticket_id
                                                  WHERE r.refund_of = t.id AND r.status = 'completed' AND ri.sale_line_id = i.id), 0)::int,

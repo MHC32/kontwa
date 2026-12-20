@@ -1,9 +1,10 @@
-import { Lock, ReceiptText, ScanLine, ShoppingBasket, Wallet } from 'lucide-react'
+import { ChefHat, Lock, ReceiptText, ScanLine, ShoppingBasket, Wallet } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { type Option, useModifiers } from '../catalog/modifiers'
 import { formatHtg, formatQuantity, plural } from '../lib/format'
 import { imageUrl } from '../lib/image'
 import { useSendOnce } from '../lib/send-once'
+import { useOpenRestaurant } from '../settings/restaurant'
 import { useMyShift } from '../shifts/shifts'
 import { Button } from '../ui/Button'
 import { SearchBox } from '../ui/fields'
@@ -17,10 +18,12 @@ import { ChoicesDialog } from './ChoicesDialog'
 import { Drawer } from './Drawer'
 import type { Seller, TillStore } from './device'
 import { ItemDialog } from './ItemDialog'
+import { Kitchen } from './Kitchen'
 import { OpenTickets, OpenTicketsButton, PutAside } from './OpenTickets'
 import { PaySheet } from './PaySheet'
 import { SaleDone } from './SaleDone'
 import { canScan, Scanner } from './Scanner'
+import { savedStation, saveStation } from './slips'
 import { TillTickets } from './TillTickets'
 import {
   type Basket,
@@ -56,7 +59,11 @@ type Open =
 
 const headerButton = 'grid size-11 place-items-center rounded-[10px] hover:bg-wall-deep'
 
-export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
+export function Sell({ store, seller, basket: saved, onBasket, onLock }: SellProps) {
+  const restaurant = useOpenRestaurant()
+  // Most orders are eaten here. In a shop, the question is never asked.
+  const basket = { ...saved, service: restaurant ? (saved.service ?? 'here') : null }
+  const [cooking, setCooking] = useState(() => savedStation() !== null)
   const wide = useWide()
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
@@ -116,6 +123,12 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
     return color ? `color-mix(in oklab, ${color}, white 60%)` : null
   }
 
+  const showKitchen = (on: boolean) => {
+    saveStation(on ? '' : null)
+    setCooking(on)
+  }
+  if (cooking && restaurant) return <Kitchen stations={restaurant.stations} onLeave={() => showKitchen(false)} />
+
   const panel = <BasketPanel basket={basket} onChange={change} onPay={() => setOpen('pay')} onAside={() => setOpen('aside')} blocked={!!mustOpen} />
   return (
     <div className="flex min-h-dvh flex-col md:h-dvh">
@@ -125,6 +138,11 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
           {store.name}
           <span className="block truncate font-normal font-sans text-on-soft text-sm tracking-normal">{seller.fullName}</span>
         </h1>
+        {restaurant && restaurant.stations.length > 0 && (
+          <button type="button" onClick={() => showKitchen(true)} aria-label="Cuisine" className={headerButton}>
+            <ChefHat className="size-6" aria-hidden="true" />
+          </button>
+        )}
         <button type="button" onClick={() => setOpen('tickets')} aria-label="Tickets" className={headerButton}>
           <ReceiptText className="size-6" aria-hidden="true" />
         </button>
@@ -171,7 +189,7 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
                   legend="Catégorie"
                   options={[
                     { id: '', label: 'Tout' },
-                    ...categories.data.categories.filter((c) => c.itemCount > 0).map((c) => ({ id: String(c.id), label: c.name })),
+                    ...categories.data.categories.filter((c) => c.soldHere).map((c) => ({ id: String(c.id), label: c.name })),
                   ]}
                   value={category}
                   onChange={setCategory}
@@ -235,6 +253,7 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
             d: basket.discounts.map((d) => d.id),
             c: basket.buyer?.id,
             o: basket.open?.id,
+            s: basket.service,
           })}
           mobile={mobile}
           seller={seller}
@@ -261,6 +280,12 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
       {open === 'open' && (
         <OpenTickets
           busy={count > 0}
+          store={store}
+          seller={seller}
+          onTable={(table) => {
+            change({ ...basket, service: 'here', table })
+            setOpen(null)
+          }}
           onClose={() => setOpen(null)}
           onOpen={(next) => {
             change(next)

@@ -2,7 +2,7 @@
 // Sales are not kept here but by the page itself (src/till/offline.ts), which knows what may be sold without the server.
 const SHELL = 'kontwa-till-shell'
 const DATA = 'kontwa-till-data' // emptied by the page when the device changes shop
-const KEPT = /^\/api\/(products|categories|payment-methods|discounts|modifiers|settings\/receipt|shifts\/current|me|images\/[\w-]+)$/
+const KEPT = /^\/api\/(products|categories|payment-methods|discounts|modifiers|settings\/receipt|shifts\/current|restaurant|me|images\/[\w-]+)$/
 const PATIENCE = 6000 // a network that hangs is worth no more than none
 
 self.addEventListener('install', () => self.skipWaiting())

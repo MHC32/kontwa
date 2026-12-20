@@ -7,6 +7,7 @@ import type { RoundingRule } from '../lib/format'
 import { type ImageChange, saveImage } from '../lib/image'
 import type { PaperTexts } from '../receipt/paper'
 import type { PaymentMethod } from '../tickets/tickets'
+import type { Service } from './restaurant'
 
 export type StoreMethod = PaymentMethod & { active: boolean; roundingStepCents: number | null; roundingRule: RoundingRule }
 export type MethodFields = Pick<StoreMethod, 'name' | 'active' | 'roundingStepCents' | 'roundingRule'>
@@ -75,7 +76,16 @@ export const useSaveDiscount = (id: number | undefined) =>
 export const useDeleteDiscount = () => useSettingsChange('discounts', (id: number) => api(`/discounts/${id}`, { method: 'DELETE' }))
 
 /** `rate` is in hundredths of a percent, like a discount. */
-export type Tax = { id: number; name: string; rate: number; included: boolean; byDefault: boolean; storeIds: number[]; itemCount: number }
+export type Tax = {
+  id: number
+  name: string
+  rate: number
+  included: boolean
+  byDefault: boolean
+  storeIds: number[]
+  services: Service[]
+  itemCount: number
+}
 export const useTaxes = () => useQuery({ queryKey: ['taxes'], queryFn: () => api<{ taxes: Tax[] }>('/taxes') })
 export const useSaveTax = (id: number | undefined) =>
   useSettingsChange(['taxes', 'item', 'items'], (body: Omit<Tax, 'id' | 'itemCount'> & { everyItem: boolean }) =>

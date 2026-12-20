@@ -4,13 +4,16 @@ import { useRight } from '../auth/rights'
 import { formatAmount, formatHtg, formatQuantity, lineTotalCents, plural } from '../lib/format'
 import { formatRate } from '../receipt/paper'
 import { discountValue } from '../settings/Discounts'
+import { SERVICES, useOpenRestaurant } from '../settings/restaurant'
 import { useTillDiscounts } from '../settings/settings'
 import { withOptions } from '../tickets/tickets'
 import { Button, linkClass } from '../ui/Button'
-import { Filter, fieldClass } from '../ui/fields'
+import { Field, Filter, fieldClass } from '../ui/fields'
+import { Modal } from '../ui/Modal'
+import { Segmented } from '../ui/Segmented'
 import { Stepper } from '../ui/Stepper'
 import { BuyerSheet } from './BuyerSheet'
-import { type Basket, EMPTY, lineKey, linePrice, totals } from './till'
+import { type Basket, EMPTY, type Line, lineKey, linePrice, totals, withNote } from './till'
 
 type PanelProps = { basket: Basket; blocked: boolean; onChange: (basket: Basket) => void; onPay: () => void; onAside: () => void }
 
@@ -19,7 +22,9 @@ export function BasketPanel({ basket, blocked, onChange, onPay, onAside }: Panel
   const discounts = useTillDiscounts().data?.discounts ?? []
   const { asksPin } = useRight('discount')
   const [noting, setNoting] = useState(false)
-  const { lines, buyer } = basket
+  const { lines, buyer, table } = basket
+  const restaurant = useOpenRestaurant()
+  const [speaking, setSpeaking] = useState<Line | null>(null) // the line whose note is being written
   const { gross, off, offs, added, total } = totals(basket)
   const setQuantity = (key: string, quantity: number) =>
     onChange({ ...basket, lines: lines.map((l) => (lineKey(l) === key ? { ...l, quantity } : l)).filter((l) => l.quantity > 0) })
@@ -30,7 +35,7 @@ export function BasketPanel({ basket, blocked, onChange, onPay, onAside }: Panel
     return (
       <div className="grid flex-1 place-items-center p-8 text-center text-muted">
         <p>
-          <strong className="block font-display text-text text-xl">Panier vide</strong>
+          <strong className="block font-display text-text text-xl">{table ? table.name : 'Panier vide'}</strong>
           Touchez un article pour commencer.
         </p>
       </div>
@@ -42,7 +47,7 @@ export function BasketPanel({ basket, blocked, onChange, onPay, onAside }: Panel
         {lines.map((line) => {
           const { item, quantity, options } = line
           const key = lineKey(line)
-          const name = withOptions({ name: item.name, options })
+          const name = withOptions({ name: item.name, options, note: line.note })
           return (
             <li key={key} className="flex items-center gap-3 border-border border-b py-3">
               <span className="min-w-0 flex-1">
@@ -52,6 +57,12 @@ export function BasketPanel({ basket, blocked, onChange, onPay, onAside }: Panel
                   {item.soldBy === 'weight' && `${formatQuantity(quantity)} kg, `}
                   {formatHtg(lineTotalCents(linePrice(line), quantity))}
                 </span>
+                {restaurant && (
+                  <button type="button" onClick={() => setSpeaking(line)} className={`block text-left text-sm ${linkClass}`}>
+                    {line.note || 'Précision'}
+                    <span className="sr-only"> pour {item.name}</span>
+                  </button>
+                )}
               </span>
               {item.soldBy === 'unit' ? (
                 <Stepper
@@ -81,6 +92,9 @@ export function BasketPanel({ basket, blocked, onChange, onPay, onAside }: Panel
         </li>
       </ul>
       <div className="sticky bottom-0 grid gap-3 border-border border-t bg-surface px-5 pt-4 pb-5">
+        {restaurant && (
+          <Segmented legend="Service" options={SERVICES} value={basket.service ?? 'here'} onChange={(service) => onChange({ ...basket, service })} />
+        )}
         {buyer ? (
           <p className="flex items-center gap-2">
             <UserRound className="size-5 shrink-0 text-muted" aria-hidden="true" />
@@ -169,8 +183,26 @@ export function BasketPanel({ basket, blocked, onChange, onPay, onAside }: Panel
         <Button variant="main" disabled={blocked || tooMuch} onClick={onPay} className="py-4! text-lg">
           {blocked ? 'Ouvrez d’abord votre caisse' : 'Encaisser'}
         </Button>
-        <Button onClick={onAside}>{basket.open ? `Remettre « ${basket.open.name} » en attente` : 'Mettre en attente'}</Button>
+        <Button onClick={onAside}>
+          {restaurant
+            ? table
+              ? `Envoyer, ${table.name}`
+              : 'Envoyer la commande'
+            : basket.open
+              ? `Remettre « ${basket.open.name} » en attente`
+              : 'Mettre en attente'}
+        </Button>
       </div>
+      {speaking && (
+        <NoteDialog
+          line={speaking}
+          onClose={() => setSpeaking(null)}
+          onNote={(note) => {
+            onChange({ ...basket, lines: withNote(lines, speaking, note) })
+            setSpeaking(null)
+          }}
+        />
+      )}
       {choosing && (
         <BuyerSheet
           onClose={() => setChoosing(false)}
@@ -181,5 +213,25 @@ export function BasketPanel({ basket, blocked, onChange, onPay, onAside }: Panel
         />
       )}
     </>
+  )
+}
+
+/** What the kitchen has to know about this dish alone. */
+function NoteDialog({ line, onNote, onClose }: { line: Line; onNote: (note: string) => void; onClose: () => void }) {
+  const [note, setNote] = useState(line.note ?? '')
+  return (
+    <Modal title={line.item.name} confirm="Enregistrer" ready pending={false} error={null} onClose={onClose} onSubmit={() => onNote(note.trim())}>
+      <div className="mt-5">
+        <Field label="Précision pour la cuisine" hint="Écrite aussi sur le reçu.">
+          <input
+            maxLength={100}
+            placeholder="Sans piment, bien cuit…"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            className={fieldClass}
+          />
+        </Field>
+      </div>
+    </Modal>
   )
 }

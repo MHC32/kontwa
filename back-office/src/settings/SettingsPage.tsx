@@ -21,6 +21,7 @@ import { Devices } from './Devices'
 import { Discounts, ShiftRule } from './Discounts'
 import { MethodDialog, NewMethodDialog, RULES } from './MethodDialogs'
 import { PointsForm } from './PointsForm'
+import { RestaurantSettings } from './RestaurantSettings'
 import { type StoreMethod, type Tax, useReceipt, useSaveReceipt, useSaveStore, useStoreMethods, useTaxes, useUpdateMethod } from './settings'
 import { Taxes } from './Taxes'
 import { TeamRights } from './TeamRights'
@@ -137,6 +138,10 @@ function Settings({ store, saved }: { store: Store; saved: PaperTexts }) {
 
       <Setting title="Taxes" help="Ce que la loi vous demande de prendre au client.">
         <Taxes />
+      </Setting>
+
+      <Setting title="Restaurant" help="Tables, commandes en cuisine, à emporter et livraison.">
+        <RestaurantSettings />
       </Setting>
 
       <Setting title="Remises" help="Celles que le vendeur peut donner à la caisse.">

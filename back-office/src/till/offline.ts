@@ -49,9 +49,23 @@ export const isCut = (error: unknown) => error instanceof ApiError && [0, 502, 5
 /** Why this sale must wait for the network, or null when it can be made without. */
 export function needsNetwork(body: SaleBody): string | null {
   if (!body.payments.every(alone)) return 'Sans connexion, encaissez en espèces : la carte du magasin, MonCash et les points ont besoin du réseau.'
-  if (body.approverPin) return 'Sans connexion, un responsable ne peut pas autoriser cette remise : retirez-la.'
+  if (body.approverPin) return 'Sans connexion, un responsable ne peut pas donner son accord : attendez le réseau, ou retirez la remise.'
   return null
 }
+
+/** The lines of a basket as a receipt shows them. */
+export const paperItems = (lines: ReturnType<typeof totals>['lines']) =>
+  lines.map((l, i) => ({
+    lineId: i,
+    name: l.item.name,
+    options: l.options,
+    note: l.note || null,
+    quantity: l.quantity,
+    soldBy: l.item.soldBy,
+    unitPriceCents: linePrice(l),
+    lineTotalCents: l.grossCents - l.offCents,
+    discountCents: l.offCents,
+  }))
 
 /** Writes the sale down on the device and gives what the receipt needs, as the API would have answered. */
 export function keepSale(basket: Basket, body: SaleBody, methods: Method[], seller: Seller, storeId: number): Sale {
@@ -81,18 +95,11 @@ export function keepSale(basket: Basket, body: SaleBody, methods: Method[], sell
     changeCents: payments.reduce((sum, p) => sum + (p.tenderedCents === null ? 0 : p.tenderedCents - p.amountCents), 0),
     discounts: offs,
     note: basket.note.trim() || null,
+    service: basket.service,
+    orderName: basket.open?.name ?? null,
     customer: basket.buyer && { id: basket.buyer.id, name: basket.buyer.fullName, phone: basket.buyer.phone },
     taxes,
-    items: lines.map((l, i) => ({
-      lineId: i,
-      name: l.item.name,
-      options: l.options,
-      quantity: l.quantity,
-      soldBy: l.item.soldBy,
-      unitPriceCents: linePrice(l),
-      lineTotalCents: l.grossCents - l.offCents,
-      discountCents: l.offCents,
-    })),
+    items: paperItems(lines),
     payments,
     waiting: true,
   }

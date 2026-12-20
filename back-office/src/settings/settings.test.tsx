@@ -173,7 +173,15 @@ it('adds a tax, saying what the customer will pay', async () => {
   await user.selectOptions(dialog.getByLabelText('Le prix affiché'), 'on')
   expect(dialog.getByText(/le client paie 105,00 HTG/)).toBeInTheDocument()
   await user.click(dialog.getByRole('button', { name: 'Enregistrer' }))
-  const body = { name: 'Service', rate: 500, included: false, byDefault: true, storeIds: [1], everyItem: true }
+  const body = {
+    name: 'Service',
+    rate: 500,
+    included: false,
+    byDefault: true,
+    storeIds: [1],
+    services: ['here', 'takeaway', 'delivery'],
+    everyItem: true,
+  }
   expect(changes()).toEqual([{ call: 'POST /api/taxes', body }])
 })
 

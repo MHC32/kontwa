@@ -8,6 +8,7 @@ import { Button, linkClass } from '../ui/Button'
 import { Check, Field, fieldClass } from '../ui/fields'
 import { Modal } from '../ui/Modal'
 import { Alert, Loading } from '../ui/messages'
+import { SERVICES, useOpenRestaurant } from './restaurant'
 import { StoreChecks } from './StoreChecks'
 import { type Tax, useDeleteTax, useSaveTax, useTaxes } from './settings'
 
@@ -62,9 +63,11 @@ function TaxDialog({ tax, onClose }: { tax: Tax | undefined; onClose: () => void
     included: tax?.included ?? true,
     byDefault: tax?.byDefault ?? true,
     storeIds: tax?.storeIds ?? stores.map((s) => s.id),
+    services: tax?.services ?? SERVICES.map((s) => s.id),
     everyItem: tax === undefined,
   })
   const set = (change: Partial<typeof form>) => setForm({ ...form, ...change })
+  const restaurant = useOpenRestaurant()
   const save = useSaveTax(tax?.id)
   const remove = useDeleteTax()
   const rate = parseDecimal(form.rate, 2) // 12,5 → 1250
@@ -79,7 +82,7 @@ function TaxDialog({ tax, onClose }: { tax: Tax | undefined; onClose: () => void
     <Modal
       title={tax ? `Modifier ${tax.name}` : 'Ajouter une taxe'}
       confirm="Enregistrer"
-      ready={valid && form.name.trim() !== ''}
+      ready={valid && form.name.trim() !== '' && form.services.length > 0}
       pending={save.isPending || remove.isPending}
       error={save.error ?? remove.error}
       onClose={onClose}
@@ -110,6 +113,19 @@ function TaxDialog({ tax, onClose }: { tax: Tax | undefined; onClose: () => void
           </select>
         </Field>
         <StoreChecks legend="Magasins qui la prennent" storeIds={form.storeIds} onChange={(storeIds) => set({ storeIds })} />
+        {restaurant && (
+          <fieldset className="grid gap-2.5">
+            <legend className="mb-2 font-semibold">Commandes qui la paient</legend>
+            {SERVICES.map((s) => (
+              <Check
+                key={s.id}
+                label={s.label}
+                checked={form.services.includes(s.id)}
+                onChange={(on) => set({ services: on ? [...form.services, s.id] : form.services.filter((id) => id !== s.id) })}
+              />
+            ))}
+          </fieldset>
+        )}
         <div className="grid gap-2.5">
           <Check label="Cocher sur les nouveaux articles" checked={form.byDefault} onChange={(byDefault) => set({ byDefault })} />
           <Check label="Cocher sur tous les articles déjà créés" checked={form.everyItem} onChange={(everyItem) => set({ everyItem })} />

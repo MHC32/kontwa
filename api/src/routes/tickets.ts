@@ -7,6 +7,7 @@ import { type Component, lockWithParts, recipeCost, times } from '../components.
 import { customerNotFound, markEarned } from '../customers.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
+import { changesBetween, sendToKitchen, serviceSchema } from '../kitchen.js'
 import { lineKey, lineQuantity, linesSchema } from '../lines.js'
 import { LINE_OPTIONS, readOptions } from '../modifiers.js'
 import { discountCents, lineTotalCents, type RoundingRule, refundLineCents, roundCash, spreadDiscount } from '../money.js'
@@ -18,7 +19,7 @@ import { TILL_RIGHTS } from '../rights.js'
 import { returningShift, sellingShift } from '../shift.js'
 import { type LockedProduct, lockProducts, moveStock } from '../stock.js'
 import { type LineTax, lineTaxes, refundTaxes, sumTaxes, TICKET_DISCOUNTS, TICKET_TAXES, taxesOf, writeLineTaxes } from '../taxes.js'
-import { takeOpenTicket } from './open-tickets.js'
+import { savedLines, takeOpenTicket } from './open-tickets.js'
 
 // Cash: the till sends what the customer handed over, the server works out what is due and the change.
 // Other methods: the till sends the amount charged on them.
@@ -51,10 +52,11 @@ const createBody = z
       .refine((ids) => new Set(ids).size === ids.length, 'Duplicate discount')
       .default([]),
     note: z.string().trim().max(200).optional(),
+    service: serviceSchema, // in a restaurant
     openTicket: z.object({ id: z.number().int().positive(), version: z.number().int().positive() }).optional(), // put aside, now being paid
     // Sold while the connection was cut, and sent later by whoever is at the till then.
     offline: z.object({ soldAt: z.iso.datetime(), employeeId: z.number().int().positive(), totalCents: z.number().int().positive() }).optional(),
-    approverPin: pinSchema.optional(), // a manager's, for a reserved discount
+    approverPin: pinSchema.optional(), // a manager's, for a reserved discount or a dish taken off the order
     payments: z
       .array(paymentInput)
       .min(1)
@@ -94,6 +96,8 @@ type Ticket = {
   changeCents: number
   discounts: Array<{ id: number; name: string; cents: number }>
   note: string | null
+  service: string | null
+  orderName: string | null // "Table 4"
   recordedAt: Date | null // sold without a connection: when it arrived
   customer: { id: number; name: string } | null
   items: Array<{
@@ -103,6 +107,7 @@ type Ticket = {
     quantity: number
     name: string
     options: Array<{ id: number | null; name: string; priceCents: number }>
+    note: string | null
     unitPriceCents: number // extras included
     discountCents: number
     lineTotalCents: number
@@ -214,9 +219,9 @@ async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clie
     `SELECT t.id, t.kind, t.refund_of AS "refundOf", t.client_id AS "clientId", t.code, t.created_at AS "createdAt", t.total_cents AS "totalCents",
             t.rounding_cents AS "roundingCents", ${TICKET_TAXES} AS taxes, ${TICKET_POINTS} AS points,
             (SELECT coalesce(sum(change_cents), 0)::int FROM payments WHERE ticket_id = t.id) AS "changeCents",
-            ${TICKET_DISCOUNTS} AS discounts, t.note, t.recorded_at AS "recordedAt",
+            ${TICKET_DISCOUNTS} AS discounts, t.note, t.service, t.order_name AS "orderName", t.recorded_at AS "recordedAt",
             (SELECT json_build_object('id', c.id, 'name', c.full_name, 'phone', c.phone) FROM customers c WHERE c.id = t.customer_id) AS customer,
-            (SELECT json_agg(json_build_object('lineId', i.id, 'saleLineId', i.sale_line_id, 'productId', product_id, 'quantity', quantity, 'name', name, 'options', ${LINE_OPTIONS},
+            (SELECT json_agg(json_build_object('lineId', i.id, 'saleLineId', i.sale_line_id, 'productId', product_id, 'quantity', quantity, 'name', name, 'options', ${LINE_OPTIONS}, 'note', i.note,
                                                'unitPriceCents', unit_price_cents, 'discountCents', discount_cents, 'lineTotalCents', line_total_cents, 'addedTaxCents', added_tax_cents,
                                                'soldBy', (SELECT sold_by FROM products WHERE id = i.product_id)) ORDER BY product_id, i.id)
              FROM ticket_items i WHERE ticket_id = t.id) AS items,
@@ -235,7 +240,7 @@ async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clie
 }
 
 /** A resent sale must be the same sale: a reused id with other content is a bug on the till, not a retry. */
-const itemsKey = (items: Array<{ productId: number; quantity: number; optionIds: number[] }>) =>
+const itemsKey = (items: Array<{ productId: number; quantity: number; optionIds: number[]; note: string | null }>) =>
   items
     .map((i) => `${lineKey(i)}x${i.quantity}`)
     .sort()
@@ -353,10 +358,11 @@ ticketsRouter.post('/tickets', async (req, res) => {
   const cardPayment = body.payments.find((p) => 'cardToken' in p)
   const tap = cardPayment ? await readTap(businessId, cardPayment.cardToken, cardPayment.pin) : null
   const employeeId = await sellerOf(me, offline)
+  const ordered = body.openTicket && !offline ? await savedLines(me, body.openTicket, items, body.approverPin) : []
   const approver = body.discountIds.length && body.approverPin ? await approverFor(me, 'discount', body.approverPin) : null
 
   const [status, ticket] = await withTransaction(async (db) => {
-    if (body.openTicket) await takeOpenTicket(db, storeId, body.openTicket, offline !== undefined)
+    const orderName = body.openTicket ? await takeOpenTicket(db, storeId, body.openTicket, offline !== undefined) : null
     const shiftId = await sellingShift(db, storeId, employeeId, offline !== undefined)
     // Locked: two sales at once read the right stock, so each warning is accurate.
     const { byId, recipes } = await lockWithParts(
@@ -409,6 +415,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
       db,
       storeId,
       items.map((i) => i.productId),
+      body.service,
     )
     const taxes = lines.map((line, i) => lineTaxes(line.lineTotalCents, taxed.get(items[i]!.productId)))
     const addedTaxCents = sumTaxes(taxes.flat(), false)
@@ -445,9 +452,9 @@ ticketsRouter.post('/tickets', async (req, res) => {
     // Not on a tax, which is not ours, nor on the part paid with points.
     const earnedPoints = customerId === null ? 0 : pointsFor(totalCents - addedTaxCents - spentPoints * POINT_CENTS, program[0]!.rate)
 
-    const { rows } = await db.query<{ id: number }>(
-      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, shift_id, discount_cents, customer_id, added_tax_cents, approved_by, points_earned, note, created_at, recorded_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, least(coalesce($14::timestamptz, now()), now()), CASE WHEN $14::timestamptz IS NOT NULL THEN now() END) RETURNING id`,
+    const { rows } = await db.query<{ id: number; code: string }>(
+      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, shift_id, discount_cents, customer_id, added_tax_cents, approved_by, points_earned, note, service, order_name, created_at, recorded_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15, $16, least(coalesce($14::timestamptz, now()), now()), CASE WHEN $14::timestamptz IS NOT NULL THEN now() END) RETURNING id, code`,
       [
         clientId,
         offline ? offlineCode(clientId) : newCode(),
@@ -463,9 +470,16 @@ ticketsRouter.post('/tickets', async (req, res) => {
         earnedPoints,
         body.note || null,
         offline?.soldAt ?? null,
+        body.service,
+        orderName,
       ],
     )
     const created = rows[0]!
+    if (!offline) {
+      // Sold without being put aside first: called by the end of the code printed on the receipt.
+      const order = { openTicketId: null, name: orderName ?? `Comptoir ${created.code.slice(-3)}`, service: body.service, note: body.note || null }
+      await sendToKitchen(db, me, order, changesBetween(ordered, items))
+    }
     for (const [i, d] of discounts.entries()) {
       await db.query('INSERT INTO ticket_discounts (ticket_id, discount_id, name, cents) VALUES ($1, $2, $3, $4)', [
         created.id,
@@ -493,8 +507,8 @@ ticketsRouter.post('/tickets', async (req, res) => {
       const line = lines[i]!
       const recipe = recipes.get(product.id) ?? []
       const { rows: written } = await db.query<{ id: number }>(
-        `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity, cost_cents, line_total_cents, discount_cents, included_tax_cents, added_tax_cents)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+        `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity, cost_cents, line_total_cents, discount_cents, included_tax_cents, added_tax_cents, note)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
         [
           created.id,
           product.id,
@@ -506,6 +520,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
           line.discountCents,
           sumTaxes(taxes[i]!, true),
           sumTaxes(taxes[i]!, false),
+          item.note || null,
         ],
       )
       await writeLineTaxes(db, written[0]!.id, taxes[i]!)

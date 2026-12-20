@@ -243,6 +243,49 @@ export async function addDemoCatalog(): Promise<void> {
   })
 }
 
+/** A small restaurant of the same owner: two rooms, a kitchen and a bar. The last one, so the other shops never sell its dishes. */
+export async function addDemoRestaurant(): Promise<void> {
+  await withTransaction(async (db) => {
+    const one = async (sql: string, values: unknown[] = []) => (await db.query<{ id: number }>(sql, values)).rows[0]!.id
+    const storeId = await one(
+      `INSERT INTO stores (business_id, name, address, receipt_footer, restaurant) VALUES (1, 'Solèy Café', 'Place Boyer, Pétion-Ville', 'Mèsi, bon apeti !', true) RETURNING id`,
+    )
+    await db.query(
+      `INSERT INTO payment_methods (store_id, name, kind, rounding_step_cents) SELECT $1, name, kind, rounding_step_cents FROM payment_methods WHERE store_id = 1 ORDER BY id`,
+      [storeId],
+    )
+    await db.query('INSERT INTO employee_stores (employee_id, store_id) SELECT id, $1 FROM employees WHERE business_id = 1', [storeId])
+    const menu: Array<[category: string, color: string, station: string, dishes: Array<[name: string, price: number, cost: number]>]> = [
+      ['Plats', '#e0785a', 'Cuisine', [['Griot bananes', 60_000, 28_000], ['Poulet en sauce', 55_000, 25_000], ['Poisson grillé', 85_000, 45_000], ['Riz djon djon', 35_000, 15_000]]], // biome-ignore format: a menu reads as a table
+      ['Boissons du bar', '#5aa9c9', 'Bar', [['Jus de chadèque', 20_000, 7_000], ['Citronnade', 15_000, 4_000], ['Café serré', 10_000, 3_000]]], // biome-ignore format: a menu reads as a table
+    ]
+    for (const [category, color, station, dishes] of menu) {
+      const categoryId = await one('INSERT INTO categories (business_id, name, color) VALUES (1, $1, $2) RETURNING id', [category, color])
+      const stationId = await one('INSERT INTO stations (store_id, name) VALUES ($1, $2) RETURNING id', [storeId, station])
+      await db.query('INSERT INTO station_categories (store_id, category_id, station_id) VALUES ($1, $2, $3)', [storeId, categoryId, stationId])
+      for (const [name, price, cost] of dishes) {
+        const productId = await one(
+          'INSERT INTO products (business_id, name, category_id, price_cents, cost_cents, track_stock) VALUES (1, $1, $2, $3, $4, false) RETURNING id',
+          [name, categoryId, price, cost],
+        )
+        await db.query('INSERT INTO store_products (store_id, product_id, available) SELECT id, $2, id = $1 FROM stores WHERE business_id = 1', [
+          storeId,
+          productId,
+        ])
+      }
+    }
+    await db.query(
+      'INSERT INTO store_products (store_id, product_id, available) SELECT $1, id, false FROM products WHERE business_id = 1 ON CONFLICT DO NOTHING',
+      [storeId],
+    )
+    await db.query(
+      `INSERT INTO dining_tables (store_id, room, name)
+       SELECT $1, CASE WHEN n <= 6 THEN 'Salle' ELSE 'Terrasse' END, 'Table ' || n FROM generate_series(1, 10) n ORDER BY n`,
+      [storeId],
+    )
+  })
+}
+
 /** Two suppliers, an order on its way and one being written. No delivery: the stock stays as seeded. */
 export async function addDemoPurchases(): Promise<void> {
   await pool.query(
@@ -322,6 +365,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   await addDemoShifts()
   await addDemoCustomers()
   await addDemoCatalog()
+  await addDemoRestaurant()
   console.log(`Seeded with ${tickets} fictional tickets over 30 days. Owner: ${DEMO_OWNER_EMAIL}, seller: ${DEMO_EMAIL}, password ${DEMO_PASSWORD}`)
   await pool.end()
 }

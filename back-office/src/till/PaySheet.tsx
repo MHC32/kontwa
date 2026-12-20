@@ -1,6 +1,6 @@
 import { Banknote, CreditCard, Gift, Nfc, Smartphone, Wallet } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { useRight } from '../auth/rights'
+import { type TillRight, useRight } from '../auth/rights'
 import { ReadCard } from '../cards/TapZone'
 import { AMOUNT } from '../catalog/inputs'
 import { PIN_INPUT } from '../employees/AccessDialogs'
@@ -23,6 +23,7 @@ import {
   type Sale,
   type SaleBody,
   saleItems,
+  takenOff,
   totals,
   useApprove,
   useAskMobile,
@@ -56,10 +57,18 @@ export function PaySheet({ basket, saleId, mobile, seller, storeId, onClose, onS
   const { total } = totals(basket)
   const left = total - parts.reduce((sum, p) => sum + p.cents, 0)
   const points = basket.buyer?.points ?? 0
-  const approval = useRight('discount')
+  const giving = useRight('discount')
+  const taking = useRight('cancel')
   const [approved, setApproved] = useState(false)
   const reserved = basket.discounts.filter((d) => d.restricted)
-  const asksPin = reserved.length > 0 && approval.asksPin
+  const reasons = [
+    ...(reserved.length > 0 && giving.asksPin
+      ? [{ right: 'discount' as const, why: `La remise « ${reserved.map((d) => d.name).join(', ')} »` }]
+      : []),
+    ...(taking.asksPin && takenOff(basket) ? [{ right: 'cancel' as const, why: 'Retirer un article déjà commandé' }] : []),
+  ]
+  const asksPin = reasons.length > 0
+  const approval = reasons[0]?.right === 'cancel' ? taking : giving // one PIN for both
   const [cut, setCut] = useState('') // why this sale cannot be made without the network
   const choices = methods.data?.paymentMethods.filter(
     (m) => (m.kind !== 'points' || points > 0) && !(ONCE.has(m.kind) && parts.some((p) => p.payment.methodId === m.id)),
@@ -77,6 +86,7 @@ export function PaySheet({ basket, saleId, mobile, seller, storeId, onClose, onS
       items: saleItems(basket.lines),
       discountIds: basket.discounts.map((d) => d.id),
       ...(basket.note.trim() && { note: basket.note.trim() }),
+      ...(basket.service && { service: basket.service }),
       ...(basket.open && { openTicket: { id: basket.open.id, version: basket.open.version } }),
       ...(basket.buyer && { customerId: basket.buyer.id }),
       ...(asksPin && approval.body),
@@ -140,7 +150,7 @@ export function PaySheet({ basket, saleId, mobile, seller, storeId, onClose, onS
           </ul>
         )}
         {asksPin && !approved ? (
-          <Approval name={reserved.map((d) => d.name).join(', ')} approval={approval} onApproved={() => setApproved(true)} />
+          <Approval reasons={reasons} approval={approval} onApproved={() => setApproved(true)} />
         ) : !method ? (
           <>
             {methods.error && <Alert>{methods.error.message}</Alert>}
@@ -193,22 +203,26 @@ export function PaySheet({ basket, saleId, mobile, seller, storeId, onClose, onS
 }
 
 /** Before the choice of payment: a wrong PIN must show while the customer still has their money. */
-function Approval({ name, approval, onApproved }: { name: string; approval: ReturnType<typeof useRight>; onApproved: () => void }) {
+type ApprovalProps = { reasons: Array<{ right: TillRight; why: string }>; approval: ReturnType<typeof useRight>; onApproved: () => void }
+
+function Approval({ reasons, approval, onApproved }: ApprovalProps) {
   const approve = useApprove()
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault()
         const { approverPin: pin } = approval.body
-        if (pin && approval.ready && !approve.isPending) approve.mutate({ right: 'discount', pin }, { onSuccess: onApproved })
+        if (pin && approval.ready && !approve.isPending) approve.mutate({ rights: reasons.map((r) => r.right), pin }, { onSuccess: onApproved })
       }}
       className="grid gap-5"
     >
-      <p>La remise « {name} » demande l’accord d’un responsable.</p>
+      {reasons.map((r) => (
+        <p key={r.right}>{r.why} demande l’accord d’un responsable.</p>
+      ))}
       {approval.field}
       {approve.error && <Alert>{approve.error.message}</Alert>}
       <Button type="submit" variant="main" pending={approve.isPending} disabled={!approval.ready} className="py-4! text-lg">
-        Autoriser la remise
+        Autoriser
       </Button>
     </form>
   )
