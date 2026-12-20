@@ -23,7 +23,8 @@ export function Modal({ title, confirm, danger, ready, pending, error, onSubmit,
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      onClose={onClose}
+      // A browser lets a page refuse Escape once, not twice: closed while its answer is on the way, the window comes back.
+      onClose={() => (pending ? ref.current?.showModal() : onClose())}
       onCancel={(event) => pending && event.preventDefault()}
       className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-[14px] bg-surface p-7 text-left text-text backdrop:bg-[#1a1c33a6]"
     >

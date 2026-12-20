@@ -73,8 +73,18 @@ test('a table orders, the kitchen cooks, and friends pay apart', async ({ page, 
   await send.getByRole('button', { name: `${other} Libre` }).click()
   await send.getByLabel('PIN d’un responsable').fill('1111')
   await check(page, 'resto-move', project.name)
+  // A slow network: Escape twice is more than a browser lets a page refuse, and the order must not be lost for the till.
+  await page.route('**/open-tickets/**', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    await route.continue()
+  })
   await send.getByRole('button', { name: 'Envoyer', exact: true }).click()
-  if (isMobile) await page.keyboard.press('Escape')
+  await expect(send.getByRole('button', { name: 'Retour' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(send).toBeVisible()
+  await expect(send).toBeHidden()
+  await page.unroute('**/open-tickets/**')
   await page.getByRole('button', { name: /Salle et commandes/ }).click()
   await page
     .getByRole('button', { name: new RegExp(`^${other} .*HTG`) })
