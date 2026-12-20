@@ -43,7 +43,8 @@ const SOLD = {
   totalCents: 75_000,
   roundingCents: 0,
   changeCents: 25_000,
-  discount: null,
+  discounts: [],
+  note: null,
   customer: null,
   taxes: [],
   items: [],
@@ -105,7 +106,10 @@ beforeEach(() => {
 it('prices a basket like the API', () => {
   const discount = { id: 1, name: 'x', kind: 'percent' as const, value: 1250, restricted: false }
   const lines = withItem(withItem([], RICE, 1, 75_000), LOOSE, 0.74, 12_000)
-  expect(totals({ lines, discount, buyer: null })).toEqual({ added: [], gross: 83_880, off: 10_485, total: 73_395 })
+  expect(totals({ lines, discounts: [discount] })).toMatchObject({ added: [], gross: 83_880, off: 10_485, total: 73_395 })
+  // Two discounts are each counted on the full price, then added up.
+  const ten = { id: 2, name: 'y', kind: 'amount' as const, value: 1_000, restricted: false }
+  expect(totals({ lines, discounts: [discount, ten] })).toMatchObject({ off: 11_485, offs: [{ cents: 10_485 }, { cents: 1_000 }], total: 72_395 })
   expect(withItem(withItem(lines, RICE, 1, 75_000), LOOSE, 0.1, 12_000).map((l) => l.quantity)).toEqual([2, 0.84])
   expect(quickCash(73_500)).toEqual([73_500, 75_000, 80_000, 100_000])
   expect(quickCash(100_000)).toEqual([100_000, 500_000])
@@ -158,7 +162,12 @@ it('sells in cash and says first what to give back', async () => {
     {
       path: '/tickets',
       auth: 'Bearer jeton',
-      body: { clientId: expect.any(String), items: [{ productId: 1, quantity: 1 }], payments: [{ methodId: 1, tenderedCents: 100_000 }] },
+      body: {
+        clientId: expect.any(String),
+        discountIds: [],
+        items: [{ productId: 1, quantity: 1 }],
+        payments: [{ methodId: 1, tenderedCents: 100_000 }],
+      },
     },
   ])
 })
@@ -178,9 +187,9 @@ it('sends the same sale again after a lost answer, and another id for the next o
     await user.click(screen.getByRole('button', { name: /^750,00/ }))
   }
   await sellRice()
-  expect(await screen.findByText(/Connexion impossible/)).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: /^750,00/ }))
   await user.click(await screen.findByRole('button', { name: 'Vente suivante' }))
+  // The till sends the lost one again by itself, under the same id: the API knows whether it already has it.
+  await waitFor(() => expect(sales()).toHaveLength(2))
   await sellRice()
   await screen.findByRole('button', { name: 'Vente suivante' })
   const ids = sales().map((s) => s.body.clientId)
@@ -306,10 +315,10 @@ it('adds the taxes like the API: after the discount, on the price without the ta
   const inside = { id: 1, name: 'TCA', rate: 1000, included: true }
   const onTop = { id: 2, name: 'Service', rate: 500, included: false }
   const plate = item({ id: 8, priceCents: 11_000, taxes: [inside, onTop] })
-  const basket = { lines: withItem([], plate, 2, 11_000), discount: null, buyer: null }
+  const basket = { lines: withItem([], plate, 2, 11_000), discounts: [] }
   expect(totals(basket)).toMatchObject({ added: [{ name: 'Service', cents: 1_000 }], total: 23_000 })
   const half = { id: 1, name: 'Moitié', kind: 'percent', value: 5_000, restricted: false } as const
-  expect(totals({ ...basket, discount: half })).toMatchObject({ off: 11_000, added: [{ cents: 500 }], total: 11_500 })
+  expect(totals({ ...basket, discounts: [half] })).toMatchObject({ off: 11_000, added: [{ cents: 500 }], total: 11_500 })
 })
 
 const SELLER = { id: 5, fullName: 'Jean Démo', role: 'seller', rights: ['cash'], store: { id: 4, name: 'Boutik' }, stores: [] }
@@ -339,7 +348,7 @@ it('asks a manager’s PIN for a reserved discount before the customer pays', as
   await user.type(screen.getByLabelText(/Autre montant/), '1000')
   await user.click(screen.getByRole('button', { name: 'Valider la vente' }))
   await waitFor(() => expect(sales()).toHaveLength(1))
-  expect(sales()[0]?.body).toMatchObject({ discountId: 2, approverPin: '1111' })
+  expect(sales()[0]?.body).toMatchObject({ discountIds: [2], approverPin: '1111' })
   expect(sent.filter((s) => s.path === '/approvals').map((s) => s.body)).toEqual([
     { right: 'discount', pin: '9999' },
     { right: 'discount', pin: '1111' },
@@ -359,4 +368,89 @@ it('clocks in under one’s own PIN', async () => {
   await user.click(screen.getByRole('button', { name: 'Pointer mon arrivée' }))
   expect(await screen.findByRole('button', { name: 'Pointer mon départ' })).toBeInTheDocument()
   expect(sent.map((s) => s.path)).toEqual(['/timecards/in'])
+})
+
+const NO_NETWORK = () => {
+  throw new TypeError('Failed to fetch')
+}
+async function sellSoap(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: /Savon/ }))
+  await user.click(await screen.findByRole('button', { name: /1 article/ }))
+  await user.click(await screen.findByRole('button', { name: 'Encaisser' }))
+  await user.click(await screen.findByRole('button', { name: 'Espèces' }))
+  await user.type(screen.getByLabelText(/Autre montant/), '50')
+  await user.click(await screen.findByRole('button', { name: 'Valider la vente' }))
+}
+
+it('keeps a cash sale on the device when the network is cut, and sends the same one later', async () => {
+  let cut = true
+  const { sales, user } = setup((path) => (path === '/tickets' && cut ? NO_NETWORK() : undefined))
+  await sellSoap(user)
+  expect(await screen.findByText(/gardée sur cet appareil/)).toBeInTheDocument()
+  const first = sales()[0]!.body
+  await user.click(screen.getByRole('button', { name: 'Vente suivante' }))
+  const notice = await screen.findByRole('button', { name: /1 vente sur cet appareil/ })
+
+  cut = false
+  window.dispatchEvent(new Event('online'))
+  await waitFor(() => expect(notice).not.toBeInTheDocument())
+  expect(sales().at(-1)!.body).toMatchObject({
+    clientId: first.clientId,
+    items: [{ productId: 3, quantity: 1, unitPriceCents: 5_000 }],
+    offline: { employeeId: 5, totalCents: 5_000 },
+  })
+})
+
+it('never drops a sale the API refuses: it stays listed, with the reason', async () => {
+  let cut = true
+  const { user } = setup((path) => {
+    if (path !== '/tickets') return undefined
+    return cut ? NO_NETWORK() : refusal(409, 'offline_total_changed')
+  })
+  await sellSoap(user)
+  await user.click(await screen.findByRole('button', { name: 'Vente suivante' }))
+  cut = false
+  window.dispatchEvent(new Event('online'))
+  await user.click(await screen.findByRole('button', { name: /1 vente à vérifier/ }))
+  expect(screen.getByText(/refus offline_total_changed/)).toBeInTheDocument()
+})
+
+it('gives the basket back as it was put aside, and pays that very version', async () => {
+  const open = {
+    id: 7,
+    name: 'Table 4',
+    note: 'Sans sel',
+    version: 3,
+    createdAt: '2026-12-19T12:00:00Z',
+    employeeName: 'Rose',
+    lineCount: 1,
+    grossCents: 10_000,
+  }
+  const { sales, user } = setup((path) => {
+    if (path === '/open-tickets') return reply({ openTickets: [open] })
+    if (path === '/open-tickets/7') {
+      return reply({
+        ...open,
+        discountIds: [1],
+        customer: null,
+        goneItems: [],
+        lines: [{ item: SOAP, quantity: 2, unitPriceCents: null, options: [] }],
+      })
+    }
+    return undefined
+  })
+  await user.click(await screen.findByRole('button', { name: /Tickets en attente/ }))
+  await user.click(await screen.findByRole('button', { name: /Table 4.*article/ }))
+  expect(await screen.findByLabelText('Commentaire')).toHaveValue('Sans sel')
+  await user.click(screen.getByRole('button', { name: 'Encaisser' }))
+  await user.click(await screen.findByRole('button', { name: 'Espèces' }))
+  await user.type(screen.getByLabelText(/Autre montant/), '100')
+  await user.click(screen.getByRole('button', { name: 'Valider la vente' }))
+  await waitFor(() => expect(sales()).toHaveLength(1))
+  expect(sales()[0]!.body).toMatchObject({
+    openTicket: { id: 7, version: 3 },
+    discountIds: [1],
+    note: 'Sans sel',
+    items: [{ productId: 3, quantity: 2 }],
+  })
 })

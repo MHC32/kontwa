@@ -11,6 +11,8 @@ import { Button } from '../ui/Button'
 import { Field, fieldClass } from '../ui/fields'
 import { Alert, Loading } from '../ui/messages'
 import { Sheet } from '../ui/Sheet'
+import type { Seller } from './device'
+import { isCut, keepSale, needsNetwork } from './offline'
 import {
   type Basket,
   cashDue,
@@ -19,6 +21,7 @@ import {
   POINT_CENTS,
   quickCash,
   type Sale,
+  type SaleBody,
   saleItems,
   totals,
   useApprove,
@@ -31,13 +34,21 @@ import {
 
 const ICONS = { cash: Banknote, store_card: Nfc, mobile: Smartphone, card: CreditCard, points: Gift, other: Wallet }
 type Once = ReturnType<typeof useSendOnce>
-type PaySheetProps = { basket: Basket; saleId: string; mobile: Once; onClose: () => void; onSold: (sale: Sale) => void }
+type PaySheetProps = {
+  basket: Basket
+  saleId: string
+  mobile: Once
+  seller: Seller
+  storeId: number
+  onClose: () => void
+  onSold: (sale: Sale) => void
+}
 
 type Part = { payment: Payment; name: string; cents: number }
 const ONCE = new Set<Method['kind']>(['store_card', 'points']) // the API takes one card, and points once, per ticket
 
 /** The bill, paid in one go or in parts: each part is kept here, and the sale leaves when nothing is left to pay. */
-export function PaySheet({ basket, saleId, mobile, onClose, onSold }: PaySheetProps) {
+export function PaySheet({ basket, saleId, mobile, seller, storeId, onClose, onSold }: PaySheetProps) {
   const methods = useMethods()
   const [method, setMethod] = useState<Method | null>(null)
   const [parts, setParts] = useState<Part[]>([])
@@ -47,7 +58,9 @@ export function PaySheet({ basket, saleId, mobile, onClose, onSold }: PaySheetPr
   const points = basket.buyer?.points ?? 0
   const approval = useRight('discount')
   const [approved, setApproved] = useState(false)
-  const asksPin = !!basket.discount?.restricted && approval.asksPin
+  const reserved = basket.discounts.filter((d) => d.restricted)
+  const asksPin = reserved.length > 0 && approval.asksPin
+  const [cut, setCut] = useState('') // why this sale cannot be made without the network
   const choices = methods.data?.paymentMethods.filter(
     (m) => (m.kind !== 'points' || points > 0) && !(ONCE.has(m.kind) && parts.some((p) => p.payment.methodId === m.id)),
   )
@@ -59,20 +72,34 @@ export function PaySheet({ basket, saleId, mobile, onClose, onSold }: PaySheetPr
       setMethod(null)
       return
     }
-    sell.mutate(
-      {
-        clientId: saleId,
-        items: saleItems(basket.lines),
-        ...(basket.discount && { discountId: basket.discount.id }),
-        ...(basket.buyer && { customerId: basket.buyer.id }),
-        ...(asksPin && approval.body),
-        payments: [...parts.map((p) => p.payment), payment],
+    const body: SaleBody = {
+      clientId: saleId,
+      items: saleItems(basket.lines),
+      discountIds: basket.discounts.map((d) => d.id),
+      ...(basket.note.trim() && { note: basket.note.trim() }),
+      ...(basket.open && { openTicket: { id: basket.open.id, version: basket.open.version } }),
+      ...(basket.buyer && { customerId: basket.buyer.id }),
+      ...(asksPin && approval.body),
+      payments: [...parts.map((p) => p.payment), payment],
+    }
+    setCut('')
+    sell.mutate(body, {
+      onSuccess: onSold,
+      onError: (error) => {
+        onError?.(error)
+        if (!isCut(error)) return
+        const reason = needsNetwork(body)
+        if (reason) return setCut(reason)
+        try {
+          onSold(keepSale(basket, body, methods.data?.paymentMethods ?? [], seller, storeId))
+        } catch {
+          setCut('Cet appareil refuse de garder la vente : attendez le réseau.')
+        }
       },
-      { onSuccess: onSold, ...(onError && { onError }) },
-    )
+    })
   }
   const taken = parts.flatMap(({ payment }) => ('intentId' in payment ? [payment.intentId] : []))
-  const way = { left, pending: sell.isPending, error: sell.error, pay }
+  const way = { left, pending: sell.isPending, error: cut ? new Error(cut) : sell.error, pay }
   return (
     <Sheet
       title={method?.name ?? 'Encaisser'}
@@ -113,7 +140,7 @@ export function PaySheet({ basket, saleId, mobile, onClose, onSold }: PaySheetPr
           </ul>
         )}
         {asksPin && !approved ? (
-          <Approval name={basket.discount?.name ?? ''} approval={approval} onApproved={() => setApproved(true)} />
+          <Approval name={reserved.map((d) => d.name).join(', ')} approval={approval} onApproved={() => setApproved(true)} />
         ) : !method ? (
           <>
             {methods.error && <Alert>{methods.error.message}</Alert>}

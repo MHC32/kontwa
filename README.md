@@ -4,7 +4,7 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (394 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts, versions by size or colour, items made of other items, extras and choices, spreadsheet import and export, price labels with barcodes), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles and what each may do, till PIN, shops, hours worked, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost), the **customers** (whole history, points, cards to give, the rule that earns one, spreadsheet import and export), the **reports** (by item, category, seller, customer, payment, day, hour or shop, with profit and CSV), the **cash drawers** (float, count, what is missing), **discounts** and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The **till app** sells on a phone: PIN, scan, weighed items, basket, discount, customer, cash with change, MonCash, store card, points, a bill split over several payments, receipt and drawer.
+> Status: the **API is complete** (404 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts, versions by size or colour, items made of other items, extras and choices, spreadsheet import and export, price labels with barcodes), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles and what each may do, till PIN, shops, hours worked, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost), the **customers** (whole history, points, cards to give, the rule that earns one, spreadsheet import and export), the **reports** (by item, category, seller, customer, payment, day, hour or shop, with profit and CSV), the **cash drawers** (float, count, what is missing), **discounts** and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The **till app** sells on a phone: PIN, scan, weighed items, basket, several discounts, a note, baskets put aside and taken back on any till, customer, cash with change, MonCash, store card, points, a bill split over several payments, receipt and drawer. It **goes on selling in cash without a connection**.
 
 ## Why it is not a generic POS
 
@@ -48,6 +48,7 @@ back-office (React) ──session cookie────┘        │
 - **A card that stays earned**: the owner chooses who gets a store card (free, sold, after *n* purchases or after an amount). Cancelled and refunded sales do not count, but once reached the date is written down, so a later refund or a harder rule never takes back what a customer was promised. A gift is possible, with a reason that stays in the card's history.
 - **Roles re-read on every request**: the token only says *who* you are; role, status and shops come from the database, so a demotion or a deactivation applies at the next request.
 - **A till is a device, not an address**: a manager installs it under a name and it receives a token, kept hashed by the API. Blocking a lost phone works at its next request, in the middle of a shift.
+- **Selling without a connection**: a service worker keeps the till and a copy of the shelf; a cash sale made without a network is written on the device and sent later, in order, under the id it had from the start. The API honours the price the customer paid, the seller and the hour, gives the ticket the code already printed on the receipt, and refuses a sale whose total does not hold. A refused sale stays listed until someone settles it: it is never dropped in silence.
 - **A manager's agreement is one action, not a mode**: a seller without the right to refund, cancel or give a special discount can still do it when a manager types their PIN on the same form. It travels with that one request, the name stays on the ticket, and nothing is left unlocked on the counter afterwards.
 - **Guessing a PIN is bounded twice**: five wrong tries in a row lock the till, and twenty in an hour do too even with right ones in between, otherwise a seller could slip their own PIN in after every fourth guess at the manager's.
 - **Hours nobody writes for themselves**: people clock in at the till under their own PIN, and only someone above them corrects a card. Every correction keeps the old hours, the reason and the name.
@@ -88,7 +89,7 @@ Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.a
 
 ```bash
 cd api
-npm test           # 394 tests, against the kontwa_test database
+npm test           # 404 tests, against the kontwa_test database
 npm run typecheck
 npm run lint       # Biome
 
@@ -110,7 +111,7 @@ The same checks run on every push in GitHub Actions (the API against a PostgreSQ
 - Behind a proxy, Express needs `trust proxy`, or every visitor shares one address in the password lock-out.
 - The Creole words of the receipt have not been read by a second native speaker. Sending a receipt opens WhatsApp with the text ready: nothing leaves by itself.
 - The spreadsheet of items does not carry their taxes.
-- The till needs a connection to sell: there is no offline queue yet.
+- Without a connection the till only takes cash and cards of an outside terminal (store cards, mobile money, points and reserved discounts need the server), nobody can type their PIN to open it, and baskets put aside stay out of reach. Sales not sent yet live in the browser's storage: clearing it loses them.
 - Importing a spreadsheet creates simple items: sizes and colours are added in the back-office. Printed barcodes are checked against the rules of Code 128, not yet with a real scanner.
 - Scanning with the camera uses the browser's Barcode Detection (Chrome on Android, HTTPS or localhost); elsewhere, a hand-held scanner or typing the code works. It has not been tried on a real phone yet.
 

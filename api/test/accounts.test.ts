@@ -131,7 +131,7 @@ it('gives a discount only in the shops chosen for it', async () => {
   expect(await atTill(1)).toEqual([])
   expect(await atTill(second.id)).toMatchObject([{ name: 'Jacmel seul' }])
   expect((await request(app).get('/store/discounts').set(as(owner))).body.discounts).toMatchObject([{ storeIds: [second.id] }])
-  const sale = { items: [{ productId: 1, quantity: 1 }], payments: [{ methodId: 1, tenderedCents: 100_000 }], discountId: discount.id }
+  const sale = { items: [{ productId: 1, quantity: 1 }], payments: [{ methodId: 1, tenderedCents: 100_000 }], discountIds: [discount.id] }
   expect((await post('/tickets', { ...sale, clientId: crypto.randomUUID() }, owner)).body.error.code).toBe('discount_not_found')
   await request(app)
     .put(`/discounts/${discount.id}`)

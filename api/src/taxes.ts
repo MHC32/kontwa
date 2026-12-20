@@ -56,3 +56,7 @@ export async function writeLineTaxes(db: pg.PoolClient, lineId: number, taxes: L
 }
 
 export const sumTaxes = (taxes: LineTax[], included: boolean) => taxes.reduce((sum, t) => sum + (t.included === included ? t.cents : 0), 0)
+
+/** What was taken off ticket `t`, and why. */
+export const TICKET_DISCOUNTS = `(SELECT coalesce(json_agg(json_build_object('id', d.discount_id, 'name', d.name, 'cents', d.cents) ORDER BY d.discount_id), '[]')
+  FROM ticket_discounts d WHERE d.ticket_id = t.id)`

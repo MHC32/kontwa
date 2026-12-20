@@ -62,7 +62,7 @@ const sell = (items: object[], clientId: string = randomUUID(), discountId?: num
   call(
     'post',
     '/tickets',
-    { clientId, items, payments: [{ methodId: cashId, tenderedCents: 100_000_000 }], ...(discountId && { discountId }) },
+    { clientId, items, payments: [{ methodId: cashId, tenderedCents: 100_000_000 }], ...(discountId && { discountIds: [discountId] }) },
     seller,
   )
 

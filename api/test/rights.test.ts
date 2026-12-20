@@ -119,8 +119,8 @@ describe('a manager’s PIN at the till', () => {
     expect((await call('get', `/tickets/${paid.body.id}`, seller)).body.approvedByName).toBe('Rose')
 
     const { body: gift } = await call('post', '/discounts', owner, { name: 'Amie', kind: 'percent', value: 1_000, restricted: true })
-    expect((await sell(seller, { discountId: gift.id })).body.error.code).toBe('approval_required')
-    const sold = await sell(seller, { discountId: gift.id, approverPin: MANAGER_PIN })
+    expect((await sell(seller, { discountIds: [gift.id] })).body.error.code).toBe('approval_required')
+    const sold = await sell(seller, { discountIds: [gift.id], approverPin: MANAGER_PIN })
     expect(sold.body.totalCents).toBe(67_500)
     expect((await call('get', `/tickets/${sold.body.id}`, seller)).body.approvedByName).toBe('Rose')
   })

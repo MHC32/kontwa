@@ -21,6 +21,12 @@ export function SaleDone({ sale, store, seller, onClose }: { sale: Sale; store: 
   return (
     <Sheet title={sale.changeCents > 0 ? `À rendre : ${formatHtg(sale.changeCents)}` : 'Vente enregistrée'} wall onClose={onClose}>
       <div className="flex flex-1 flex-col gap-4 px-5 pb-6">
+        {sale.waiting && (
+          <p className="rounded-[14px] bg-warning-soft px-5 py-4 text-warning">
+            <strong className="block">Sans connexion</strong>
+            La vente est gardée sur cet appareil. Elle partira toute seule quand le réseau reviendra.
+          </p>
+        )}
         {sale.cardEarned && (
           <p className="rounded-[14px] bg-accent px-5 py-4 text-on-accent">
             <strong className="block font-display text-xl">{sale.customer?.name} a gagné une carte !</strong>

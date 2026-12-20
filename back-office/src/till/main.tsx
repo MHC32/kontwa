@@ -3,6 +3,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ApiError, retry } from '../lib/api'
 import '../index.css'
+import { startWorker } from './offline'
 import { TillApp } from './TillApp'
 
 // A day has passed, the account was switched off or the till blocked: back to the PIN, whatever was being asked.
@@ -13,11 +14,13 @@ const onError = (error: Error) => {
   }
 }
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry } },
+  // Never paused when the browser thinks it is offline: a till must know at once that a sale did not leave, and keep it.
+  defaultOptions: { queries: { retry, networkMode: 'always' }, mutations: { networkMode: 'always' } },
   queryCache: new QueryCache({ onError }),
   mutationCache: new MutationCache({ onError }),
 })
 
+startWorker()
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>

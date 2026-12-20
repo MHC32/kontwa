@@ -26,7 +26,7 @@ const create = async (body: object) => (await call('post', '/discounts').send({ 
 const sale = (discountId: number | undefined, items: object[], clientId: string = randomUUID()) => ({
   clientId,
   items,
-  ...(discountId && { discountId }),
+  ...(discountId && { discountIds: [discountId] }),
   payments: [{ methodId: cash, tenderedCents: 1_000_000 }],
 })
 const refund = (id: number, productId: number, quantity: number) =>
@@ -72,18 +72,18 @@ it('writes the discount on the sale and on each line', async () => {
   expect(made.status).toBe(201)
   expect(made.body).toMatchObject({
     totalCents: 175_500,
-    discount: { id, name: 'Bon client', cents: 19_500 },
+    discounts: [{ id, name: 'Bon client', cents: 19_500 }],
     items: [
       { productId: RICE, unitPriceCents: 75_000, discountCents: 15_000, lineTotalCents: 135_000 },
       { productId: OIL, discountCents: 4_500, lineTotalCents: 40_500 },
     ],
   })
   expect((await call('post', '/tickets', seller).send(body)).status).toBe(200)
-  const { discountId: _, ...without } = body
+  const { discountIds: _, ...without } = body
   expect((await call('post', '/tickets', seller).send(without)).body.error.code).toBe('client_id_reused')
   // Renamed or removed later, the old ticket keeps its own copy.
   await call('delete', `/discounts/${id}`)
-  expect((await call('get', `/tickets/${made.body.id}`)).body.discount).toEqual({ name: 'Bon client', cents: 19_500 })
+  expect((await call('get', `/tickets/${made.body.id}`)).body.discounts).toEqual([{ id, name: 'Bon client', cents: 19_500 }])
   expect((await call('post', '/tickets', seller).send({ ...body, clientId: randomUUID() })).body.error.code).toBe('discount_not_found')
 })
 

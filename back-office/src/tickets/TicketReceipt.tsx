@@ -68,6 +68,7 @@ function Actions({ ticket: t, onOpen }: { ticket: Ticket; onOpen: (ticketId: num
           {t.cancelApprovedByName && `, avec l’accord de ${t.cancelApprovedByName}`}. Motif : {t.cancelReason}
         </p>
       )}
+      {t.recordedAt && <p className={`${note} bg-border`}>Vendu sans connexion, reçu le {formatDateTime(t.recordedAt)}.</p>}
       {t.approvedByName && (
         <p className={`${note} bg-border`}>
           {t.kind === 'refund' ? 'Remboursement autorisé' : 'Remise autorisée'} par {t.approvedByName}.

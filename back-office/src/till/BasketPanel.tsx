@@ -1,4 +1,4 @@
-import { Trash2, UserRound, X } from 'lucide-react'
+import { MessageSquareText, Trash2, UserRound, X } from 'lucide-react'
 import { useState } from 'react'
 import { useRight } from '../auth/rights'
 import { formatAmount, formatHtg, formatQuantity, lineTotalCents, plural } from '../lib/format'
@@ -7,21 +7,23 @@ import { discountValue } from '../settings/Discounts'
 import { useTillDiscounts } from '../settings/settings'
 import { withOptions } from '../tickets/tickets'
 import { Button, linkClass } from '../ui/Button'
-import { Filter } from '../ui/fields'
+import { Filter, fieldClass } from '../ui/fields'
 import { Stepper } from '../ui/Stepper'
 import { BuyerSheet } from './BuyerSheet'
 import { type Basket, EMPTY, lineKey, linePrice, totals } from './till'
 
-type PanelProps = { basket: Basket; blocked: boolean; onChange: (basket: Basket) => void; onPay: () => void }
+type PanelProps = { basket: Basket; blocked: boolean; onChange: (basket: Basket) => void; onPay: () => void; onAside: () => void }
 
-export function BasketPanel({ basket, blocked, onChange, onPay }: PanelProps) {
+export function BasketPanel({ basket, blocked, onChange, onPay, onAside }: PanelProps) {
   const [choosing, setChoosing] = useState(false)
   const discounts = useTillDiscounts().data?.discounts ?? []
   const { asksPin } = useRight('discount')
-  const { lines, discount, buyer } = basket
-  const { gross, off, added, total } = totals(basket)
+  const [noting, setNoting] = useState(false)
+  const { lines, buyer } = basket
+  const { gross, off, offs, added, total } = totals(basket)
   const setQuantity = (key: string, quantity: number) =>
     onChange({ ...basket, lines: lines.map((l) => (lineKey(l) === key ? { ...l, quantity } : l)).filter((l) => l.quantity > 0) })
+  const free = discounts.filter((d) => !basket.discounts.some((chosen) => chosen.id === d.id))
   const tooMuch = off > 0 && off >= gross
 
   if (!lines.length) {
@@ -101,14 +103,14 @@ export function BasketPanel({ basket, blocked, onChange, onPay }: PanelProps) {
             Ajouter le client
           </button>
         )}
-        {discounts.length > 0 && (
+        {free.length > 0 && basket.discounts.length < 5 && (
           <Filter
             label="Remise"
-            value={String(discount?.id ?? '')}
-            onChange={(id) => onChange({ ...basket, discount: discounts.find((d) => String(d.id) === id) ?? null })}
+            value=""
+            onChange={(id) => onChange({ ...basket, discounts: [...basket.discounts, ...discounts.filter((d) => String(d.id) === id)] })}
           >
-            <option value="">Sans remise</option>
-            {discounts.map((d) => (
+            <option value="">{basket.discounts.length ? 'Ajouter une autre remise' : 'Sans remise'}</option>
+            {free.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}, {discountValue(d)}
                 {d.restricted && asksPin && ' (avec un responsable)'}
@@ -116,14 +118,41 @@ export function BasketPanel({ basket, blocked, onChange, onPay }: PanelProps) {
             ))}
           </Filter>
         )}
+        {noting || basket.note ? (
+          <input
+            aria-label="Commentaire"
+            placeholder="Commentaire, sur le reçu aussi"
+            maxLength={200}
+            // biome-ignore lint/a11y/noAutofocus: the seller has just asked for it
+            autoFocus={noting}
+            value={basket.note}
+            onChange={(e) => onChange({ ...basket, note: e.target.value })}
+            className={fieldClass}
+          />
+        ) : (
+          <button type="button" onClick={() => setNoting(true)} className={`flex items-center gap-2 justify-self-start ${linkClass}`}>
+            <MessageSquareText className="size-5" aria-hidden="true" />
+            Ajouter un commentaire
+          </button>
+        )}
         {tooMuch && <p className="font-semibold text-danger">Cette remise dépasse le total.</p>}
         <dl className="tabular-nums">
-          {off > 0 && (
-            <div className="flex justify-between text-muted">
-              <dt>Remise</dt>
-              <dd>{formatAmount(-off)}</dd>
+          {offs.map((d) => (
+            <div key={d.id} className="flex items-center justify-between gap-2 text-muted">
+              <dt className="flex min-w-0 items-center gap-1">
+                {d.name}
+                <button
+                  type="button"
+                  aria-label={`Retirer la remise ${d.name}`}
+                  onClick={() => onChange({ ...basket, discounts: basket.discounts.filter((chosen) => chosen.id !== d.id) })}
+                  className="grid size-9 place-items-center rounded-[10px] hover:bg-bg"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+              </dt>
+              <dd>{formatAmount(-d.cents)}</dd>
             </div>
-          )}
+          ))}
           {added.map((tax) => (
             <div key={tax.id} className="flex justify-between gap-4 text-muted">
               <dt>
@@ -140,6 +169,7 @@ export function BasketPanel({ basket, blocked, onChange, onPay }: PanelProps) {
         <Button variant="main" disabled={blocked || tooMuch} onClick={onPay} className="py-4! text-lg">
           {blocked ? 'Ouvrez d’abord votre caisse' : 'Encaisser'}
         </Button>
+        <Button onClick={onAside}>{basket.open ? `Remettre « ${basket.open.name} » en attente` : 'Mettre en attente'}</Button>
       </div>
       {choosing && (
         <BuyerSheet

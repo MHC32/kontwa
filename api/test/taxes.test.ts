@@ -88,7 +88,7 @@ it('puts an added tax on top, counted on the goods and not on the other tax', as
 it('counts the tax after the discount', async () => {
   await tick([await addTax(ON_TOP)])
   const { body: half } = await call('post', '/discounts', { name: 'Moitié', kind: 'percent', value: 5_000 })
-  expect((await sell(1, { discountId: half.id })).body).toMatchObject({ totalCents: 5_775, taxes: [{ cents: 275 }] })
+  expect((await sell(1, { discountIds: [half.id] })).body).toMatchObject({ totalCents: 5_775, taxes: [{ cents: 275 }] })
 })
 
 it('applies only in the shops that collect it', async () => {

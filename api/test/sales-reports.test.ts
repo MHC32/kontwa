@@ -150,7 +150,7 @@ it('tells the discounts given, the taxes collected and the extras sold, refunds 
   const sale = await post('/tickets', {
     clientId: randomUUID(),
     items: [{ productId: OIL, quantity: 2, optionIds: [options[0].id] }],
-    discountId: discount.id,
+    discountIds: [discount.id],
     payments: [{ methodId: 1, tenderedCents: 200_000 }],
   })
   expect(sale.totalCents).toBe(99_000)

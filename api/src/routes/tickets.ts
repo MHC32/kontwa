@@ -7,6 +7,7 @@ import { type Component, lockWithParts, recipeCost, times } from '../components.
 import { customerNotFound, markEarned } from '../customers.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
+import { lineKey, lineQuantity, linesSchema } from '../lines.js'
 import { LINE_OPTIONS, readOptions } from '../modifiers.js'
 import { discountCents, lineTotalCents, type RoundingRule, refundLineCents, roundCash, spreadDiscount } from '../money.js'
 import { cardTokenSchema, chargeCard, moveBalance, readTap } from '../payments/store-card.js'
@@ -16,7 +17,8 @@ import { computeReport } from '../report.js'
 import { TILL_RIGHTS } from '../rights.js'
 import { returningShift, sellingShift } from '../shift.js'
 import { type LockedProduct, lockProducts, moveStock } from '../stock.js'
-import { type LineTax, lineTaxes, refundTaxes, sumTaxes, TICKET_TAXES, taxesOf, writeLineTaxes } from '../taxes.js'
+import { type LineTax, lineTaxes, refundTaxes, sumTaxes, TICKET_DISCOUNTS, TICKET_TAXES, taxesOf, writeLineTaxes } from '../taxes.js'
+import { takeOpenTicket } from './open-tickets.js'
 
 // Cash: the till sends what the customer handed over, the server works out what is due and the change.
 // Other methods: the till sends the amount charged on them.
@@ -38,39 +40,30 @@ const paymentInput = z.union([
   z.object({ methodId: z.number().int().positive(), points: z.number().int().positive().max(1_000_000) }).strict(),
 ])
 
-/** The same item with the same extras is one line; with other extras, another line. */
-const lineKey = (line: { productId: number; optionIds: number[] }) => `${line.productId}:${[...line.optionIds].sort((a, b) => a - b).join('+')}`
-
-// Kilograms to the gram for items sold by weight; whole units otherwise (checked per item).
-const lineQuantity = z
-  .number()
-  .positive()
-  .max(10_000)
-  .refine((q) => Math.abs(q * 1000 - Math.round(q * 1000)) < 1e-6, 'At most 3 decimals')
-
-const createBody = z.object({
-  clientId: z.uuid(), // created by the till, one per sale: resending it never sells twice
-  items: z
-    .array(
-      z.object({
-        productId: z.number().int().positive(),
-        quantity: lineQuantity,
-        unitPriceCents: z.number().int().positive().max(100_000_000).optional(), // only for items without a price
-        optionIds: z.array(z.number().int().positive()).max(50).default([]), // extras and choices, see modifiers.ts
-      }),
-    )
-    .min(1)
-    .refine((items) => new Set(items.map(lineKey)).size === items.length, 'Duplicate line'),
-  customerId: z.number().int().positive().optional(), // otherwise the owner of the store card that pays
-  discountId: z.number().int().positive().optional(), // ponytail: one discount per sale; a list if shops want to add them up
-  approverPin: pinSchema.optional(), // a manager's, for a reserved discount
-  payments: z
-    .array(paymentInput)
-    .min(1)
-    .max(5)
-    .refine((payments) => payments.filter((p) => 'cardToken' in p).length <= 1, 'One store card per ticket')
-    .refine((payments) => payments.filter((p) => 'points' in p).length <= 1, 'Points once per ticket'),
-})
+const createBody = z
+  .object({
+    clientId: z.uuid(), // created by the till, one per sale: resending it never sells twice
+    items: linesSchema,
+    customerId: z.number().int().positive().optional(), // otherwise the owner of the store card that pays
+    discountIds: z
+      .array(z.number().int().positive())
+      .max(5)
+      .refine((ids) => new Set(ids).size === ids.length, 'Duplicate discount')
+      .default([]),
+    note: z.string().trim().max(200).optional(),
+    openTicket: z.object({ id: z.number().int().positive(), version: z.number().int().positive() }).optional(), // put aside, now being paid
+    // Sold while the connection was cut, and sent later by whoever is at the till then.
+    offline: z.object({ soldAt: z.iso.datetime(), employeeId: z.number().int().positive(), totalCents: z.number().int().positive() }).optional(),
+    approverPin: pinSchema.optional(), // a manager's, for a reserved discount
+    payments: z
+      .array(paymentInput)
+      .min(1)
+      .max(5)
+      .refine((payments) => payments.filter((p) => 'cardToken' in p).length <= 1, 'One store card per ticket')
+      .refine((payments) => payments.filter((p) => 'points' in p).length <= 1, 'Points once per ticket'),
+  })
+  // A card, a phone or points need the server's word before the goods leave.
+  .refine((b) => !b.offline || b.payments.every((p) => 'tenderedCents' in p || ('amountCents' in p && !('cardToken' in p))), 'Not offline')
 
 const listQuery = z.object({
   before: z.coerce.number().int().positive().optional(),
@@ -99,7 +92,9 @@ type Ticket = {
   totalCents: number // what is paid, discount taken away
   roundingCents: number
   changeCents: number
-  discount: { id: number; name: string; cents: number } | null
+  discounts: Array<{ id: number; name: string; cents: number }>
+  note: string | null
+  recordedAt: Date | null // sold without a connection: when it arrived
   customer: { id: number; name: string } | null
   items: Array<{
     lineId: number
@@ -219,7 +214,7 @@ async function findByClientId(db: pg.Pool | pg.PoolClient, storeId: number, clie
     `SELECT t.id, t.kind, t.refund_of AS "refundOf", t.client_id AS "clientId", t.code, t.created_at AS "createdAt", t.total_cents AS "totalCents",
             t.rounding_cents AS "roundingCents", ${TICKET_TAXES} AS taxes, ${TICKET_POINTS} AS points,
             (SELECT coalesce(sum(change_cents), 0)::int FROM payments WHERE ticket_id = t.id) AS "changeCents",
-            CASE WHEN t.discount_id IS NOT NULL THEN json_build_object('id', t.discount_id, 'name', t.discount_name, 'cents', t.discount_cents) END AS discount,
+            ${TICKET_DISCOUNTS} AS discounts, t.note, t.recorded_at AS "recordedAt",
             (SELECT json_build_object('id', c.id, 'name', c.full_name, 'phone', c.phone) FROM customers c WHERE c.id = t.customer_id) AS customer,
             (SELECT json_agg(json_build_object('lineId', i.id, 'saleLineId', i.sale_line_id, 'productId', product_id, 'quantity', quantity, 'name', name, 'options', ${LINE_OPTIONS},
                                                'unitPriceCents', unit_price_cents, 'discountCents', discount_cents, 'lineTotalCents', line_total_cents, 'addedTaxCents', added_tax_cents,
@@ -247,6 +242,7 @@ const itemsKey = (items: Array<{ productId: number; quantity: number; optionIds:
     .join(',')
 // ponytail: an option erased between the sale and its resend has lost its id, so that resend is refused; the ticket is safe.
 const asSent = (items: Ticket['items']) => items.map((i) => ({ ...i, optionIds: i.options.map((o) => o.id ?? 0) }))
+const idsKey = (ids: number[]) => [...ids].sort((a, b) => a - b).join()
 const clientIdReused = () => new HttpError(422, 'client_id_reused', 'Cet identifiant a déjà servi pour une autre opération')
 
 // ponytail: a typed price is not compared, so a resent sale with another typed price returns the first ticket.
@@ -262,7 +258,7 @@ function assertSameSale(ticket: Ticket, body: SaleBody): Ticket {
       .join(',')
   if (
     (body.customerId !== undefined && body.customerId !== ticket.customer?.id) ||
-    (ticket.discount?.id ?? null) !== (body.discountId ?? null) ||
+    idsKey(ticket.discounts.map((d) => d.id)) !== idsKey(body.discountIds) ||
     itemsKey(asSent(ticket.items)) !== itemsKey(body.items) ||
     paid(ticket.payments) !== paid(body.payments)
   ) {
@@ -286,29 +282,46 @@ const PAID_IN_POINTS = `(SELECT coalesce(sum(amount_cents), 0) FROM payments WHE
 const isDuplicateSale = (error: unknown) => (error as { constraint?: string }).constraint === 'tickets_store_client_key'
 
 /** An item with a price sells at that price; an item without one sells at the price typed at the till. */
-function priceOf(product: LockedProduct, typedCents: number | undefined): number {
+function priceOf(product: LockedProduct, typedCents: number | undefined, offline: boolean): number {
   if (product.priceCents === null) {
     if (typedCents === undefined) throw new HttpError(422, 'price_required', `${product.name} : saisir le prix`)
     return typedCents
   }
+  // Without a connection the till only knew yesterday's price, and the customer has paid it. The ticket says it was sold offline.
+  if (offline && typedCents !== undefined) return typedCents
   // A seller cannot lower a price set by the shop.
   if (typedCents !== undefined) throw new HttpError(422, 'price_not_editable', `${product.name} a un prix fixe`)
   return product.priceCents
 }
 
-/** The discount chosen at the till, checked against who gives it. */
-async function findDiscount(db: pg.PoolClient, me: Auth, discountId: number, approved: boolean) {
+/** The discounts chosen at the till, checked against who gives them. One removed since still counts for a sale already made. */
+async function findDiscounts(db: pg.PoolClient, me: Auth, ids: number[], { approved, offline }: { approved: boolean; offline: boolean }) {
   const { rows } = await db.query<{ id: number; name: string; kind: 'percent' | 'amount'; value: number; restricted: boolean }>(
-    `SELECT id, name, kind, value, restricted FROM discounts d WHERE id = $1 AND business_id = $2 AND archived_at IS NULL
-       AND EXISTS (SELECT 1 FROM discount_stores WHERE discount_id = d.id AND store_id = $3)`,
-    [discountId, me.businessId, me.storeId],
+    `SELECT id, name, kind, value, restricted FROM discounts d WHERE id = ANY($1::int[]) AND business_id = $2 AND (archived_at IS NULL OR $4)
+       AND EXISTS (SELECT 1 FROM discount_stores WHERE discount_id = d.id AND store_id = $3) ORDER BY id`,
+    [ids, me.businessId, me.storeId, offline],
   )
-  const discount = rows[0]
-  if (!discount) throw new HttpError(404, 'discount_not_found', 'Cette remise n’existe plus')
-  if (discount.restricted && !approved && !me.rights.includes('discount')) {
+  if (rows.length !== ids.length) throw new HttpError(404, 'discount_not_found', 'Cette remise n’existe plus')
+  if (rows.some((d) => d.restricted) && !approved && !me.rights.includes('discount')) {
     throw new HttpError(403, me.deviceId ? 'approval_required' : 'discount_restricted', 'Seul un responsable peut donner cette remise')
   }
-  return discount
+  return rows
+}
+
+/** The code already printed on the customer's receipt: the till works it out the same way (back-office, till/offline.ts). */
+const offlineCode = (clientId: string) => `HC${clientId.replaceAll('-', '').slice(0, 10).toUpperCase()}`
+
+/** Whose sale it is: the person at the till, or the one who sold while the connection was cut. */
+async function sellerOf(me: Auth, offline: SaleBody['offline']): Promise<number> {
+  if (!offline || offline.employeeId === me.employeeId) return me.employeeId
+  // Switched off since or not, they made the sale.
+  const { rows } = await pool.query<{ id: number }>(
+    `SELECT id FROM employees e WHERE id = $1 AND business_id = $2
+       AND (role = 'owner' OR EXISTS (SELECT 1 FROM employee_stores WHERE employee_id = e.id AND store_id = $3))`,
+    [offline.employeeId, me.businessId, me.storeId],
+  )
+  if (!rows[0]) throw new HttpError(404, 'employee_not_found', 'Ce vendeur ne travaille pas dans ce magasin')
+  return rows[0].id
 }
 
 /** What one line takes off the shelves: the item itself, or its components. */
@@ -326,9 +339,9 @@ ticketsRouter.post('/approvals', async (req, res) => {
 
 ticketsRouter.post('/tickets', async (req, res) => {
   const me = authOf(res.locals)
-  const { employeeId, businessId, storeId } = me
+  const { businessId, storeId } = me
   const body = createBody.parse(req.body)
-  const { clientId, items } = body
+  const { clientId, items, offline } = body
 
   // Already recorded (the till resent it after losing the answer): same answer, nothing sold twice.
   const existing = await findByClientId(pool, storeId, clientId)
@@ -339,10 +352,12 @@ ticketsRouter.post('/tickets', async (req, res) => {
 
   const cardPayment = body.payments.find((p) => 'cardToken' in p)
   const tap = cardPayment ? await readTap(businessId, cardPayment.cardToken, cardPayment.pin) : null
-  const approver = body.discountId && body.approverPin ? await approverFor(me, 'discount', body.approverPin) : null
+  const employeeId = await sellerOf(me, offline)
+  const approver = body.discountIds.length && body.approverPin ? await approverFor(me, 'discount', body.approverPin) : null
 
   const [status, ticket] = await withTransaction(async (db) => {
-    const shiftId = await sellingShift(db, storeId, employeeId)
+    if (body.openTicket) await takeOpenTicket(db, storeId, body.openTicket, offline !== undefined)
+    const shiftId = await sellingShift(db, storeId, employeeId, offline !== undefined)
     // Locked: two sales at once read the right stock, so each warning is accurate.
     const { byId, recipes } = await lockWithParts(
       db,
@@ -357,11 +372,11 @@ ticketsRouter.post('/tickets', async (req, res) => {
     for (const [i, item] of items.entries()) {
       const product = byId.get(item.productId)
       if (!product) throw new HttpError(404, 'product_not_found', `Produit ${item.productId} introuvable`)
-      if (product.archived || !product.available) throw new HttpError(422, 'product_archived', `${product.name} n’est plus en vente`)
+      if (!offline && (product.archived || !product.available)) throw new HttpError(422, 'product_archived', `${product.name} n’est plus en vente`)
       if (product.soldBy === 'unit' && !Number.isInteger(item.quantity)) {
         throw new HttpError(422, 'quantity_not_whole', `${product.name} se vend à l’unité`)
       }
-      const unitPriceCents = priceOf(product, item.unitPriceCents) + options[i]!.reduce((sum, o) => sum + o.priceCents, 0)
+      const unitPriceCents = priceOf(product, item.unitPriceCents, offline !== undefined) + options[i]!.reduce((sum, o) => sum + o.priceCents, 0)
       const line = { unitPriceCents, discountCents: 0, lineTotalCents: lineTotalCents(unitPriceCents, item.quantity) }
       lines.push(line)
       grossCents += line.lineTotalCents // the sum of lines already rounded, so the receipt always adds up
@@ -377,8 +392,10 @@ ticketsRouter.post('/tickets', async (req, res) => {
       const known = await db.query('SELECT 1 FROM customers WHERE id = $1 AND business_id = $2', [body.customerId, businessId])
       if (!known.rowCount) throw customerNotFound()
     }
-    const discount = body.discountId ? await findDiscount(db, me, body.discountId, approver !== null) : null
-    const offCents = discount ? discountCents(grossCents, discount) : 0
+    const discounts = await findDiscounts(db, me, body.discountIds, { approved: approver !== null, offline: offline !== undefined })
+    // Each one on the full price, then added up: 10 % and 5 % take off 15 %, in any order.
+    const offs = discounts.map((d) => discountCents(grossCents, d))
+    const offCents = offs.reduce((sum, cents) => sum + cents, 0)
     if (offCents > 0 && offCents >= grossCents) throw new HttpError(422, 'discount_too_big', 'La remise dépasse le total de la vente')
     // Written on each line, so reports by item and partial refunds stay exact.
     spreadDiscount(
@@ -396,6 +413,10 @@ ticketsRouter.post('/tickets', async (req, res) => {
     const taxes = lines.map((line, i) => lineTaxes(line.lineTotalCents, taxed.get(items[i]!.productId)))
     const addedTaxCents = sumTaxes(taxes.flat(), false)
     const totalCents = grossCents - offCents + addedTaxCents
+    // An extra, a discount or a tax changed meanwhile: nothing is written that differs from the receipt in the customer's hand.
+    if (offline && offline.totalCents !== totalCents) {
+      throw new HttpError(409, 'offline_total_changed', 'Un supplément, une remise ou une taxe a changé depuis cette vente : refaites-la à la main')
+    }
     // Mobile money even when switched off: it only counts with an accepted payment, so the customer has already paid.
     const { rows: methodRows } = await db.query<Method>(
       `SELECT id, name, kind, rounding_step_cents, rounding_rule FROM payment_methods WHERE store_id = $1 AND (active OR kind = 'mobile')`,
@@ -425,26 +446,34 @@ ticketsRouter.post('/tickets', async (req, res) => {
     const earnedPoints = customerId === null ? 0 : pointsFor(totalCents - addedTaxCents - spentPoints * POINT_CENTS, program[0]!.rate)
 
     const { rows } = await db.query<{ id: number }>(
-      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, shift_id, discount_id, discount_name, discount_cents, customer_id, added_tax_cents, approved_by, points_earned)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
+      `INSERT INTO tickets (client_id, code, store_id, employee_id, total_cents, rounding_cents, shift_id, discount_cents, customer_id, added_tax_cents, approved_by, points_earned, note, created_at, recorded_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, least(coalesce($14::timestamptz, now()), now()), CASE WHEN $14::timestamptz IS NOT NULL THEN now() END) RETURNING id`,
       [
         clientId,
-        newCode(),
+        offline ? offlineCode(clientId) : newCode(),
         storeId,
         employeeId,
         totalCents,
         roundingCents,
         shiftId,
-        discount?.id ?? null,
-        discount?.name ?? null,
         offCents,
         customerId,
         addedTaxCents,
-        discount?.restricted ? (approver?.id ?? null) : null,
+        discounts.some((d) => d.restricted) ? (approver?.id ?? null) : null,
         earnedPoints,
+        body.note || null,
+        offline?.soldAt ?? null,
       ],
     )
     const created = rows[0]!
+    for (const [i, d] of discounts.entries()) {
+      await db.query('INSERT INTO ticket_discounts (ticket_id, discount_id, name, cents) VALUES ($1, $2, $3, $4)', [
+        created.id,
+        d.id,
+        d.name,
+        offs[i],
+      ])
+    }
     if (customerId !== null) {
       const move = { customerId, storeId, employeeId, ticketId: created.id }
       await movePoints(db, { ...move, kind: 'spent', points: -spentPoints })

@@ -17,12 +17,27 @@ import { ChoicesDialog } from './ChoicesDialog'
 import { Drawer } from './Drawer'
 import type { Seller, TillStore } from './device'
 import { ItemDialog } from './ItemDialog'
+import { OpenTickets, OpenTicketsButton, PutAside } from './OpenTickets'
 import { PaySheet } from './PaySheet'
 import { SaleDone } from './SaleDone'
 import { canScan, Scanner } from './Scanner'
 import { TillTickets } from './TillTickets'
-import { type Basket, EMPTY, findByCode, lineKey, type Product, type Sale, tiles, totals, useCategories, useProducts, withItem } from './till'
+import {
+  type Basket,
+  EMPTY,
+  findByCode,
+  lineKey,
+  type Product,
+  type Sale,
+  tiles,
+  totals,
+  useCategories,
+  useOfflineCopies,
+  useProducts,
+  withItem,
+} from './till'
 import { VersionSheet } from './VersionSheet'
+import { WaitingSales } from './WaitingSales'
 
 type SellProps = { store: TillStore; seller: Seller; basket: Basket; onBasket: (basket: Basket) => void; onLock: () => void }
 type Open =
@@ -31,6 +46,8 @@ type Open =
   | 'drawer'
   | 'tickets'
   | 'scan'
+  | 'aside'
+  | 'open'
   | { ask: Product }
   | { choices: Product; quantity: number; price: number }
   | { family: Product }
@@ -48,6 +65,7 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
   const products = useProducts(search, category ? Number(category) : null)
   const categories = useCategories()
   const shift = useMyShift()
+  useOfflineCopies()
   useModifiers() // ready before the first item that asks something
   // These two outlive the payment window: closing it and paying again is still the same sale.
   const sale = useSendOnce()
@@ -98,7 +116,7 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
     return color ? `color-mix(in oklab, ${color}, white 60%)` : null
   }
 
-  const panel = <BasketPanel basket={basket} onChange={change} onPay={() => setOpen('pay')} blocked={!!mustOpen} />
+  const panel = <BasketPanel basket={basket} onChange={change} onPay={() => setOpen('pay')} onAside={() => setOpen('aside')} blocked={!!mustOpen} />
   return (
     <div className="flex min-h-dvh flex-col md:h-dvh">
       <header className="flex items-center gap-3 bg-wall px-4 py-3 text-on-wall">
@@ -129,6 +147,8 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
               </Button>
             </div>
           )}
+          <WaitingSales storeId={store.id} />
+          <OpenTicketsButton onClick={() => setOpen('open')} />
           {/* Always at hand, however far the seller has scrolled */}
           <div className="sticky top-0 z-10 -mx-4 bg-bg px-4 py-3 md:-mx-6 md:px-6">
             <div className="flex gap-3">
@@ -212,16 +232,39 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
           basket={basket}
           saleId={sale.idFor({
             lines: basket.lines.map((l) => [lineKey(l), l.quantity, l.unitPriceCents]),
-            d: basket.discount?.id,
+            d: basket.discounts.map((d) => d.id),
             c: basket.buyer?.id,
+            o: basket.open?.id,
           })}
           mobile={mobile}
+          seller={seller}
+          storeId={store.id}
           onClose={() => setOpen(null)}
           onSold={(done) => {
             sale.renew()
             mobile.renew()
             change(EMPTY)
             setOpen({ done })
+          }}
+        />
+      )}
+      {open === 'aside' && (
+        <PutAside
+          basket={basket}
+          onClose={() => setOpen(null)}
+          onDone={() => {
+            change(EMPTY)
+            setOpen(null)
+          }}
+        />
+      )}
+      {open === 'open' && (
+        <OpenTickets
+          busy={count > 0}
+          onClose={() => setOpen(null)}
+          onOpen={(next) => {
+            change(next)
+            setOpen(wide ? null : 'basket')
           }}
         />
       )}

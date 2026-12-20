@@ -85,7 +85,7 @@ export async function storeIds(me: Auth, store: Query['store']): Promise<number[
 // A refund takes away from the person who made the sale, on the day it is paid back: the same rule as the commission.
 const TICKETS = `
   SELECT t.id, t.kind, t.store_id, t.customer_id, CASE WHEN t.kind = 'sale' THEN 1 ELSE -1 END AS sign, coalesce(s.employee_id, t.employee_id) AS employee_id,
-         coalesce(s.discount_name, t.discount_name) AS discount_name,
+         coalesce(s.id, t.id) AS sale_id,
          to_char(t.created_at AT TIME ZONE $4, 'YYYY-MM-DD') AS day, to_char(t.created_at AT TIME ZONE $4, 'HH24') AS hour
   FROM tickets t LEFT JOIN tickets s ON s.id = t.refund_of
   WHERE t.store_id = ANY($1::int[]) AND t.status = 'completed'
@@ -125,9 +125,11 @@ type SideRow = { key: string; name: string; saleCount: number; netCents: number;
 
 // A refund takes back its share of the discount, of the tax and of the extras, so it counts against each of them too.
 const SIDES: Record<Exclude<Side, 'payment'>, string> = {
-  discount: `SELECT discount_name AS key, discount_name AS name, (count(DISTINCT id) FILTER (WHERE kind = 'sale'))::int AS "saleCount",
-                    sum(sign * discount_cents)::float AS "netCents"
-             FROM l WHERE discount_cents > 0 GROUP BY discount_name ORDER BY "netCents" DESC, name`,
+  // Several on one sale: each takes its share of what a line lost, by its part of the whole.
+  discount: `SELECT d.name AS key, d.name, (count(DISTINCT l.id) FILTER (WHERE l.kind = 'sale'))::int AS "saleCount",
+                    round(sum(l.sign * l.discount_cents * d.cents::numeric / d.whole))::float AS "netCents"
+             FROM l JOIN (SELECT *, sum(cents) OVER (PARTITION BY ticket_id) AS whole FROM ticket_discounts) d ON d.ticket_id = l.sale_id AND d.whole > 0
+             WHERE l.discount_cents > 0 GROUP BY d.name ORDER BY "netCents" DESC, name`,
   // By rate too: the same name at 10 % then 12 % is declared on two lines. baseCents: the sales it was counted on, without any tax.
   tax: `SELECT x.name || ':' || x.rate AS key, x.name || ' ' || replace(trim_scale(x.rate / 100.0)::text, '.', ',') || ' %' AS name,
                (count(DISTINCT l.id) FILTER (WHERE l.kind = 'sale'))::int AS "saleCount", sum(l.sign * x.cents)::float AS "netCents",

@@ -8,7 +8,8 @@ export type PaperTicket = {
   createdAt: string
   totalCents: number
   roundingCents: number
-  discount: { name: string; cents: number } | null
+  discounts: Array<{ name: string; cents: number }>
+  note: string | null
   customer: { id: number; name: string; phone?: string | null } | null
   taxes: TicketTax[]
   items: Array<{
@@ -77,20 +78,21 @@ export function readPaper(t: PaperTicket, { texts, servedBy, refundOf, cardLeftC
       { label: day(t.createdAt, texts.language), value: formatTime(t.createdAt) },
       { label: w.servedBy, value: servedBy },
       ...(t.customer ? [{ label: w.customer, value: t.customer.name }] : []),
+      ...(t.note ? [{ label: w.note, value: t.note }] : []),
     ],
     refundOf: refundOf ? `${w.ofSale} ${refundOf}` : null,
     refundTitle: w.refund,
     items: t.items.map((i) => ({
       lineId: i.lineId,
       label: i.soldBy === 'weight' ? i.name : `${formatQuantity(i.quantity)} × ${i.name}`,
-      value: formatAmount(i.lineTotalCents + (t.discount ? i.discountCents : 0)),
+      value: formatAmount(i.lineTotalCents + i.discountCents),
       notes: [
         i.options.map((o) => o.name).join(', '),
         i.soldBy === 'weight' ? `${formatQuantity(i.quantity)} kg × ${formatAmount(i.unitPriceCents)}` : '',
       ].filter(Boolean),
     })),
     changes: [
-      ...(t.discount ? [{ label: t.discount.name, value: formatAmount(-t.discount.cents) }] : []),
+      ...t.discounts.map((d) => ({ label: d.name, value: formatAmount(-d.cents) })),
       ...t.taxes.filter((x) => !x.included).map((x) => ({ label: taxLabel(x, texts.language), value: formatAmount(x.cents) })),
     ],
     total: { label: refundOf ? w.givenBack : w.total, value: formatAmount(t.totalCents) },

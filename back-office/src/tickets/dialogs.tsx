@@ -113,7 +113,7 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
       onClose={onClose}
     >
       <div className="mt-2 flex items-center justify-between gap-3">
-        <p className="text-muted">Ce que le client rapporte.{ticket.discount && ' La remise est déjà déduite.'}</p>
+        <p className="text-muted">Ce que le client rapporte.{ticket.discounts.length > 0 && ' La remise est déjà déduite.'}</p>
         <button
           type="button"
           onClick={() => setQuantities(Object.fromEntries(lines.map((l) => [l.lineId, String(l.refundable)])))}

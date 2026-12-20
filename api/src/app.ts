@@ -16,6 +16,7 @@ import { employeesRouter } from './routes/employees.js'
 import { familiesRouter } from './routes/families.js'
 import { imagesRouter, publicImagesRouter } from './routes/images.js'
 import { modifiersRouter } from './routes/modifiers.js'
+import { openTicketsRouter } from './routes/open-tickets.js'
 import { purchasesRouter } from './routes/purchases.js'
 import { reportsRouter } from './routes/reports.js'
 import { salesReportsRouter } from './routes/sales-reports.js'
@@ -62,6 +63,7 @@ export function createApp() {
     shiftsRouter,
     timecardsRouter,
     discountsRouter,
+    openTicketsRouter,
     ticketsRouter,
     storeTicketsRouter,
     storeCardsRouter,

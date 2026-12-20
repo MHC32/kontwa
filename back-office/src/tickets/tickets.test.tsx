@@ -28,7 +28,9 @@ const ROW: TicketRow = {
 const TICKET: Ticket = {
   ...ROW,
   roundingCents: 0,
-  discount: null,
+  discounts: [],
+  note: null,
+  recordedAt: null,
   customer: null,
   taxes: [],
   cancelledAt: null,

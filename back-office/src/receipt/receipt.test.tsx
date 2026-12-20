@@ -10,7 +10,8 @@ const SALE: PaperTicket = {
   createdAt: '2026-12-20T15:30:00Z',
   totalCents: 23_000,
   roundingCents: 0,
-  discount: null,
+  discounts: [],
+  note: null,
   customer: { id: 1, name: 'Nadia', phone: '+50937001234' },
   taxes: [
     { name: 'TCA', rate: 1000, included: true, cents: 2_000 },

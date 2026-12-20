@@ -7,7 +7,7 @@ import { HttpError } from '../http.js'
 import { LINE_OPTIONS } from '../modifiers.js'
 import { periodDays, TIMEZONE } from '../period.js'
 import { TICKET_POINTS } from '../points.js'
-import { TICKET_TAXES } from '../taxes.js'
+import { TICKET_DISCOUNTS, TICKET_TAXES } from '../taxes.js'
 
 // The back-office view of tickets: the whole store. The till's own list stays in tickets.ts.
 export const storeTicketsRouter = Router()
@@ -118,7 +118,7 @@ storeTicketsRouter.get('/tickets/:id', async (req, res) => {
   const { rows } = await pool.query<{ employeeId: number }>(
     `SELECT t.id, t.code, t.kind, t.status, t.created_at AS "createdAt", t.total_cents AS "totalCents", t.rounding_cents AS "roundingCents",
             ${TICKET_TAXES} AS taxes, ${TICKET_POINTS} AS points,
-            CASE WHEN t.discount_cents > 0 THEN json_build_object('name', t.discount_name, 'cents', t.discount_cents) END AS discount,
+            ${TICKET_DISCOUNTS} AS discounts, t.note, t.recorded_at AS "recordedAt",
             (SELECT json_build_object('id', cu.id, 'name', cu.full_name, 'phone', cu.phone) FROM customers cu WHERE cu.id = t.customer_id) AS customer,
             t.employee_id AS "employeeId", e.full_name AS "employeeName", ${REFUNDED} AS "refundedCents", ap.full_name AS "approvedByName",
             t.cancelled_at AS "cancelledAt", t.cancel_reason AS "cancelReason", c.full_name AS "cancelledByName", cap.full_name AS "cancelApprovedByName",

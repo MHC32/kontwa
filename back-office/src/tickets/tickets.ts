@@ -46,7 +46,9 @@ export type TicketItem = {
 
 export type Ticket = Omit<TicketRow, 'methods' | 'items' | 'day'> & {
   roundingCents: number
-  discount: { name: string; cents: number } | null
+  discounts: Array<{ name: string; cents: number }>
+  note: string | null
+  recordedAt: string | null // sold without a connection: when it reached the API
   customer: { id: number; name: string; phone: string | null } | null
   taxes: TicketTax[]
   points: { earned: number; balance: number } | null

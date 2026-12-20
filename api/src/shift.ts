@@ -5,12 +5,13 @@ import { HttpError } from './http.js'
 // Closing takes it FOR UPDATE: it waits for the sales being written, and none can slip in afterwards.
 
 /** The drawer of the person selling. Shops that ask for a shift refuse the sale without one. */
-export async function sellingShift(db: pg.PoolClient, storeId: number, employeeId: number): Promise<number | null> {
+export async function sellingShift(db: pg.PoolClient, storeId: number, employeeId: number, offline = false): Promise<number | null> {
   const { rows } = await db.query<{ id: number }>('SELECT id FROM shifts WHERE store_id = $1 AND employee_id = $2 AND closed_at IS NULL FOR SHARE', [
     storeId,
     employeeId,
   ])
   if (rows[0]) return rows[0].id
+  if (offline) return null // the drawer was closed before the sale could be sent
   const store = await db.query<{ shift_required: boolean }>('SELECT shift_required FROM stores WHERE id = $1', [storeId])
   if (store.rows[0]?.shift_required) throw new HttpError(409, 'shift_required', 'Ouvrez votre caisse avant de vendre')
   return null

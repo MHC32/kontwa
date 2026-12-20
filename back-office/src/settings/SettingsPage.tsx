@@ -239,7 +239,8 @@ function Preview({ name, logo, texts, tax, cash }: PreviewProps) {
       createdAt: '2026-01-15T15:30:00Z',
       totalCents,
       roundingCents: due - totalCents,
-      discount: null,
+      discounts: [],
+      note: null,
       customer: null,
       taxes: tax ? [{ ...tax, cents }] : [],
       items: [
