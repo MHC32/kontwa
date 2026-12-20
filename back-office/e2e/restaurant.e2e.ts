@@ -34,7 +34,7 @@ test('a table orders, the kitchen cooks, and friends pay apart', async ({ page, 
   await expect(slip).toContainText('Sans piment')
   await expect(slip).not.toContainText('Citronnade')
   await check(page, 'resto-kitchen', project.name)
-  await slip.getByRole('checkbox').check()
+  await slip.getByRole('checkbox').click() // not check(): it looks before React has drawn the tick
   await expect(slip.getByRole('checkbox')).toBeChecked()
   await slip.getByRole('button', { name: 'Terminé' }).click()
   await expect(slip).toBeHidden()
