@@ -1,12 +1,15 @@
 import { readFile } from 'node:fs/promises'
 import bcrypt from 'bcryptjs'
+import { setComponents } from '../components.js'
 import { markEarned } from '../customers.js'
+import { setModifiers } from '../modifiers.js'
 import { TIMEZONE } from '../period.js'
 import { pinHmac } from '../pin.js'
+import { addItems } from '../routes/catalog.js'
 import { setImage } from '../routes/images.js'
 import { SHIFT_CASH, SHIFT_EXPECTED } from '../shift.js'
 import { addDemoHistory } from './demo-history.js'
-import { pool } from './pool.js'
+import { pool, withTransaction } from './pool.js'
 
 export const DEMO_EMAIL = 'demo@kontwa.app'
 export const DEMO_PHONE = '+50900000000'
@@ -169,6 +172,68 @@ export async function addSecondStore(): Promise<void> {
   )
 }
 
+/** What the base items do not show: versions, an item made of others, and extras. After the second shop, so both sell them, and after the history, which knows nothing of them. */
+export async function addDemoCatalog(): Promise<void> {
+  await withTransaction(async (db) => {
+    const { rows } = await db.query<{ id: number; store_id: number; business_id: number }>(
+      `SELECT id, store_id, business_id FROM employees WHERE role = 'owner' AND business_id = 1`,
+    )
+    const me = { employeeId: rows[0]!.id, storeId: rows[0]!.store_id, businessId: rows[0]!.business_id, role: 'owner' as const }
+    const idOf = async (table: 'categories' | 'products', name: string) =>
+      (await db.query<{ id: number }>(`SELECT id FROM ${table} WHERE business_id = 1 AND name = $1`, [name])).rows[0]!.id
+    const base = { soldBy: 'unit' as const, sku: null, barcode: null, lowStockAt: null }
+
+    const { rows: family } = await db.query<{ id: number }>(
+      `INSERT INTO product_families (business_id, name, options) VALUES (1, 'T-shirt Solèy', '{Taille,Couleur}') RETURNING id`,
+    )
+    await addItems(
+      db,
+      me,
+      ['S', 'M', 'L'].flatMap((size) =>
+        ['Blanc', 'Bleu'].map((color) => ({
+          ...base,
+          name: `T-shirt Solèy (${size}, ${color})`,
+          categoryId: null,
+          priceCents: size === 'L' ? 65_000 : 60_000,
+          costCents: 35_000,
+          trackStock: true,
+          stock: 8,
+          color: '#93bdf0',
+          optionValues: [size, color],
+        })),
+      ),
+      family[0]!.id,
+    )
+
+    const composite = { ...base, categoryId: await idOf('categories', 'Épicerie'), costCents: null, trackStock: false, stock: 0 }
+    const [basket] = await addItems(db, me, [
+      { ...composite, name: 'Panier de la semaine', priceCents: 160_000, description: 'Riz, huile et sel, moins cher ensemble', color: '#9fcf8a' },
+    ])
+    await setComponents(db, 1, basket!, [
+      { productId: await idOf('products', 'Riz 5 lb'), quantity: 1 },
+      { productId: await idOf('products', 'Huile 1 L'), quantity: 1 },
+    ])
+
+    const { rows: groups } = await db.query<{ id: number }>(
+      `INSERT INTO modifier_groups (business_id, name, required, multiple) VALUES (1, 'Suppléments', false, true), (1, 'Pain', true, false) RETURNING id`,
+    )
+    await db.query(
+      `INSERT INTO modifier_options (group_id, name, price_cents, position) VALUES
+         ($1, 'Fromage', 10000, 0), ($1, 'Avocat', 7500, 1), ($1, 'Piment', 0, 2), ($2, 'Rond', 0, 0), ($2, 'Long', 2500, 1)`,
+      [groups[0]!.id, groups[1]!.id],
+    )
+    const [sandwich] = await addItems(db, me, [
+      { ...composite, name: 'Sandwich', categoryId: null, priceCents: 35_000, costCents: 18_000, color: '#f8b347' },
+    ])
+    await setModifiers(
+      db,
+      1,
+      sandwich!,
+      groups.map((g) => g.id),
+    )
+  })
+}
+
 /** Two suppliers, an order on its way and one being written. No delivery: the stock stays as seeded. */
 export async function addDemoPurchases(): Promise<void> {
   await pool.query(
@@ -246,6 +311,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const tickets = await addDemoHistory()
   await addDemoShifts()
   await addDemoCustomers()
+  await addDemoCatalog()
   console.log(`Seeded with ${tickets} fictional tickets over 30 days. Owner: ${DEMO_OWNER_EMAIL}, seller: ${DEMO_EMAIL}, password ${DEMO_PASSWORD}`)
   await pool.end()
 }

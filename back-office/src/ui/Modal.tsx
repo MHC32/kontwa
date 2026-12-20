@@ -38,7 +38,7 @@ export function Modal({ title, confirm, danger, ready, pending, error, onSubmit,
         </h2>
         {children}
         {error && <Alert className="mt-4">{error.message}</Alert>}
-        <div className="mt-6 flex justify-end gap-3">
+        <div className="mt-6 flex flex-wrap justify-end gap-3">
           <Button onClick={onClose} disabled={pending} variant="line">
             Retour
           </Button>

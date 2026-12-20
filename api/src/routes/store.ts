@@ -41,7 +41,7 @@ storeRouter.get('/products', async (req, res) => {
   // A scanned barcode or a typed SKU matches exactly; a name matches in part. Archived items are out of sale.
   const { rows } = await pool.query(
     `SELECT p.id, p.name, p.category_id AS "categoryId", p.sku, p.barcode, p.sold_by AS "soldBy", coalesce(sp.price_cents, p.price_cents) AS "priceCents",
-            sp.stock::float AS stock, p.track_stock AS "trackStock", p.photo_id AS "photoId",
+            sp.stock::float AS stock, p.track_stock AS "trackStock", p.photo_id AS "photoId", p.description, p.color,
             p.family_id AS "familyId", f.name AS "familyName", p.option_values AS "optionValues", ${MODIFIER_IDS} AS "modifierIds"
      FROM products p JOIN store_products sp ON sp.product_id = p.id LEFT JOIN product_families f ON f.id = p.family_id
      WHERE sp.store_id = $1 AND sp.available AND p.archived_at IS NULL

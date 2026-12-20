@@ -5,7 +5,7 @@ import { linkClass } from '../ui/Button'
 import { Field, fieldClass } from '../ui/fields'
 import { Modal } from '../ui/Modal'
 import { Stepper } from '../ui/Stepper'
-import { type Ticket, useCancelTicket, usePaymentMethods, useRefundTicket } from './tickets'
+import { type Ticket, useCancelTicket, usePaymentMethods, useRefundTicket, withOptions } from './tickets'
 
 type DialogProps = { ticket: Ticket; onClose: () => void }
 
@@ -65,7 +65,7 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
   const methods = usePaymentMethods().data?.paymentMethods.filter((m) => m.kind !== 'mobile' && m.kind !== 'store_card') ?? []
   const method = methods.find((m) => m.id === methodId) ?? methods.find((m) => m.kind === 'cash') ?? methods[0]
 
-  const chosen = lines.map((line) => ({ line, quantity: Number(quantities[line.productId] || 0) }))
+  const chosen = lines.map((line) => ({ line, quantity: Number(quantities[line.lineId] || 0) }))
   const valid = chosen.every(
     ({ line, quantity }) => quantity >= 0 && quantity <= line.refundable && (line.soldBy === 'weight' || Number.isInteger(quantity)),
   )
@@ -85,7 +85,7 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
       onSubmit={() =>
         method &&
         refund.mutate(
-          { clientId, methodId: method.id, items: items.map(({ line, quantity }) => ({ productId: line.productId, quantity })) },
+          { clientId, methodId: method.id, items: items.map(({ line, quantity }) => ({ productId: line.productId, lineId: line.lineId, quantity })) },
           {
             onSuccess: (done) => {
               toast('Remboursement enregistré')
@@ -101,7 +101,7 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
         <p className="text-muted">Ce que le client rapporte.{ticket.discount && ' La remise est déjà déduite.'}</p>
         <button
           type="button"
-          onClick={() => setQuantities(Object.fromEntries(lines.map((l) => [l.productId, String(l.refundable)])))}
+          onClick={() => setQuantities(Object.fromEntries(lines.map((l) => [l.lineId, String(l.refundable)])))}
           className={`${linkClass} shrink-0`}
         >
           Tout rembourser
@@ -109,20 +109,20 @@ export function RefundDialog({ ticket, onClose, onRefunded }: DialogProps & { on
       </div>
       <ul className="mt-3 mb-5">
         {lines.map((line) => (
-          <li key={line.productId} className="flex items-center justify-between gap-4 border-border border-b py-2.5">
+          <li key={line.lineId} className="flex items-center justify-between gap-4 border-border border-b py-2.5">
             <span className="min-w-0">
-              {line.name}
+              {withOptions(line)}
               <span className="block text-muted">
                 {formatHtg(line.unitPriceCents)}, au plus {formatQuantity(line.refundable)}
                 {line.soldBy === 'weight' && ' kg'}
               </span>
             </span>
             <Stepper
-              name={line.name}
-              value={quantities[line.productId] ?? ''}
+              name={withOptions(line)}
+              value={quantities[line.lineId] ?? ''}
               max={line.refundable}
               step={line.soldBy === 'weight' ? 0.001 : 1}
-              onChange={(quantity) => setQuantities({ ...quantities, [line.productId]: quantity })}
+              onChange={(quantity) => setQuantities({ ...quantities, [line.lineId]: quantity })}
             />
           </li>
         ))}

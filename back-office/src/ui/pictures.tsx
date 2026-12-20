@@ -7,14 +7,18 @@ const PHOTO_SIZES = {
   big: 'size-26 rounded-[14px] [&>svg]:size-10', // the item's own form
 }
 
-type ProductPhotoProps = { src: string | null; size: keyof typeof PHOTO_SIZES; className?: string }
+type ProductPhotoProps = { src: string | null; size: keyof typeof PHOTO_SIZES; color?: string | null | undefined; className?: string }
 
 /** A product's photo, or a box that keeps its place. The name is always written next to it, so the picture is decorative. */
-export function ProductPhoto({ src, size, className = 'bg-tint text-on-tint' }: ProductPhotoProps) {
+export function ProductPhoto({ src, size, color, className = 'bg-tint text-on-tint' }: ProductPhotoProps) {
   const shape = `shrink-0 ${PHOTO_SIZES[size]}`
   if (src) return <img src={src} alt="" loading="lazy" className={`bg-bg object-cover ${shape}`} />
   return (
-    <span aria-hidden="true" className={`grid place-items-center [&>svg]:opacity-75 ${shape} ${className}`}>
+    <span
+      aria-hidden="true"
+      style={color ? { backgroundColor: color, color: `color-mix(in oklab, ${color}, black 45%)` } : undefined}
+      className={`grid place-items-center [&>svg]:opacity-75 ${shape} ${className}`}
+    >
       <Package strokeWidth={1.5} />
     </span>
   )

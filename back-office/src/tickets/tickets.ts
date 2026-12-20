@@ -29,10 +29,12 @@ export type TicketList = {
 }
 
 export type TicketItem = {
+  lineId: number // the same item twice on a ticket, with other extras, is two lines
+  options: Array<{ name: string; priceCents: number }>
   productId: number
   name: string
   quantity: number
-  unitPriceCents: number
+  unitPriceCents: number // extras included
   lineTotalCents: number // what was paid, its share of the discount taken away
   discountCents: number
   refundedCents: number
@@ -63,6 +65,10 @@ export function itemsSummary(items: TicketRow['items']) {
   const names = items.map((i) => (i.quantity === 1 ? i.name : `${formatQuantity(i.quantity)} ${i.name}`))
   return names.length > 3 ? `${names.slice(0, 2).join(', ')} et ${names.length - 2} autres` : names.join(', ')
 }
+
+/** "Griot (Fromage, Bien cuit)". */
+export const withOptions = ({ name, options }: Pick<TicketItem, 'name' | 'options'>) =>
+  options.length ? `${name} (${options.map((o) => o.name).join(', ')})` : name
 
 /** `filters` is a ready query string, e.g. "from=…&to=…&type=refund". */
 export const useTickets = (filters: string) =>
@@ -95,4 +101,7 @@ function useTicketAction<T, R = unknown>(id: number, action: 'cancel' | 'refund'
 export const useCancelTicket = (id: number) => useTicketAction<{ reason: string }>(id, 'cancel')
 
 export const useRefundTicket = (id: number) =>
-  useTicketAction<{ clientId: string; methodId: number; items: Array<{ productId: number; quantity: number }> }, { id: number }>(id, 'refund')
+  useTicketAction<{ clientId: string; methodId: number; items: Array<{ productId: number; lineId: number; quantity: number }> }, { id: number }>(
+    id,
+    'refund',
+  )

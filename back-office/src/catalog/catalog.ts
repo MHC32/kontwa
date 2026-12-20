@@ -13,6 +13,9 @@ export type ItemFields = {
   barcode: string | null
   trackStock: boolean
   lowStockAt: number | null
+  description: string | null
+  color: string | null // of its tile when it has no photo
+  modifierIds: number[]
 }
 
 export type ItemRow = ItemFields & {
@@ -28,13 +31,16 @@ export type ItemRow = ItemFields & {
   familyId: number | null
   familyName: string | null
   optionValues: string[] | null
+  composite: boolean // made of other items: its stock and its cost are theirs
 }
+/** What goes in one of a composite item. */
+export type Component = { quantity: number; item: Pick<ItemRow, 'id' | 'name' | 'photoId' | 'soldBy' | 'trackStock' | 'costCents' | 'stock'> }
 
 export type ListedItem = ItemRow & { soldThisWeek: number; categoryCount: number } // the whole shelf, even when a page cuts it
 /** What one shop changes to the item; a null price is the common one. */
 export type ItemInStore = { storeId: number; name: string; stock: number; lowStockAt: number | null; priceCents: number | null; available: boolean }
 /** `priceCents` is what the open shop charges, `basePriceCents` what every shop charges unless it has its own. */
-export type Item = ItemRow & { sold: boolean; basePriceCents: number | null; stores: ItemInStore[] }
+export type Item = ItemRow & { sold: boolean; basePriceCents: number | null; components: Component[]; stores: ItemInStore[] }
 export type ItemList = { products: ListedItem[]; total: number; counts: { selling: number; low: number; archived: number } }
 export type Category = { id: number; name: string; color: string | null; itemCount: number } // itemCount: archived ones left out
 
@@ -58,14 +64,15 @@ export function useCatalogChange<T, R>(call: (input: T) => Promise<R>) {
     // Also after an error: if only the answer was lost, the screen shows what was really saved.
     onSettled: () =>
       Promise.all(
-        ['items', 'item', 'family', 'categories', 'summary', 'stores', 'stock', 'orders', 'suppliers'].map((key) =>
+        ['items', 'item', 'family', 'modifiers', 'categories', 'summary', 'stores', 'stock', 'orders', 'suppliers'].map((key) =>
           queryClient.invalidateQueries({ queryKey: [key] }),
         ),
       ),
   })
 }
 
-type ItemToSave = { fields: ItemFields; stock: number; photo: ImageChange }
+type ItemBody = ItemFields & { components: Array<{ productId: number; quantity: number }> }
+type ItemToSave = { fields: ItemBody; stock: number; photo: ImageChange }
 
 /** The item first, then its photo. If only the photo fails, saving again updates the new item instead of creating a second one. */
 export function useSaveItem(id: number | undefined) {

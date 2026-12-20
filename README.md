@@ -4,7 +4,7 @@ Point of sale for small shops in Haiti: a till app, a back-office for the owner,
 Kontwa is a **portfolio project built to product standards**: every rule that touches money or stock is enforced by the
 database or by a test, not by hope.
 
-> Status: the **API is complete** (317 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts, versions by size or colour), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, shops, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost), the **customers** (purchases, cards to give, the rule that earns one), the **reports** (by item, category, seller, customer, payment, day, hour or shop, with profit and CSV), the **cash drawers** (float, count, what is missing), **discounts** and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The **till app** sells on a phone: PIN, scan, weighed items, basket, discount, customer, cash with change, MonCash, store card, receipt and drawer.
+> Status: the **API is complete** (337 tests). The **back-office** has its login, five colour palettes (each light and dark), the **sales dashboard**, the **tickets** (filters, receipts, CSV export, cancel, refund), the **items and categories** (photos, prices, costs, stock, alerts, versions by size or colour, items made of other items, extras and choices, spreadsheet import and export, price labels with barcodes), the **store cards** (top-up, tap to pay, block, replace), the **employees** (roles, till PIN, shops, deactivation), **several shops** for one owner (shared items and cards, own stock, prices and tickets), the **stock** (journal of every movement, transfers between shops, shelf counts), the **suppliers** (orders by the case, partial deliveries, average cost), the **customers** (purchases, cards to give, the rule that earns one), the **reports** (by item, category, seller, customer, payment, day, hour or shop, with profit and CSV), the **cash drawers** (float, count, what is missing), **discounts** and the **settings** (store name and logo, payment methods, cash rounding, receipt message). The **till app** sells on a phone: PIN, scan, weighed items, basket, discount, customer, cash with change, MonCash, store card, receipt and drawer.
 
 ## Why it is not a generic POS
 
@@ -39,12 +39,14 @@ back-office (React) ──session cookie────┘        │
 - **Bought by the case, sold by the unit**: an order counts cases, the stock counts units, and the conversion happens once, on delivery. Each delivery updates a weighted average cost computed over every shop *and* the goods travelling between two of them.
 - **Several shops, one owner**: items, staff and customer cards belong to the *business*; stock, prices that differ, payment methods and tickets belong to the *shop*. The open shop is named on every request and checked against the person's shops in the database; a till stays in the shop where its PIN was typed.
 - **Sizes and colours**: each version of an item is a product of its own, with its price, barcode and stock, under a *family* that holds what they share. Sales, purchases, counts and reports handle versions without a single special case; old receipts keep the name they were printed with.
+- **A basket is its contents**: an item made of others has no stock of its own; selling it moves its components, locked together in one order so two sales cannot block each other. The recipe of the day is copied on the ticket line, so a refund puts back what really left.
+- **A catalog import that tells the truth first**: the trial run does the real work in a transaction and takes it back, so what it announces is what will happen; every bad line is named, and one bad line means nothing is written.
 - **A card that stays earned**: the owner chooses who gets a store card (free, sold, after *n* purchases or after an amount). Cancelled and refunded sales do not count, but once reached the date is written down, so a later refund or a harder rule never takes back what a customer was promised. A gift is possible, with a reason that stays in the card's history.
 - **Roles re-read on every request**: the token only says *who* you are; role, status and shops come from the database, so a demotion or a deactivation applies at the next request.
 - **PIN codes** are stored as an HMAC (not bcrypt) so the database can enforce one PIN per person in the whole business; repeated failures lock the client out for 5 minutes.
 - **Store card payments** debit the card in the same transaction as the ticket, with one conditional `UPDATE`: two taps at once cannot spend the same money. The database keeps only a hash of the chip's code, and five wrong PINs block the card, even sent together.
 - **Every screen is checked for accessibility**: on each push, a real browser opens the main screens on a computer and on a phone, in light and dark, and fails on any WCAG AA error axe can detect or any sideways scroll. The same run tops up a store card and pays with it, then sells at the till in cash and by phone, through the real API.
-- **Migrations are tested with data**: the migrations that rewrite existing rows (`0004`, `0006`, `0009`, `0021`, `0022`, `0025`) each have a test that loads data in the old shape and checks the result.
+- **Migrations are tested with data**: the migrations that rewrite existing rows (`0004`, `0006`, `0009`, `0021`, `0022`, `0025`, `0029`) each have a test that loads data in the old shape and checks the result.
 - **A silence is not a refusal**: when MonCash does not answer, the request stays open and the API asks again with the same reference. A payment counts only when the reference *and* the amount match, and a till that repeats itself asks the customer once.
 - **Refunds and costs keep history**: a ticket line copies the price and the cost of the day of the sale, so margins and refunds stay right when prices change.
 
@@ -77,7 +79,7 @@ Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.a
 
 ```bash
 cd api
-npm test           # 317 tests, against the kontwa_test database
+npm test           # 337 tests, against the kontwa_test database
 npm run typecheck
 npm run lint       # Biome
 
@@ -97,6 +99,7 @@ The same checks run on every push in GitHub Actions (the API against a PostgreSQ
 - Top-ups are listed on each card, not yet in the sales dashboard: the money becomes a sale when the customer spends it.
 - PIN lockout is keyed per IP until registered devices exist.
 - The till needs a connection to sell: there is no offline queue yet. It takes one payment per sale, while the API already accepts several.
+- Importing a spreadsheet creates simple items: sizes and colours are added in the back-office. Printed barcodes are checked against the rules of Code 128, not yet with a real scanner.
 - Scanning with the camera uses the browser's Barcode Detection (Chrome on Android, HTTPS or localhost); elsewhere, a hand-held scanner or typing the code works. It has not been tried on a real phone yet.
 
 ## Credits

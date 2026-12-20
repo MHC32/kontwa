@@ -3,12 +3,13 @@ import { useState } from 'react'
 import { formatAmount, formatHtg, formatQuantity, lineTotalCents } from '../lib/format'
 import { discountValue } from '../settings/Discounts'
 import { useDiscounts } from '../settings/settings'
+import { withOptions } from '../tickets/tickets'
 import { Button, linkClass } from '../ui/Button'
 import { Filter } from '../ui/fields'
 import { Stepper } from '../ui/Stepper'
 import { BuyerSheet } from './BuyerSheet'
 import type { Seller } from './device'
-import { type Basket, EMPTY, totals } from './till'
+import { type Basket, EMPTY, lineKey, linePrice, totals } from './till'
 
 type PanelProps = { basket: Basket; seller: Seller; blocked: boolean; onChange: (basket: Basket) => void; onPay: () => void }
 
@@ -17,8 +18,8 @@ export function BasketPanel({ basket, seller, blocked, onChange, onPay }: PanelP
   const discounts = useDiscounts().data?.discounts.filter((d) => !d.restricted || seller.role !== 'seller') ?? []
   const { lines, discount, buyer } = basket
   const { gross, off, total } = totals(basket)
-  const setQuantity = (id: number, quantity: number) =>
-    onChange({ ...basket, lines: lines.map((l) => (l.item.id === id ? { ...l, quantity } : l)).filter((l) => l.quantity > 0) })
+  const setQuantity = (key: string, quantity: number) =>
+    onChange({ ...basket, lines: lines.map((l) => (lineKey(l) === key ? { ...l, quantity } : l)).filter((l) => l.quantity > 0) })
   const tooMuch = off > 0 && off >= gross
 
   if (!lines.length) {
@@ -34,35 +35,41 @@ export function BasketPanel({ basket, seller, blocked, onChange, onPay }: PanelP
   return (
     <>
       <ul className="flex-1 overflow-y-auto px-5">
-        {lines.map(({ item, quantity, unitPriceCents }) => (
-          <li key={item.id} className="flex items-center gap-3 border-border border-b py-3">
-            <span className="min-w-0 flex-1">
-              <strong className="block font-semibold leading-tight">{item.name}</strong>
-              <span className="text-muted text-sm tabular-nums">
-                {item.soldBy === 'weight' && `${formatQuantity(quantity)} kg, `}
-                {formatHtg(lineTotalCents(unitPriceCents, quantity))}
+        {lines.map((line) => {
+          const { item, quantity, options } = line
+          const key = lineKey(line)
+          const name = withOptions({ name: item.name, options })
+          return (
+            <li key={key} className="flex items-center gap-3 border-border border-b py-3">
+              <span className="min-w-0 flex-1">
+                <strong className="block font-semibold leading-tight">{item.name}</strong>
+                {options.length > 0 && <span className="block text-sm">{options.map((o) => o.name).join(', ')}</span>}
+                <span className="text-muted text-sm tabular-nums">
+                  {item.soldBy === 'weight' && `${formatQuantity(quantity)} kg, `}
+                  {formatHtg(lineTotalCents(linePrice(line), quantity))}
+                </span>
               </span>
-            </span>
-            {item.soldBy === 'unit' ? (
-              <Stepper
-                name={item.name}
-                value={String(quantity)}
-                max={10_000}
-                step={1}
-                onChange={(typed) => setQuantity(item.id, Math.min(10_000, Math.max(0, Math.floor(Number(typed) || 0))))}
-              />
-            ) : (
-              <button
-                type="button"
-                aria-label={`Retirer ${item.name}`}
-                onClick={() => setQuantity(item.id, 0)}
-                className="grid size-11 place-items-center rounded-[10px] text-muted hover:bg-bg hover:text-danger"
-              >
-                <Trash2 className="size-5" aria-hidden="true" />
-              </button>
-            )}
-          </li>
-        ))}
+              {item.soldBy === 'unit' ? (
+                <Stepper
+                  name={name}
+                  value={String(quantity)}
+                  max={10_000}
+                  step={1}
+                  onChange={(typed) => setQuantity(key, Math.min(10_000, Math.max(0, Math.floor(Number(typed) || 0))))}
+                />
+              ) : (
+                <button
+                  type="button"
+                  aria-label={`Retirer ${name}`}
+                  onClick={() => setQuantity(key, 0)}
+                  className="grid size-11 place-items-center rounded-[10px] text-muted hover:bg-bg hover:text-danger"
+                >
+                  <Trash2 className="size-5" aria-hidden="true" />
+                </button>
+              )}
+            </li>
+          )
+        })}
         <li className="py-3 text-right">
           <button type="button" onClick={() => onChange(EMPTY)} className={`${linkClass} text-sm`}>
             Vider le panier

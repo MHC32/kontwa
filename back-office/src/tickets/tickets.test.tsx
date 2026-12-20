@@ -36,6 +36,8 @@ const TICKET: Ticket = {
   refunds: [],
   items: [
     {
+      lineId: 101,
+      options: [],
       productId: 1,
       name: 'Riz 5 lb',
       quantity: 2,
@@ -47,6 +49,8 @@ const TICKET: Ticket = {
       refundedCents: 0,
     },
     {
+      lineId: 102,
+      options: [],
       productId: 2,
       name: 'Huile 1 L',
       quantity: 1,

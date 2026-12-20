@@ -23,7 +23,7 @@ export const reference = z
   .nullable()
   .transform((text) => text || null)
 
-const itemFields = z.object({
+export const itemFields = z.object({
   name: z.string().trim().min(1).max(80),
   categoryId: z.number().int().positive().nullable(),
   priceCents: cents.positive().nullable(), // null: typed at the till
@@ -33,6 +33,19 @@ const itemFields = z.object({
   barcode: reference,
   trackStock: z.boolean(),
   lowStockAt: quantitySchema.nullable(),
+  description: z
+    .string()
+    .trim()
+    .max(500)
+    .nullable()
+    .default(null)
+    .transform((text) => text || null),
+  color: z
+    .string()
+    .toLowerCase()
+    .regex(/^#[0-9a-f]{6}$/)
+    .nullable()
+    .default(null),
   components: componentsSchema.default([]),
   modifierIds: modifierIdsSchema.default([]),
 })
@@ -62,7 +75,7 @@ export const LOW_STOCK = 'sp.available AND p.track_stock AND p.archived_at IS NU
 const ITEM = `p.id, p.name, p.category_id AS "categoryId", c.name AS "categoryName", c.color AS "categoryColor",
   coalesce(sp.price_cents, p.price_cents) AS "priceCents", ${COST} AS "costCents", p.sold_by AS "soldBy", p.sku, p.barcode,
   sp.stock::float AS stock, sp.available, p.track_stock AS "trackStock", sp.low_stock_at::float AS "lowStockAt",
-  p.photo_id AS "photoId", p.archived_at IS NOT NULL AS archived, (${LOW_STOCK}) AS low,
+  p.photo_id AS "photoId", p.description, p.color, p.archived_at IS NOT NULL AS archived, (${LOW_STOCK}) AS low,
   p.family_id AS "familyId", f.name AS "familyName", p.option_values AS "optionValues",
   EXISTS (SELECT 1 FROM product_components pc WHERE pc.product_id = p.id) AS composite, ${MODIFIER_IDS} AS "modifierIds"`
 
@@ -163,11 +176,13 @@ catalogRouter.put('/store/products/:id/stores/:storeId', requireRole('manager'),
 
 type NewItem = Omit<z.infer<typeof createBody>, 'components' | 'modifierIds'>
 
+type Details = 'description' | 'color'
+
 /** Puts new items on the shelves of every shop. The stock typed in the form is the one of the open shop. */
 export async function addItems(
   db: pg.PoolClient,
   { businessId, storeId, employeeId }: Auth,
-  items: Array<NewItem & { optionValues?: string[] }>,
+  items: Array<Omit<NewItem, Details> & Partial<Pick<NewItem, Details>> & { optionValues?: string[] }>,
   familyId: number | null = null,
 ): Promise<number[]> {
   // A shop opened at the same moment waits here (see POST /stores): it will find these items.
@@ -175,8 +190,8 @@ export async function addItems(
   const ids: number[] = []
   for (const item of items) {
     const { rows } = await db.query<{ id: number }>(
-      `INSERT INTO products (business_id, name, category_id, price_cents, cost_cents, sold_by, sku, barcode, track_stock, family_id, option_values)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      `INSERT INTO products (business_id, name, category_id, price_cents, cost_cents, sold_by, sku, barcode, track_stock, family_id, option_values, description, color)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
       [
         businessId,
         item.name,
@@ -189,6 +204,8 @@ export async function addItems(
         item.trackStock,
         familyId,
         item.optionValues ?? null,
+        item.description ?? null,
+        item.color ?? null,
       ],
     )
     const productId = rows[0]!.id
@@ -256,6 +273,7 @@ catalogRouter.put('/store/products/:id', requireRole('manager'), async (req, res
         [productId, item.name, item.categoryId, item.priceCents, item.costCents, item.soldBy, item.sku, item.barcode, item.trackStock],
       )
     }
+    await db.query('UPDATE products SET description = $2, color = $3 WHERE id = $1', [productId, item.description, item.color])
     await setModifiers(db, businessId, productId, item.modifierIds)
     await db.query('UPDATE store_products SET low_stock_at = $3 WHERE store_id = $1 AND product_id = $2', [storeId, productId, item.lowStockAt])
   }).catch(catalogConflict)

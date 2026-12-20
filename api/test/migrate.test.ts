@@ -155,6 +155,33 @@ describe('migrate', () => {
     await expect(pool.query('DELETE FROM store_card_movements')).rejects.toThrow('append-only')
   })
 
+  it('0029 ties each old refund line to the line it paid back', async () => {
+    const before0029 = await mkdtemp(join(tmpdir(), 'kontwa-before-0029-'))
+    for (const f of real.filter((v) => v < '0028')) await cp(join(dir, `${f}.sql`), join(before0029, `${f}.sql`))
+    await migrate(before0029)
+    await pool.query(`INSERT INTO businesses (name) VALUES ('Boutique')`)
+    await pool.query(`INSERT INTO stores (business_id, name) VALUES (1, 'Boutique')`)
+    await pool.query(`INSERT INTO employees (business_id, store_id, full_name) VALUES (1, 1, 'Rose')`)
+    await pool.query(`INSERT INTO products (business_id, name, price_cents) VALUES (1, 'Riz', 75000), (1, 'Huile', 45000)`)
+    await pool.query(`INSERT INTO tickets (code, store_id, employee_id, total_cents) VALUES ('S1', 1, 1, 120000)`)
+    await pool.query(`INSERT INTO tickets (code, store_id, employee_id, total_cents, kind, refund_of) VALUES ('R1', 1, 1, 45000, 'refund', 1)`)
+    await pool.query(
+      `INSERT INTO ticket_items (ticket_id, product_id, name, unit_price_cents, quantity, line_total_cents)
+       VALUES (1, 1, 'Riz', 75000, 1, 75000), (1, 2, 'Huile', 45000, 1, 45000), (2, 2, 'Huile', 45000, 1, 45000)`,
+    )
+    await rm(before0029, { recursive: true, force: true })
+
+    await migrate(dir)
+    const { rows } = await pool.query(
+      `SELECT t.code, i.name, s.name AS pays_back FROM ticket_items i JOIN tickets t ON t.id = i.ticket_id LEFT JOIN ticket_items s ON s.id = i.sale_line_id ORDER BY i.id`,
+    )
+    expect(rows).toEqual([
+      { code: 'S1', name: 'Riz', pays_back: null },
+      { code: 'S1', name: 'Huile', pays_back: null },
+      { code: 'R1', name: 'Huile', pays_back: 'Huile' },
+    ])
+  })
+
   it('rolls back a failing migration entirely and does not record it', async () => {
     await writeFile(join(dir, '9999_broken.sql'), 'CREATE TABLE half (id int); SELECT no_such_function();')
     await expect(migrate(dir)).rejects.toThrow()

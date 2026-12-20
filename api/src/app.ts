@@ -6,6 +6,7 @@ import { config } from './config.js'
 import { errorHandler } from './http.js'
 import { intentsRouter, providerRouter } from './payments/mobile.js'
 import { catalogRouter } from './routes/catalog.js'
+import { catalogFilesRouter } from './routes/catalog-files.js'
 import { customersRouter } from './routes/customers.js'
 import { discountsRouter } from './routes/discounts.js'
 import { employeesRouter } from './routes/employees.js'
@@ -29,6 +30,7 @@ export function createApp() {
   app.use(helmet())
   // Only the back-office may call with its cookie; the till sends a Bearer token and needs no CORS.
   app.use(cors({ origin: config.allowedOrigins, credentials: true }))
+  app.use('/store/products/import', express.json({ limit: '3mb' })) // a whole catalog in one file
   app.use(express.json({ limit: '100kb' }))
 
   app.get('/health', (_req, res) => {
@@ -44,6 +46,7 @@ export function createApp() {
     imagesRouter,
     settingsRouter,
     employeesRouter,
+    catalogFilesRouter, // before catalogRouter, which would read "export" as an item
     catalogRouter,
     familiesRouter,
     modifiersRouter,

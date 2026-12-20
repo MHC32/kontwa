@@ -50,11 +50,12 @@ function Paper({ ticket: t }: { ticket: Ticket }) {
         const quantity = formatQuantity(item.quantity)
         const weight = item.soldBy === 'weight'
         return (
-          <div key={item.productId}>
+          <div key={item.lineId}>
             <p className="flex justify-between gap-4">
               <span className="min-w-0">{weight ? item.name : `${quantity} × ${item.name}`}</span>
               <span>{formatAmount(item.lineTotalCents + (t.discount ? item.discountCents : 0))}</span>
             </p>
+            {item.options.length > 0 && <p className="text-[.84em] text-paper-muted">{item.options.map((o) => o.name).join(', ')}</p>}
             {weight && (
               <p className="text-[.84em] text-paper-muted">
                 {quantity} kg × {formatAmount(item.unitPriceCents)}

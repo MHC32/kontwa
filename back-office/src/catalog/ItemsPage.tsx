@@ -14,10 +14,19 @@ import { useExistingPage, useFilters } from '../ui/useFilters'
 import { CategoryDialog } from './CategoryDialog'
 import { type Category, type ListedItem, useCategories, useItems } from './catalog'
 import { FamilySheet } from './FamilySheet'
+import { FilesSheet } from './FilesSheet'
 import { ItemSheet } from './ItemSheet'
+import { LabelsSheet } from './LabelsSheet'
+import { ModifiersSheet } from './ModifiersSheet'
 import { PriceTag } from './PriceTag'
 
 const PAGE_SIZE = { shelves: 24, list: 10 }
+
+const TOOLS = [
+  { to: 'supplements', label: 'Suppléments et choix' },
+  { to: 'etiquettes', label: 'Étiquettes de prix' },
+  { to: 'fichier', label: 'Importer, exporter' },
+]
 
 /** The shop's shelves. Opening an item slides its form over them: the place on the shelf is never lost. */
 export function ItemsPage() {
@@ -59,6 +68,13 @@ export function ItemsPage() {
       >
         {data && <LowSentence count={data.counts.low} />}
       </PageHeader>
+      <nav aria-label="Outils des articles" className="mt-4 flex flex-wrap gap-x-6 gap-y-2">
+        {TOOLS.map(({ to, label }) => (
+          <Link key={to} to={{ pathname: `/articles/${to}`, search: address }} className={linkClass}>
+            {label}
+          </Link>
+        ))}
+      </nav>
 
       <div className="mt-7 flex flex-wrap items-center gap-3">
         <div className="flex-[1_1_240px] max-md:basis-full">
@@ -156,6 +172,9 @@ export function ItemsPage() {
 
 /** /articles/12 is an item, /articles/famille-3 all the versions of one, /articles/variantes a new one with versions. */
 function OpenSheet({ id, onClose }: { id: string; onClose: () => void }) {
+  if (id === 'supplements') return <ModifiersSheet onClose={onClose} />
+  if (id === 'etiquettes') return <LabelsSheet onClose={onClose} />
+  if (id === 'fichier') return <FilesSheet onClose={onClose} />
   if (id === 'variantes') return <FamilySheet id={undefined} onClose={onClose} />
   if (id.startsWith('famille-')) return <FamilySheet id={Number(id.slice('famille-'.length))} onClose={onClose} />
   return <ItemSheet id={id} onClose={onClose} />
@@ -231,7 +250,7 @@ function Table({ items, search }: { items: ListedItem[]; search: string }) {
           >
             <td className={`${cell} max-md:py-1`}>
               <span className="flex items-center gap-3">
-                <ProductPhoto src={imageUrl(item.photoId)} size="thumb" />
+                <ProductPhoto src={imageUrl(item.photoId)} size="thumb" color={item.color} />
                 <Link to={{ pathname: `/articles/${item.id}`, search }} preventScrollReset className={linkClass}>
                   {item.name}
                 </Link>
@@ -248,7 +267,11 @@ function Table({ items, search }: { items: ListedItem[]; search: string }) {
             <td className={`${wideOnly} text-right`}>{formatQuantity(item.soldThisWeek)}</td>
             <td className={`${cell} whitespace-nowrap text-right max-md:col-span-full max-md:-mt-3 max-md:py-1 max-md:pl-16 max-md:text-left`}>
               {!item.trackStock ? (
-                'Non suivi'
+                item.composite ? (
+                  'Composé'
+                ) : (
+                  'Non suivi'
+                )
               ) : item.low ? (
                 <Badge tone="warning">Reste {formatQuantity(item.stock)}</Badge>
               ) : (

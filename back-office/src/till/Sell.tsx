@@ -1,5 +1,6 @@
 import { Lock, ScanLine, ShoppingBasket, Wallet } from 'lucide-react'
 import { useRef, useState } from 'react'
+import { type Option, useModifiers } from '../catalog/modifiers'
 import { formatHtg, formatQuantity, plural } from '../lib/format'
 import { imageUrl } from '../lib/image'
 import { useSendOnce } from '../lib/send-once'
@@ -12,17 +13,27 @@ import { Segmented } from '../ui/Segmented'
 import { Sheet } from '../ui/Sheet'
 import { useWide } from '../ui/useWide'
 import { BasketPanel } from './BasketPanel'
+import { ChoicesDialog } from './ChoicesDialog'
 import { Drawer } from './Drawer'
 import type { Seller, TillStore } from './device'
 import { ItemDialog } from './ItemDialog'
 import { PaySheet } from './PaySheet'
 import { SaleDone } from './SaleDone'
 import { canScan, Scanner } from './Scanner'
-import { type Basket, EMPTY, findByCode, type Product, type Sale, tiles, totals, useCategories, useProducts, withItem } from './till'
+import { type Basket, EMPTY, findByCode, lineKey, type Product, type Sale, tiles, totals, useCategories, useProducts, withItem } from './till'
 import { VersionSheet } from './VersionSheet'
 
 type SellProps = { store: TillStore; seller: Seller; basket: Basket; onBasket: (basket: Basket) => void; onLock: () => void }
-type Open = 'basket' | 'pay' | 'drawer' | 'scan' | { ask: Product } | { family: Product } | { done: Sale } | null
+type Open =
+  | 'basket'
+  | 'pay'
+  | 'drawer'
+  | 'scan'
+  | { ask: Product }
+  | { choices: Product; quantity: number; price: number }
+  | { family: Product }
+  | { done: Sale }
+  | null
 
 const headerButton = 'grid size-11 place-items-center rounded-[10px] hover:bg-wall-deep'
 
@@ -35,6 +46,7 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
   const products = useProducts(search, category ? Number(category) : null)
   const categories = useCategories()
   const shift = useMyShift()
+  useModifiers() // ready before the first item that asks something
   // These two outlive the payment window: closing it and paying again is still the same sale.
   const sale = useSendOnce()
   const mobile = useSendOnce()
@@ -49,9 +61,13 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
   const { total } = totals(basket)
   const mustOpen = shift.data?.required && !shift.data.shift
 
-  const add = (item: Product, quantity: number, unitPriceCents: number) => {
-    change({ ...latest.current, lines: withItem(latest.current.lines, item, quantity, unitPriceCents) })
+  const put = (item: Product, quantity: number, unitPriceCents: number, options: Option[] = []) => {
+    change({ ...latest.current, lines: withItem(latest.current.lines, item, quantity, unitPriceCents, options) })
     navigator.vibrate?.(15)
+  }
+  const add = (item: Product, quantity: number, price: number) => {
+    if (item.modifierIds.length) setOpen({ choices: item, quantity, price })
+    else put(item, quantity, price)
   }
   const choose = (item: Product) => {
     if (item.soldBy === 'weight' || item.priceCents === null) setOpen({ ask: item })
@@ -72,6 +88,12 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
     setSearch(text)
     // A hand-held scanner types the code like a keyboard.
     if (/^\d{8,14}$/.test(text) && (await scanned(text))) setSearch('')
+  }
+
+  // Softened: a whole row of bright tiles would hide the few colours chosen item by item.
+  const shelfColor = (id: number | null) => {
+    const color = categories.data?.categories.find((c) => c.id === id)?.color
+    return color ? `color-mix(in oklab, ${color}, white 60%)` : null
   }
 
   const panel = <BasketPanel basket={basket} seller={seller} onChange={change} onPay={() => setOpen('pay')} blocked={!!mustOpen} />
@@ -145,6 +167,7 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
                 <li key={first.id}>
                   <Tile
                     versions={versions}
+                    color={first.color ?? shelfColor(first.categoryId)}
                     inBasket={basket.lines.filter((l) => ids.has(l.item.id)).reduce((sum, l) => sum + l.quantity, 0)}
                     onChoose={() => (versions.length > 1 ? setOpen({ family: first }) : choose(first))}
                   />
@@ -183,7 +206,7 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
         <PaySheet
           basket={basket}
           saleId={sale.idFor({
-            lines: basket.lines.map((l) => [l.item.id, l.quantity, l.unitPriceCents]),
+            lines: basket.lines.map((l) => [lineKey(l), l.quantity, l.unitPriceCents]),
             d: basket.discount?.id,
             c: basket.buyer?.id,
           })}
@@ -215,7 +238,18 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
           item={open.ask}
           onClose={() => setOpen(null)}
           onAdd={(quantity, price) => {
+            setOpen(null)
             add(open.ask, quantity, price)
+          }}
+        />
+      )}
+      {typeof open === 'object' && open && 'choices' in open && (
+        <ChoicesDialog
+          item={open.choices}
+          unitPriceCents={open.price}
+          onClose={() => setOpen(null)}
+          onAdd={(options) => {
+            put(open.choices, open.quantity, open.price, options)
             setOpen(null)
           }}
         />
@@ -227,7 +261,9 @@ export function Sell({ store, seller, basket, onBasket, onLock }: SellProps) {
   )
 }
 
-function Tile({ versions, inBasket, onChoose }: { versions: Product[]; inBasket: number; onChoose: () => void }) {
+type TileProps = { versions: Product[]; color: string | null | undefined; inBasket: number; onChoose: () => void }
+
+function Tile({ versions, color, inBasket, onChoose }: TileProps) {
   const [item] = versions as [Product]
   const several = versions.length > 1
   const out = versions.every((v) => v.trackStock && v.stock <= 0)
@@ -242,8 +278,9 @@ function Tile({ versions, inBasket, onChoose }: { versions: Product[]; inBasket:
         inBasket ? 'border-strong' : 'border-border'
       }`}
     >
-      <ProductPhoto src={imageUrl(photoId)} size="wide" />
+      <ProductPhoto src={imageUrl(photoId)} size="wide" color={color} />
       <span className="font-semibold leading-tight">{several ? item.familyName : item.name}</span>
+      {item.description && <span className="line-clamp-2 text-muted text-sm leading-tight">{item.description}</span>}
       <span className="mt-auto flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
         <strong className="font-display text-base tabular-nums">
           {lowest === null ? 'Prix libre' : `${prices.some((p) => p !== lowest) ? 'dès ' : ''}${formatHtg(lowest)}`}

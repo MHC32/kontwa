@@ -1,6 +1,7 @@
 import { formatAmount, formatDate, formatHtg, formatQuantity, formatTime } from '../lib/format'
 import { imageUrl } from '../lib/image'
 import { Receipt, ReceiptLine, ReceiptPrinter, ReceiptRule } from '../receipt/Receipt'
+import { withOptions } from '../tickets/tickets'
 import { Button } from '../ui/Button'
 import { Sheet } from '../ui/Sheet'
 import type { Seller, TillStore } from './device'
@@ -31,8 +32,8 @@ export function SaleDone({ sale, store, seller, onClose }: { sale: Sale; store: 
             <dl>
               {sale.items.map((i) => (
                 <ReceiptLine
-                  key={i.productId}
-                  label={`${formatQuantity(i.quantity)} × ${i.name}`}
+                  key={i.lineId}
+                  label={`${formatQuantity(i.quantity)} × ${withOptions(i)}`}
                   value={formatAmount(i.lineTotalCents + i.discountCents)}
                 />
               ))}

@@ -14,3 +14,30 @@ export function sendCsv(res: Response, filename: string, header: string[], rows:
   res.attachment(filename).type('text/csv')
   res.send(`\uFEFF${[header, ...rows].map((row) => row.join(';')).join('\r\n')}\r\n`)
 }
+
+/** Reads a CSV file as saved by any spreadsheet: semicolons, commas or tabs, quoted cells, line breaks inside quotes. */
+export function parseCsv(text: string): string[][] {
+  const source = text.replace(/^\uFEFF/, '')
+  const firstLine = source.slice(0, source.search(/[\r\n]|$/))
+  const separator = [';', '\t', ','].reduce((best, s) => (firstLine.split(s).length > firstLine.split(best).length ? s : best))
+  const rows: string[][] = []
+  let row: string[] = []
+  let cellText = ''
+  let quoted = false
+  for (let i = 0; i <= source.length; i++) {
+    const char = source[i]
+    if (quoted && char !== undefined) {
+      if (char !== '"') cellText += char
+      else if (source[i + 1] === '"') cellText += source[i++]
+      else quoted = false
+    } else if (char === '"' && cellText === '') quoted = true
+    else if (char === separator || char === '\n' || char === '\r' || char === undefined) {
+      row.push(cellText.trim().replace(/^'(?=[=+\-@])/, '')) // the quote `cell` puts in front of a formula
+      cellText = ''
+      if (char === separator) continue
+      if (row.some((c) => c !== '')) rows.push(row) // an empty line, or the second half of \r\n
+      row = []
+    } else cellText += char
+  }
+  return rows
+}

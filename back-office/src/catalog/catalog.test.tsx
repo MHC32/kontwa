@@ -27,11 +27,26 @@ const RICE: Item = {
   familyId: null,
   familyName: null,
   optionValues: null,
+  description: null,
+  color: null,
+  modifierIds: [],
+  composite: false,
+  components: [],
   sold: true,
   available: true,
   stores: [{ storeId: 1, name: 'Boutik', stock: 40, lowStockAt: 10, priceCents: null, available: true }],
 }
 const LIST = { products: [{ ...RICE, soldThisWeek: 72, categoryCount: 9 }], total: 1, counts: { selling: 13, low: 0, archived: 2 } }
+const MODIFIERS = [
+  {
+    id: 7,
+    name: 'Suppléments',
+    required: false,
+    multiple: true,
+    itemCount: 0,
+    options: [{ id: 70, name: 'Fromage', priceCents: 10_000 }],
+  },
+]
 const reply = (body: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), { status })
 
 function setup(path: string, change: (url: string) => Response = () => reply({ id: 9 }), item = RICE) {
@@ -39,6 +54,7 @@ function setup(path: string, change: (url: string) => Response = () => reply({ i
     if (init?.method && init.method !== 'GET') return change(url)
     if (url === '/api/me')
       return reply({ id: 2, fullName: 'Moi', role: 'owner', store: { id: 1, name: 'Boutik', address: null, logoId: null }, stores: [] })
+    if (url === '/api/modifiers') return reply({ modifiers: MODIFIERS })
     if (url === '/api/categories') return reply({ categories: [{ id: 4, name: 'Épicerie', color: '#d97706', itemCount: 1 }] })
     if (url.startsWith('/api/store/products?')) return reply(LIST)
     return reply(item)
@@ -110,10 +126,93 @@ it('creates an item in cents, after the browser refused an incomplete form', asy
         trackStock: true,
         lowStockAt: null,
         stock: 24,
+        description: null,
+        color: null,
+        modifierIds: [],
+        components: [],
       },
     },
   ])
   await vi.waitFor(() => expect(router.state.location.pathname).toBe('/articles'))
+})
+
+it('makes a basket out of other items, without a stock or a cost of its own', async () => {
+  const { user, changes } = setup('/articles/nouveau')
+  await user.type(await screen.findByLabelText('Nom'), 'Panier')
+  await user.type(screen.getByLabelText(/Prix de vente/), '2000')
+  await user.click(screen.getByRole('button', { name: 'Composer cet article' }))
+  const recipe = within(screen.getByRole('dialog', { name: 'Articles qui le composent' }))
+  await user.type(await recipe.findByLabelText('Quantité de Riz 5 lb'), '1.5')
+  expect(recipe.getByText(/Coût : 900,00 HTG/)).toBeInTheDocument()
+  await user.click(recipe.getByRole('button', { name: 'Garder 1 article' }))
+  expect(screen.getByText(/1,5 Riz 5 lb\. Coût : 900,00 HTG/)).toBeInTheDocument()
+  expect(screen.queryByLabelText('Suivre le stock')).not.toBeInTheDocument()
+  await user.click(await screen.findByLabelText('Suppléments (Fromage)'))
+  await user.click(screen.getByLabelText('Mangue'))
+  await user.click(screen.getByRole('button', { name: 'Créer l’article' }))
+  expect(changes()[0]?.body).toMatchObject({
+    costCents: null,
+    trackStock: false,
+    stock: 0,
+    color: '#f8b347',
+    modifierIds: [7],
+    components: [{ productId: 1, quantity: 1.5 }],
+  })
+})
+
+it('writes a list of extras, keeping the options already there', async () => {
+  const { user, changes } = setup('/articles/supplements', () => reply(null, 204))
+  await user.click(await screen.findByRole('button', { name: 'Modifier Suppléments' }))
+  await user.click(screen.getByRole('button', { name: 'Ajouter un choix' }))
+  await user.type(screen.getByLabelText('Choix 2'), 'Avocat')
+  await user.type(screen.getByLabelText(/Prix en plus du choix 2/), '75')
+  await user.click(screen.getByLabelText('Il faut choisir avant de vendre'))
+  await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+  await vi.waitFor(() => expect(changes()).toHaveLength(1))
+  expect(changes()[0]).toEqual({
+    call: 'PUT /api/modifiers/7',
+    body: {
+      name: 'Suppléments',
+      required: true,
+      multiple: true,
+      options: [
+        { id: 70, name: 'Fromage', priceCents: 10_000 },
+        { name: 'Avocat', priceCents: 7_500 },
+      ],
+    },
+  })
+})
+
+it('shows what a file will change before importing it, and reads the accents of an old spreadsheet', async () => {
+  const bad = { created: 0, updated: 0, saved: false, errors: [{ line: 3, message: 'Prix HTG : « cher » n’est pas un nombre' }] }
+  const good = { created: 1, updated: 2, saved: false, errors: [] }
+  const answers = [bad, good, { ...good, saved: true }]
+  const { user, changes } = setup('/articles/fichier', () => reply(answers.shift()))
+  const input = await screen.findByLabelText('Fichier CSV')
+  await user.upload(input, new File(['Nom;Prix HTG'], 'a.csv', { type: 'text/csv' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Ligne 3. Prix HTG : « cher »')
+  expect(screen.queryByRole('button', { name: 'Importer' })).not.toBeInTheDocument()
+  await user.upload(input, new File([new Uint8Array([78, 111, 109, 10, 80, 226, 116, 233])], 'b.csv', { type: 'text/csv' }))
+  expect(await screen.findByText('1 article à créer, 2 articles à mettre à jour.')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Importer' }))
+  await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(changes().map((c) => c.body)).toEqual([
+    { csv: 'Nom;Prix HTG', dryRun: true },
+    { csv: 'Nom\nPâté', dryRun: true },
+    { csv: 'Nom\nPâté', dryRun: false },
+  ])
+})
+
+it('prints one label per copy, after giving a barcode to the item', async () => {
+  const print = vi.fn()
+  vi.stubGlobal('print', print)
+  const { user, changes } = setup('/articles/etiquettes', () => reply({ products: [{ id: 1, barcode: '2900000000018' }] }))
+  await user.type(await screen.findByLabelText('Quantité de Riz 5 lb'), '3')
+  await user.click(screen.getByRole('button', { name: 'Leur donner un code-barres' }))
+  await vi.waitFor(() => expect(document.querySelectorAll('.print-only svg[aria-label="Code-barres 2900000000018"]')).toHaveLength(3))
+  expect(changes()).toEqual([{ call: 'POST /api/store/products/barcodes', body: { productIds: [1] } }])
+  await user.click(screen.getByRole('button', { name: 'Imprimer 3 étiquettes' }))
+  expect(print).toHaveBeenCalledOnce()
 })
 
 it('edits without sending the stock, and keeps the form when the API refuses', async () => {

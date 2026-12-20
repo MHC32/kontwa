@@ -19,6 +19,9 @@ const item = (change: Partial<Product>): Product => ({
   familyId: null,
   familyName: null,
   optionValues: null,
+  color: null,
+  description: null,
+  modifierIds: [],
   ...change,
 })
 const RICE = item({})
@@ -196,6 +199,39 @@ it('goes back to the PIN when the day is over, without losing the basket', async
   window.dispatchEvent(new Event('till-locked'))
   for (const digit of '2222') await user.click(await screen.findByRole('button', { name: digit }))
   expect(await screen.findByRole('button', { name: /1 article/ })).toBeInTheDocument()
+})
+
+it('asks the choices of an item, and keeps two different plates apart', async () => {
+  const option = (id: number, name: string, priceCents = 0) => ({ id, name, priceCents })
+  const modifiers = [
+    { id: 1, name: 'Cuisson', required: true, multiple: false, itemCount: 1, options: [option(10, 'Saignant'), option(11, 'Bien cuit')] },
+    { id: 2, name: 'Suppléments', required: false, multiple: true, itemCount: 1, options: [option(20, 'Fromage', 10_000)] },
+  ]
+  const plate = item({ id: 8, name: 'Griot', priceCents: 50_000, modifierIds: [1, 2] })
+  const { sales, user } = setup((path) => {
+    if (path === '/modifiers') return reply({ modifiers })
+    return path.startsWith('/products') ? reply({ products: [plate] }) : undefined
+  })
+  await user.click(await screen.findByRole('button', { name: /Griot/ }))
+  expect(screen.getByRole('button', { name: /^Ajouter/ })).toBeDisabled()
+  await user.click(await screen.findByLabelText('Saignant'))
+  await user.click(screen.getByLabelText('Bien cuit')) // changes the answer, does not add one
+  expect(screen.getByLabelText('Saignant')).not.toBeChecked()
+  await user.click(screen.getByLabelText(/Fromage/))
+  await user.click(screen.getByRole('button', { name: /^Ajouter 600,00/ }))
+  await user.click(await screen.findByRole('button', { name: /Griot/ }))
+  await user.click(screen.getByLabelText('Saignant'))
+  await user.click(screen.getByRole('button', { name: /^Ajouter 500,00/ }))
+  await user.click(await screen.findByRole('button', { name: /2 articles.*1.100,00/ }))
+  await user.click(screen.getByRole('button', { name: 'Plus de Griot (Saignant)' }))
+  await user.click(screen.getByRole('button', { name: 'Encaisser' }))
+  await user.click(await screen.findByRole('button', { name: 'Espèces' }))
+  await user.click(screen.getByRole('button', { name: /^1.600,00/ }))
+  await screen.findByRole('button', { name: 'Vente suivante' })
+  expect(sales()[0]?.body.items).toEqual([
+    { productId: 8, quantity: 1, optionIds: [11, 20] },
+    { productId: 8, quantity: 2, optionIds: [10] },
+  ])
 })
 
 it('shows the versions of an item as one tile', () => {

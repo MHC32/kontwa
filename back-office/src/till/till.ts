@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { Option } from '../catalog/modifiers'
 import { api } from '../lib/api'
 import { lineTotalCents, type RoundingRule, roundCash } from '../lib/format'
 import type { Discount } from '../settings/settings'
@@ -16,8 +17,12 @@ export type Product = {
   familyId: number | null // a version of an item sold in several sizes or colours
   familyName: string | null
   optionValues: string[] | null
+  color: string | null
+  description: string | null
+  modifierIds: number[] // the questions to ask before it goes in the basket
 }
-export type Line = { item: Product; quantity: number; unitPriceCents: number }
+/** The price is the item's own; its extras come on top. */
+export type Line = { item: Product; quantity: number; unitPriceCents: number; options: Option[] }
 export type Buyer = { id: number; number: number; fullName: string; phone: string | null; cardId: number | null }
 export type Basket = { lines: Line[]; discount: Discount | null; buyer: Buyer | null }
 export const EMPTY: Basket = { lines: [], discount: null, buyer: null }
@@ -43,15 +48,28 @@ export type Sale = {
   changeCents: number
   discount: { name: string; cents: number } | null
   customer: { id: number; name: string } | null
-  items: Array<{ productId: number; quantity: number; name: string; unitPriceCents: number; discountCents: number; lineTotalCents: number }>
+  items: Array<{
+    lineId: number
+    options: Array<{ name: string; priceCents: number }>
+    productId: number
+    quantity: number
+    name: string
+    unitPriceCents: number
+    discountCents: number
+    lineTotalCents: number
+  }>
   payments: Array<{ name: string; kind: Method['kind']; amountCents: number; tenderedCents: number | null; card: { balanceCents: number } | null }>
   warnings?: Array<{ message: string }>
   cardEarned?: boolean
 }
 
+/** The same item with other extras is another line. */
+export const lineKey = ({ item, options }: Pick<Line, 'item' | 'options'>) => [item.id, ...options.map((o) => o.id).sort((a, b) => a - b)].join('+')
+export const linePrice = (line: Line) => line.unitPriceCents + line.options.reduce((sum, o) => sum + o.priceCents, 0)
+
 /** The price of a basket, worked out like the API so the seller can say it before anything is sent. The API has the last word. */
 export function totals({ lines, discount }: Basket) {
-  const gross = lines.reduce((sum, l) => sum + lineTotalCents(l.unitPriceCents, l.quantity), 0)
+  const gross = lines.reduce((sum, l) => sum + lineTotalCents(linePrice(l), l.quantity), 0)
   const off = !discount ? 0 : discount.kind === 'amount' ? discount.value : Math.floor((gross * discount.value + 5000) / 10_000)
   return { gross, off, total: gross - off }
 }
@@ -63,14 +81,20 @@ export function quickCash(dueCents: number): number[] {
   return [...new Set([dueCents, ...notes])].sort((a, b) => a - b).slice(0, 4)
 }
 
-/** One more of an item, or a weight on top of the first. The price of the first line stays. */
-export function withItem(lines: Line[], item: Product, quantity: number, unitPriceCents: number): Line[] {
-  if (!lines.some((l) => l.item.id === item.id)) return [...lines, { item, quantity, unitPriceCents }]
-  return lines.map((l) => (l.item.id === item.id ? { ...l, unitPriceCents, quantity: Math.round((l.quantity + quantity) * 1000) / 1000 } : l))
+/** One more of an item, or a weight on top of the first. */
+export function withItem(lines: Line[], item: Product, quantity: number, unitPriceCents: number, options: Option[] = []): Line[] {
+  const key = lineKey({ item, options })
+  if (!lines.some((l) => lineKey(l) === key)) return [...lines, { item, quantity, unitPriceCents, options }]
+  return lines.map((l) => (lineKey(l) === key ? { ...l, unitPriceCents, quantity: Math.round((l.quantity + quantity) * 1000) / 1000 } : l))
 }
 
 export const saleItems = (lines: Line[]) =>
-  lines.map(({ item, quantity, unitPriceCents }) => ({ productId: item.id, quantity, ...(item.priceCents === null && { unitPriceCents }) }))
+  lines.map(({ item, quantity, unitPriceCents, options }) => ({
+    productId: item.id,
+    quantity,
+    ...(item.priceCents === null && { unitPriceCents }),
+    ...(options.length > 0 && { optionIds: options.map((o) => o.id) }),
+  }))
 
 export const useProducts = (search: string, categoryId: number | null) =>
   useQuery({
@@ -110,7 +134,7 @@ export async function findByCode(code: string): Promise<Product | null> {
 export const useCategories = () =>
   useQuery({
     queryKey: ['till', 'categories'],
-    queryFn: () => api<{ categories: Array<{ id: number; name: string; itemCount: number }> }>('/categories'),
+    queryFn: () => api<{ categories: Array<{ id: number; name: string; color: string | null; itemCount: number }> }>('/categories'),
   })
 export const useMethods = () => useQuery({ queryKey: ['till', 'methods'], queryFn: () => api<{ paymentMethods: Method[] }>('/payment-methods') })
 
@@ -137,6 +161,7 @@ export function useSell() {
     mutationFn: (body: SaleBody) => api<Sale>('/tickets', { method: 'POST', body }),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['till', 'products'] }) // the stock moved
+      queryClient.invalidateQueries({ queryKey: ['modifiers'] }) // refused because an extra changed: the next try shows the new one
       queryClient.invalidateQueries({ queryKey: ['shifts'] })
     },
   })

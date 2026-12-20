@@ -6,6 +6,7 @@ import type { ItemRow } from './catalog'
 export type Tag = Pick<ItemRow, 'name' | 'priceCents' | 'soldBy' | 'trackStock' | 'stock' | 'lowStockAt' | 'low'> & {
   photo: string | null
   available?: boolean
+  color?: string | null
 }
 
 /** The label under a product on a shop's shelf. It changes colour when the product has to be ordered. */
@@ -19,7 +20,7 @@ export function PriceTag({ tag, className = '' }: { tag: Tag; className?: string
       } ${className}`}
     >
       <span className="-mx-1.5 -mt-2 mb-[.7rem]">
-        <ProductPhoto src={tag.photo} size="wide" className={low ? 'bg-surface text-on-tint' : undefined} />
+        <ProductPhoto src={tag.photo} size="wide" color={tag.color} className={low ? 'bg-surface text-on-tint' : undefined} />
       </span>
       <span className="line-clamp-2 font-bold">{name || 'Nom de l’article'}</span>
       <span className="mt-auto font-display font-extrabold text-[1.7rem] leading-[1.1] md:text-[2rem]">

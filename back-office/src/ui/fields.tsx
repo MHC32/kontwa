@@ -39,7 +39,11 @@ export function SearchBox({ value, onSearch, label, placeholder }: SearchBoxProp
           clearTimeout(timer.current)
           timer.current = setTimeout(() => send(next), PAUSE_MS)
         }}
-        onKeyDown={(event) => event.key === 'Enter' && send(text)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter') return
+          event.preventDefault() // it searches, it never sends the form around it
+          send(text)
+        }}
         className={`${fieldClass} pl-11`}
       />
     </search>

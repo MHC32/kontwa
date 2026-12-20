@@ -14,7 +14,7 @@ export function VersionSheet({ of, lines, onChoose, onClose }: VersionSheetProps
       {versions.error && <Alert className="m-7">{versions.error.message}</Alert>}
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3 p-5">
         {versions.data?.products.map((v) => {
-          const inBasket = lines.find((l) => l.item.id === v.id)?.quantity
+          const inBasket = lines.filter((l) => l.item.id === v.id).reduce((sum, l) => sum + l.quantity, 0)
           return (
             <li key={v.id}>
               <button
@@ -26,7 +26,7 @@ export function VersionSheet({ of, lines, onChoose, onClose }: VersionSheetProps
                 <span className="tabular-nums">{v.priceCents === null ? 'Prix libre' : formatHtg(v.priceCents)}</span>
                 <span className="mt-auto text-muted text-sm">
                   {v.trackStock && (v.stock <= 0 ? <span className="font-semibold text-danger">Épuisé ?</span> : `Reste ${formatQuantity(v.stock)}`)}
-                  {inBasket && <span className="block font-semibold text-text">{formatQuantity(inBasket)} dans le panier</span>}
+                  {inBasket > 0 && <span className="block font-semibold text-text">{formatQuantity(inBasket)} dans le panier</span>}
                 </span>
               </button>
             </li>

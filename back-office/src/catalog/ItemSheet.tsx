@@ -6,6 +6,7 @@ import { useImageDraft } from '../lib/image'
 import { useSendOnce } from '../lib/send-once'
 import { toast } from '../lib/toast'
 import { Button, linkClass } from '../ui/Button'
+import { ColorPicker } from '../ui/ColorPicker'
 import { Check, Field, fieldClass } from '../ui/fields'
 import { ImagePicker } from '../ui/ImagePicker'
 import { Alert, Loading } from '../ui/messages'
@@ -13,7 +14,10 @@ import { ProductPhoto } from '../ui/pictures'
 import { Sheet, SheetForm } from '../ui/Sheet'
 import { type Category, type Item, type ItemInStore, useAdjustStock, useArchiveItem, useCategories, useItem, useSaveItem } from './catalog'
 import { AMOUNT, KILOS, toQuantity, UNITS } from './inputs'
+import { ModifiersSheet } from './ModifiersSheet'
+import { useModifiers } from './modifiers'
 import { PriceTag } from './PriceTag'
+import { RecipeSheet, recipeCost, recipeText } from './RecipeSheet'
 import { StartFamily } from './StartFamily'
 import { ShelfDialog, StoreShelves } from './StoreShelves'
 
@@ -44,6 +48,10 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
     trackStock: item?.trackStock ?? true,
     lowStockAt: item?.lowStockAt == null ? '' : String(item.lowStockAt).replace('.', ','),
     stock: '0',
+    description: item?.description ?? '',
+    color: item?.color ?? null,
+    modifierIds: item?.modifierIds ?? [],
+    parts: item?.components ?? [],
   })
   const set = (change: Partial<typeof form>) => setForm({ ...form, ...change })
   const photo = useImageDraft(item?.photoId ?? null)
@@ -52,6 +60,9 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
 
   const [shelf, setShelf] = useState<ItemInStore | null>(null)
   const [splitting, setSplitting] = useState(false)
+  const [composing, setComposing] = useState(false)
+  const [managing, setManaging] = useState(false)
+  const modifiers = useModifiers().data?.modifiers ?? []
   const { search } = useLocation()
   const isVersion = item?.familyId != null // its name, its shelf, its unit and its tracking are the family's
   const openStoreId = useMe().data?.store.id
@@ -59,10 +70,12 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
   const ownPrice = item?.stores.find((s) => s.storeId === openStoreId)?.priceCents ?? null
 
   const priceCents = form.priceAtTill ? null : parseDecimal(form.price, 2)
-  const costCents = parseDecimal(form.cost, 2)
-  const lowStockAt = form.trackStock ? toQuantity(form.lowStockAt) : null
+  const composite = form.parts.length > 0 // sold by the unit; its cost and its stock are the ones of its parts
+  const costCents = composite ? recipeCost(form.parts) : parseDecimal(form.cost, 2)
+  const trackStock = form.trackStock && !composite
+  const lowStockAt = trackStock ? toQuantity(form.lowStockAt) : null
   const stock = item ? item.stock : (toQuantity(form.stock) ?? 0)
-  const weight = form.soldBy === 'weight'
+  const weight = form.soldBy === 'weight' && !composite
   const quantityInput = weight ? KILOS : UNITS
   const gain = priceCents && costCents !== null ? priceCents - costCents : null
 
@@ -78,14 +91,18 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
           name: form.name.trim(),
           categoryId: form.categoryId ? Number(form.categoryId) : null,
           priceCents,
-          costCents,
-          soldBy: form.soldBy,
+          costCents: composite ? null : costCents,
+          soldBy: weight ? 'weight' : 'unit',
           sku: form.sku.trim() || null,
           barcode: form.barcode.trim() || null,
-          trackStock: form.trackStock,
+          trackStock,
           lowStockAt,
+          description: form.description.trim() || null,
+          color: form.color,
+          modifierIds: weight ? [] : form.modifierIds,
+          components: form.parts.map((p) => ({ productId: p.item.id, quantity: p.quantity })),
         },
-        stock: form.trackStock ? stock : 0,
+        stock: trackStock ? stock : 0,
         photo: photo.change,
       },
       { onSuccess: () => done(item ? 'Article enregistré' : 'Article créé') },
@@ -95,12 +112,13 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
   const tag = {
     name: form.name,
     photo: photo.src,
+    color: form.color,
     priceCents: ownPrice ?? (form.priceAtTill ? null : (priceCents ?? 0)),
-    soldBy: form.soldBy,
-    trackStock: form.trackStock,
+    soldBy: weight ? ('weight' as const) : ('unit' as const),
+    trackStock,
     stock,
     lowStockAt,
-    low: form.trackStock && !item?.archived && stock <= (lowStockAt ?? 0),
+    low: trackStock && !item?.archived && stock <= (lowStockAt ?? 0),
   }
 
   return (
@@ -143,9 +161,11 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
             </Link>
           </p>
         ) : item ? (
-          <Button onClick={() => setSplitting(true)} className="w-fit">
-            Ajouter des variantes
-          </Button>
+          !composite && (
+            <Button onClick={() => setSplitting(true)} className="w-fit">
+              Ajouter des variantes
+            </Button>
+          )
         ) : (
           <p className="text-muted">
             Plusieurs tailles ou couleurs ?{' '}
@@ -162,6 +182,7 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
           without="Sans photo, un carton la remplace."
           onChange={photo.setChange}
         />
+        {!photo.src && <ColorPicker legend="Couleur du carton" value={form.color} onChange={(color) => set({ color })} />}
         <Field label="Nom">
           <input
             required
@@ -183,17 +204,19 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
               ))}
             </select>
           </Field>
-          <Field label="Vendu" hint={item?.sold && !isVersion ? 'Déjà vendu : ce choix ne change plus.' : undefined}>
-            <select
-              value={form.soldBy}
-              onChange={(e) => set({ soldBy: e.target.value === 'weight' ? 'weight' : 'unit' })}
-              disabled={item?.sold || isVersion}
-              className={fieldClass}
-            >
-              <option value="unit">À l’unité</option>
-              <option value="weight">Au poids (kg)</option>
-            </select>
-          </Field>
+          {!composite && (
+            <Field label="Vendu" hint={item?.sold && !isVersion ? 'Déjà vendu : ce choix ne change plus.' : undefined}>
+              <select
+                value={form.soldBy}
+                onChange={(e) => set({ soldBy: e.target.value === 'weight' ? 'weight' : 'unit' })}
+                disabled={item?.sold || isVersion}
+                className={fieldClass}
+              >
+                <option value="unit">À l’unité</option>
+                <option value="weight">Au poids (kg)</option>
+              </select>
+            </Field>
+          )}
           {!form.priceAtTill && (
             <Field label="Prix de vente (HTG)" hint={several ? 'Commun à vos magasins.' : undefined}>
               <input
@@ -206,9 +229,11 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
               />
             </Field>
           )}
-          <Field label="Coût d’achat (HTG)">
-            <input {...AMOUNT} value={form.cost} onChange={(e) => set({ cost: e.target.value })} className={fieldClass} />
-          </Field>
+          {!composite && (
+            <Field label="Coût d’achat (HTG)">
+              <input {...AMOUNT} value={form.cost} onChange={(e) => set({ cost: e.target.value })} className={fieldClass} />
+            </Field>
+          )}
         </div>
         {gain !== null && priceCents && (
           <p className={gain < 0 ? 'font-semibold text-danger' : 'text-muted'}>
@@ -218,9 +243,52 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
         )}
         <Check label="Prix saisi à la caisse (recharge, service)" checked={form.priceAtTill} onChange={(priceAtTill) => set({ priceAtTill })} />
 
+        <Field label="Description">
+          <textarea
+            rows={2}
+            maxLength={500}
+            placeholder="Ce que le vendeur peut dire au client"
+            value={form.description}
+            onChange={(e) => set({ description: e.target.value })}
+            className={fieldClass}
+          />
+        </Field>
+
         <hr className="border-border" />
-        {!isVersion && <Check label="Suivre le stock" checked={form.trackStock} onChange={(trackStock) => set({ trackStock })} />}
-        {form.trackStock && (
+        {!isVersion && !weight && (
+          <section className="grid gap-2">
+            <h3 className="font-semibold">Fait d’autres articles</h3>
+            <p className="text-muted">
+              {composite
+                ? `${recipeText(form.parts)}.${costCents === null ? '' : ` Coût : ${formatAmount(costCents)} HTG.`} Le stock est celui de ces articles.`
+                : 'Pour un panier ou un plat : chaque vente sort du stock ce qu’il contient.'}
+            </p>
+            <Button onClick={() => setComposing(true)} className="w-fit">
+              {composite ? 'Changer la composition' : 'Composer cet article'}
+            </Button>
+          </section>
+        )}
+        {!weight && (
+          <fieldset className="grid gap-2">
+            <legend className="mb-2 font-semibold">Suppléments et choix</legend>
+            {modifiers.map((m) => (
+              <Check
+                key={m.id}
+                label={`${m.name} (${m.options.map((o) => o.name).join(', ')})`}
+                checked={form.modifierIds.includes(m.id)}
+                onChange={(on) => set({ modifierIds: on ? [...form.modifierIds, m.id] : form.modifierIds.filter((i) => i !== m.id) })}
+              />
+            ))}
+            {isVersion && modifiers.length > 0 && <p className="text-muted text-sm">Les mêmes pour toutes les variantes.</p>}
+            <button type="button" onClick={() => setManaging(true)} className={`${linkClass} w-fit text-left`}>
+              {modifiers.length ? 'Gérer les listes' : 'Créer une liste : cuisson, fromage en plus, emballage'}
+            </button>
+          </fieldset>
+        )}
+
+        <hr className="border-border" />
+        {!isVersion && !composite && <Check label="Suivre le stock" checked={form.trackStock} onChange={(trackStock) => set({ trackStock })} />}
+        {trackStock && (
           <>
             {item?.trackStock && <StockMove item={item} />}
             {!item && (
@@ -253,6 +321,18 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
       </SheetForm>
 
       {/* Outside the form: saving one shop must not also save the sheet behind it. */}
+      {managing && <ModifiersSheet onClose={() => setManaging(false)} />}
+      {composing && (
+        <RecipeSheet
+          itemId={item?.id}
+          parts={form.parts}
+          onClose={() => setComposing(false)}
+          onSave={(parts) => {
+            set({ parts })
+            setComposing(false)
+          }}
+        />
+      )}
       {item && splitting && <StartFamily item={item} onClose={() => setSplitting(false)} />}
       {item && shelf && (
         <ShelfDialog

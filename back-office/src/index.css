@@ -356,6 +356,19 @@
   }
 }
 
+/* Labels and receipts are put next to the app, hidden, and printed alone. */
+.print-only {
+  display: none;
+}
+@media print {
+  body:has(> .print-only) > :not(.print-only) {
+    display: none;
+  }
+  .print-only {
+    display: block;
+  }
+}
+
 /* The torn edge of a receipt: a row of triangles cut out of the bottom. */
 @utility torn {
   mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
