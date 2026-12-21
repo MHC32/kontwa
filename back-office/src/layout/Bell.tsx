@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bell as BellIcon, PackageX, Receipt, Smartphone } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
 import { formatDateTime } from '../lib/format'
+import { canPush, pushIsOn, refreshPush, silencePush, turnPushOn } from '../lib/push'
+import { Button } from '../ui/Button'
 import { Loading } from '../ui/messages'
 import { Sheet } from '../ui/Sheet'
 
@@ -24,6 +26,7 @@ export function Bell({ className }: { className: string }) {
     onSuccess: () => queryClient.setQueryData(COUNT, { unread: 0 }),
   })
   const unread = count.data?.unread ?? 0
+  useEffect(refreshPush, [])
 
   const show = () => {
     setOpen(true)
@@ -49,6 +52,7 @@ export function Bell({ className }: { className: string }) {
       </button>
       {open && (
         <Sheet title="Notifications" onClose={() => setOpen(false)}>
+          {canPush() && <PushChoice />}
           {list.isPending ? (
             <Loading className="p-7">Chargement…</Loading>
           ) : list.data?.notifications.length ? (
@@ -72,5 +76,26 @@ export function Bell({ className }: { className: string }) {
         </Sheet>
       )}
     </>
+  )
+}
+
+/** On this browser, even when Kontwa is closed. */
+function PushChoice() {
+  const [on, setOn] = useState(pushIsOn)
+  const change = useMutation({ mutationFn: () => (on ? silencePush(true) : turnPushOn()), onSuccess: () => setOn(!on) })
+  return (
+    <div className="border-border border-b px-7 pb-5">
+      <p className="mb-3 text-muted">
+        {on ? 'Cet appareil reçoit les notifications, même quand Kontwa est fermé.' : 'Recevez-les sur cet appareil, même quand Kontwa est fermé.'}
+      </p>
+      <Button pending={change.isPending} onClick={() => change.mutate()}>
+        {on ? 'Ne plus les recevoir ici' : 'Activer sur cet appareil'}
+      </Button>
+      {change.error && (
+        <p role="alert" className="mt-3 text-danger">
+          {change.error.message}
+        </p>
+      )}
+    </div>
   )
 }

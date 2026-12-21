@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api } from '../lib/api'
 import { openStore, setOpenStore } from '../lib/open-store'
+import { silencePush } from '../lib/push'
 import type { Right } from './rights'
 
 export type Role = 'owner' | 'manager' | 'seller'
@@ -72,7 +73,10 @@ export const useResetPassword = () =>
 export function useLogout() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: () => api('/auth/session', { method: 'DELETE' }),
+    mutationFn: async () => {
+      await silencePush() // a browser left signed out tells nobody anything
+      await api('/auth/session', { method: 'DELETE' })
+    },
     // Whatever the answer, forget everything cached for this person.
     onSettled: () => {
       queryClient.clear()

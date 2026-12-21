@@ -34,6 +34,7 @@ export const config = {
   // Simulated provider answer delay; 0 turns the simulator off (tests answer by calling the callback).
   fakeMobileDelayMs: Number(process.env.FAKE_MOBILE_DELAY_MS ?? 3000),
   moncash: moncash(), // null: the simulator answers
+  firebaseKeyFile: process.env.GOOGLE_APPLICATION_CREDENTIALS || null, // null: no push, the bell in the screens only
   // Sites allowed to call the API with the back-office cookie (comma-separated), e.g. https://app.example.com
   allowedOrigins: required('ALLOWED_ORIGINS', 'http://localhost:5173')
     .split(',')

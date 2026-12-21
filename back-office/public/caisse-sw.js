@@ -1,5 +1,6 @@
 // The till when the connection is cut. The network always comes first: this only answers when it does not.
 // Sales are not kept here but by the page itself (src/till/offline.ts), which knows what may be sold without the server.
+importScripts('/push-sw.js') // the notifications, the same as in the back-office
 const SHELL = 'kontwa-till-shell'
 const DATA = 'kontwa-till-data' // emptied by the page when the device changes shop
 const KEPT = /^\/api\/(products|categories|payment-methods|discounts|modifiers|settings\/receipt|shifts\/current|restaurant|me|images\/[\w-]+)$/

@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import '../lib/look'
+import { silencePush } from '../lib/push'
 import { Toaster } from '../ui/Toaster'
 import { type Seller, savedSeller, savedStore, saveSession, saveStore, type TillStore } from './device'
 import { forgetShop } from './offline'
@@ -31,6 +32,10 @@ export function TillApp() {
     setSeller(session?.seller ?? null)
     queryClient.clear() // nothing of the previous person stays: discounts and drawer are their own
   }
+  const leave = () => {
+    silencePush() // said with the session of the one who leaves, so before it is closed
+    enter(null)
+  }
   useEffect(() => {
     const lock = () => {
       saveSession(null)
@@ -47,7 +52,7 @@ export function TillApp() {
       ) : !seller ? (
         <PinPad store={store} onEnter={enter} onInstall={() => setInstalling(true)} />
       ) : (
-        <Sell store={store} seller={seller} basket={basket} onBasket={setBasket} onLock={() => enter(null)} />
+        <Sell store={store} seller={seller} basket={basket} onBasket={setBasket} onLock={leave} />
       )}
       <Toaster />
     </>

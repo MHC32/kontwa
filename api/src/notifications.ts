@@ -2,6 +2,7 @@ import { Router } from 'express'
 import type pg from 'pg'
 import { authOf, type Role } from './auth.js'
 import { pool } from './db/pool.js'
+import { PUSH_CHANNEL } from './push.js'
 
 type Kind = 'low_stock' | 'device' | 'refund'
 
@@ -14,12 +15,11 @@ export const formatHtg = (cents: number) => `${htg.format(cents / 100).replace(/
 
 /** Written in the same transaction as what it tells: a sale that rolls back says nothing. */
 export async function notify(db: pg.PoolClient | pg.Pool, n: { storeId: number; kind: Kind; text: string; minRole: Role }) {
-  await db.query('INSERT INTO notifications (store_id, kind, text, min_role) VALUES ($1, $2, $3, $4)', [
-    n.storeId,
-    n.kind,
-    n.text.slice(0, 200),
-    n.minRole,
-  ])
+  await db.query(
+    `WITH n AS (INSERT INTO notifications (store_id, kind, text, min_role) VALUES ($1, $2, $3, $4) RETURNING id)
+     SELECT pg_notify('${PUSH_CHANNEL}', id::text) FROM n`,
+    [n.storeId, n.kind, n.text.slice(0, 200), n.minRole],
+  )
 }
 
 export const notificationsRouter = Router()

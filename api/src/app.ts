@@ -6,6 +6,7 @@ import { config } from './config.js'
 import { errorHandler } from './http.js'
 import { notificationsRouter } from './notifications.js'
 import { intentsRouter, providerRouter } from './payments/mobile.js'
+import { pushRouter } from './push.js'
 import { accountsRouter } from './routes/accounts.js'
 import { catalogRouter } from './routes/catalog.js'
 import { catalogFilesRouter } from './routes/catalog-files.js'
@@ -76,6 +77,7 @@ export function createApp() {
     salesReportsRouter,
     intentsRouter,
     notificationsRouter,
+    pushRouter,
   )
 
   app.use(errorHandler)
