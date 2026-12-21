@@ -7,22 +7,29 @@ import { formatHtg, formatQuantity } from '../../../../shared/money'
 import { useBasket } from '../../lib/basket'
 import { type Colors, font, useColors } from '../../lib/theme'
 import { Button } from '../../ui/Button'
+import { Icon } from '../../ui/Icon'
 
 /** What the customer takes, line by line, and what it comes to with the taxes. Paying is the next step. */
 export default function BasketScreen() {
   const c = useColors()
-  const { lines, change, clear } = useBasket()
+  const { lines, done, change, clear } = useBasket()
   const { gross, taxes, total } = totals({ lines, discounts: [] })
   // The last line taken out: nothing left to show here.
   useEffect(() => {
-    if (lines.length === 0) router.back()
-  }, [lines.length])
+    // Not after a sale: the receipt is on top, and going back would close it.
+    if (lines.length === 0 && !done) router.back()
+  }, [lines.length, done])
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.bg }]}>
       <View style={styles.title}>
-        <Pressable onPress={() => router.back()} accessibilityRole="button" style={[styles.back, { backgroundColor: c.surface }]}>
-          <Text style={[styles.backText, { color: c.text }]}>Retour</Text>
+        <Pressable
+          onPress={() => router.back()}
+          accessibilityRole="button"
+          accessibilityLabel="Retour"
+          style={[styles.back, { backgroundColor: c.surface }]}
+        >
+          <Icon name="back" color={c.text} />
         </Pressable>
         <Text style={[styles.heading, { color: c.text }]} accessibilityRole="header">
           Le panier
@@ -45,7 +52,9 @@ export default function BasketScreen() {
       </ScrollView>
 
       <View style={styles.foot}>
-        <Button label="Continuer la vente" onPress={() => router.back()} />
+        <Pressable onPress={() => router.push('/vendeur/encaisser')} accessibilityRole="button" style={[styles.cta, { backgroundColor: c.mango }]}>
+          <Text style={[styles.ctaText, { color: c.onMango }]}>Encaisser {formatHtg(total)}</Text>
+        </Pressable>
         <Button label="Vider le panier" kind="plain" onPress={clear} />
       </View>
     </SafeAreaView>
@@ -92,8 +101,9 @@ function Figure({ label, cents, big = false, c }: { label: string; cents: number
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   title: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 6 },
-  back: { height: 42, paddingHorizontal: 14, borderRadius: 14, justifyContent: 'center' },
-  backText: { fontFamily: font.medium, fontSize: 14 },
+  back: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  cta: { height: 60, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  ctaText: { fontFamily: font.display, fontSize: 18.4 },
   heading: { fontFamily: font.display, fontSize: 24 },
   list: { padding: 18, gap: 10 },
   row: { flexDirection: 'row', alignItems: 'center', padding: 14, borderRadius: 20, gap: 10 },

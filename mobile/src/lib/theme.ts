@@ -53,4 +53,7 @@ export const font = {
   text: 'Figtree_400Regular',
   medium: 'Figtree_600SemiBold',
   bold: 'Figtree_700Bold',
+  // The receipt: a till's paper is monospaced.
+  mono: 'SometypeMono_400Regular',
+  monoBold: 'SometypeMono_700Bold',
 }

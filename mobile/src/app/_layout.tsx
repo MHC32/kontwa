@@ -1,5 +1,6 @@
 import { Figtree_400Regular, Figtree_600SemiBold, Figtree_700Bold } from '@expo-google-fonts/figtree'
 import { Gabarito_700Bold } from '@expo-google-fonts/gabarito'
+import { SometypeMono_400Regular, SometypeMono_700Bold } from '@expo-google-fonts/sometype-mono'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useFonts } from 'expo-font'
 import { Stack } from 'expo-router'
@@ -14,7 +15,14 @@ SplashScreen.preventAutoHideAsync()
 
 /** The sun stays on screen until the fonts and what the phone remembers are both read: no flash of a wrong screen. */
 export default function RootLayout() {
-  const [fonts, fontError] = useFonts({ Gabarito_700Bold, Figtree_400Regular, Figtree_600SemiBold, Figtree_700Bold })
+  const [fonts, fontError] = useFonts({
+    Gabarito_700Bold,
+    Figtree_400Regular,
+    Figtree_600SemiBold,
+    Figtree_700Bold,
+    SometypeMono_400Regular,
+    SometypeMono_700Bold,
+  })
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry }, mutations: { retry: false } } }))
   const c = useColors()
   const hide = useCallback(() => SplashScreen.hideAsync(), [])

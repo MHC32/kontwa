@@ -1,0 +1,210 @@
+import { router } from 'expo-router'
+import { useEffect, useState } from 'react'
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
+import { cashDue, quickCash, saleItems, totals } from '../../../../shared/basket'
+import { formatAmount, formatHtg, formatWhole, plural } from '../../../../shared/money'
+import { ApiError } from '../../lib/api'
+import { useBasket } from '../../lib/basket'
+import { newClientId, usePaymentMethods, useSell } from '../../lib/checkout'
+import { useSession } from '../../lib/session'
+import { type Colors, font, useColors } from '../../lib/theme'
+import { Awning } from '../../ui/Awning'
+import { Icon, type IconName } from '../../ui/Icon'
+
+// The four ways to pay, in the prototype's order. Only cash is wired on the phone yet: the others come with their lots.
+const WAYS: Array<{ kind: string; name: string; hint: string; icon: IconName }> = [
+  { kind: 'cash', name: 'Espèces', hint: 'Monnaie calculée', icon: 'cash' },
+  { kind: 'mobile', name: 'MonCash', hint: 'Le client confirme', icon: 'phone' },
+  { kind: 'store_card', name: 'Carte Kontwa', hint: 'Posée sur le téléphone', icon: 'nfc' },
+  { kind: 'points', name: 'Points', hint: 'Du client fidèle', icon: 'star' },
+]
+
+/** CSS color-mix: `share` of a, the rest of b, both #rrggbb. */
+const mix = (a: string, b: string, share: number) =>
+  `#${[1, 3, 5]
+    .map((i) => Math.round(Number.parseInt(a.slice(i, i + 2), 16) * share + Number.parseInt(b.slice(i, i + 2), 16) * (1 - share)))
+    .map((n) => n.toString(16).padStart(2, '0'))
+    .join('')}`
+
+/** A note as the customer says it: "1 000", or "497,50" when there are cents. */
+const note = (cents: number) => (cents % 100 ? formatAmount(cents) : formatWhole(cents))
+
+/** What is due, how the customer pays, and the change. The API recounts everything before it writes the ticket. */
+export default function Checkout() {
+  const c = useColors()
+  const { shift, start } = useSession()
+  const { lines, done, finish } = useBasket()
+  const methods = usePaymentMethods()
+  const sell = useSell()
+  // One id per sale, kept while this screen is open: pressing again after a lost answer finds the same ticket.
+  const [clientId] = useState(newClientId)
+  const [given, setGiven] = useState<number | null>(null)
+
+  const cash = methods.data?.paymentMethods.find((m) => m.kind === 'cash')
+  const { total } = totals({ lines, discounts: [] })
+  const due = cash ? cashDue(total, cash) : total
+  const notes = quickCash(due)
+  const tendered = given ?? notes[0] ?? due
+  const count = lines.reduce((sum, l) => sum + l.quantity, 0)
+
+  useEffect(() => {
+    if (lines.length === 0 && !done) router.back()
+  }, [lines.length, done])
+  if (!shift) return null
+
+  const validate = () => {
+    if (!cash) return
+    sell.mutate(
+      { clientId, items: saleItems(lines), payments: [{ methodId: cash.id, tenderedCents: tendered }] },
+      {
+        onSuccess: (sale) => {
+          finish(sale)
+          router.replace('/vendeur/recu')
+        },
+        onError: (error) => {
+          if (error instanceof ApiError && error.status === 401) {
+            start(null)
+            router.replace('/vendeur/pin')
+            return
+          }
+          Alert.alert('Vente non enregistrée', error.message)
+        },
+      },
+    )
+  }
+
+  return (
+    <SafeAreaView style={[styles.screen, { backgroundColor: c.bg }]}>
+      <View style={styles.title}>
+        <Pressable
+          onPress={() => router.back()}
+          accessibilityRole="button"
+          accessibilityLabel="Retour"
+          style={[styles.round, { backgroundColor: c.surface }]}
+        >
+          <Icon name="back" color={c.text} />
+        </Pressable>
+        <Text style={[styles.heading, { color: c.text }]} accessibilityRole="header">
+          Encaisser
+        </Text>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.body}>
+        <View style={[styles.total, { backgroundColor: c.wall }]}>
+          <View style={styles.awning}>
+            <Awning height={20} />
+          </View>
+          <Text style={[styles.totalSmall, { color: c.onWall }]}>À payer</Text>
+          <Text style={[styles.totalBig, { color: c.onWall }]} accessibilityLabel={`À payer : ${formatHtg(due)}`}>
+            {formatHtg(due)}
+          </Text>
+          <Text style={[styles.totalLine, { color: c.onWall }]}>
+            {plural(count, 'article')}, {shift.seller.fullName.trim().split(/\s+/)[0]}
+          </Text>
+        </View>
+
+        <View style={styles.how}>
+          {WAYS.map((way) => (
+            <Way key={way.kind} way={way} on={way.kind === 'cash'} ready={way.kind === 'cash'} c={c} />
+          ))}
+        </View>
+
+        <View style={styles.cash}>
+          <Text style={[styles.cashTitle, { color: c.text }]}>Le client donne</Text>
+          <View style={styles.notes}>
+            {notes.map((v) => {
+              const on = v === tendered
+              return (
+                <Pressable
+                  key={v}
+                  onPress={() => setGiven(v)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: on }}
+                  accessibilityLabel={formatHtg(v)}
+                  style={[styles.note, { backgroundColor: on ? c.strong : c.surface }]}
+                >
+                  <Text style={[styles.noteText, { color: on ? c.onStrong : c.text }]}>{note(v)}</Text>
+                </Pressable>
+              )
+            })}
+          </View>
+        </View>
+
+        <View style={[styles.back, { backgroundColor: c.tint }]}>
+          <Text style={[styles.backLabel, { color: c.onTint }]}>À rendre</Text>
+          <Text style={[styles.backSum, { color: c.onTint }]}>{formatHtg(tendered - due)}</Text>
+        </View>
+      </ScrollView>
+
+      <Pressable
+        onPress={validate}
+        disabled={!cash || sell.isPending}
+        accessibilityRole="button"
+        style={({ pressed }) => [
+          styles.cta,
+          { backgroundColor: c.mango, opacity: !cash || sell.isPending ? 0.6 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] },
+        ]}
+      >
+        <Text style={[styles.ctaText, { color: c.onMango }]}>{sell.isPending ? 'Enregistrement…' : 'Valider la vente'}</Text>
+      </Pressable>
+    </SafeAreaView>
+  )
+}
+
+function Way({ way, on, ready, c }: { way: (typeof WAYS)[number]; on: boolean; ready: boolean; c: Colors }) {
+  return (
+    <View
+      accessible
+      accessibilityRole="button"
+      accessibilityState={{ selected: on, disabled: !ready }}
+      accessibilityLabel={`${way.name}${ready ? '' : ', bientôt sur l’app'}`}
+      style={[
+        styles.way,
+        { backgroundColor: on ? mix(c.wall, c.surface, 0.45) : c.surface, borderColor: on ? c.strong : 'transparent', opacity: ready ? 1 : 0.55 },
+      ]}
+    >
+      <Icon name={way.icon} color={c.text} />
+      <View>
+        <Text style={[styles.wayName, { color: c.text }]}>{way.name}</Text>
+        <Text style={[styles.wayHint, { color: c.muted }]}>{ready ? way.hint : 'Bientôt sur l’app'}</Text>
+      </View>
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  title: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 4 },
+  round: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  heading: { fontFamily: font.display, fontSize: 22.4, letterSpacing: -0.34 },
+  body: { paddingBottom: 110 },
+  total: { marginHorizontal: 18, marginTop: 12, borderRadius: 28, paddingTop: 34, paddingHorizontal: 22, paddingBottom: 20, overflow: 'hidden' },
+  awning: { position: 'absolute', top: 0, left: 0, right: 0 },
+  totalSmall: { fontFamily: font.text, fontSize: 15.2 },
+  totalBig: { fontFamily: font.display, fontSize: 43.2, lineHeight: 45, letterSpacing: -0.65, marginTop: 4 },
+  totalLine: { fontFamily: font.text, fontSize: 14.7, marginTop: 8, opacity: 0.85 },
+  how: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingHorizontal: 18, paddingTop: 16 },
+  way: { width: '48.5%', flexGrow: 1, minHeight: 76, borderRadius: 20, paddingVertical: 13, paddingHorizontal: 14, borderWidth: 2, gap: 6 },
+  wayName: { fontFamily: font.bold, fontSize: 16, lineHeight: 23 },
+  wayHint: { fontFamily: font.text, fontSize: 13.1, lineHeight: 23 },
+  cash: { paddingHorizontal: 18, paddingTop: 16 },
+  cashTitle: { fontFamily: font.bold, fontSize: 15.2 },
+  notes: { flexDirection: 'row', gap: 8, marginTop: 9 },
+  note: { flex: 1, height: 46, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  noteText: { fontFamily: font.bold, fontSize: 15.2 },
+  back: {
+    marginHorizontal: 18,
+    marginTop: 14,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+    borderRadius: 18,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  backLabel: { fontFamily: font.medium, fontSize: 16 },
+  backSum: { fontFamily: font.display, fontSize: 21.6 },
+  cta: { position: 'absolute', left: 18, right: 18, bottom: 22, height: 60, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  ctaText: { fontFamily: font.display, fontSize: 18.4 },
+})

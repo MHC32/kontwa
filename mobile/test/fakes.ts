@@ -12,7 +12,12 @@ export const replace = mockReplace
 const mockPush = jest.fn()
 export const push = mockPush
 jest.mock('expo-router', () => ({
-  router: { replace: (href: string) => mockReplace(href), push: (href: string) => mockPush(href), back: () => {} },
+  router: {
+    replace: (href: string) => mockReplace(href),
+    push: (href: string) => mockPush(href),
+    back: () => {},
+    dismissTo: (href: string) => mockReplace(href),
+  },
   Stack: () => null,
 }))
 

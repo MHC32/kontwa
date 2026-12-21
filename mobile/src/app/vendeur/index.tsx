@@ -127,20 +127,25 @@ export default function Sell() {
       />
 
       {count > 0 && (
-        <Pressable
-          onPress={() => router.push('/vendeur/panier')}
-          accessibilityRole="button"
-          accessibilityLabel={`Panier : ${plural(count, 'article')}, ${formatHtg(total)}`}
-          style={[styles.cart, { backgroundColor: c.slot }]}
-        >
-          <View>
+        // Two ways out of the bar: the count opens the basket to change it, "Encaisser" goes straight to paying.
+        <View style={[styles.cart, { backgroundColor: c.slot }]}>
+          <Pressable
+            onPress={() => router.push('/vendeur/panier')}
+            accessibilityRole="button"
+            accessibilityLabel={`Panier : ${plural(count, 'article')}, ${formatHtg(total)}`}
+            style={styles.cartSum}
+          >
             <Text style={styles.cartSmall}>{plural(count, 'article')}</Text>
             <Text style={styles.cartTotal}>{formatHtg(total)}</Text>
-          </View>
-          <View style={[styles.pay, { backgroundColor: c.mango }]}>
+          </Pressable>
+          <Pressable
+            onPress={() => router.push('/vendeur/encaisser')}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.pay, { backgroundColor: c.mango, transform: [{ scale: pressed ? 0.96 : 1 }] }]}
+          >
             <Text style={[styles.payText, { color: c.onMango }]}>Encaisser</Text>
-          </View>
-        </Pressable>
+          </Pressable>
+        </View>
       )}
     </SafeAreaView>
   )
@@ -250,6 +255,7 @@ const styles = StyleSheet.create({
   },
   cartSmall: { color: '#c9cff5', fontFamily: font.text, fontSize: 13.6 },
   cartTotal: { color: '#fff', fontFamily: font.display, fontSize: 20.8 },
+  cartSum: { flex: 1, height: '100%', justifyContent: 'center' },
   pay: { marginLeft: 'auto', height: 56, paddingHorizontal: 20, borderRadius: 19, justifyContent: 'center' },
   payText: { fontFamily: font.display, fontSize: 17.3 },
 })
