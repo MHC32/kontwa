@@ -21,6 +21,7 @@ database or by a test, not by hope.
 
 ```
 till app (React) ───Bearer token (PIN)──┐
+Android app (Expo) ─Bearer token (PIN)──┤
                                         ├──> API (Express 5, TypeScript) ──> PostgreSQL
 back-office (React) ──session cookie────┘        │
                                                  └── mobile money provider (simulator, or MonCash sandbox)
@@ -30,6 +31,7 @@ back-office (React) ──session cookie────┘        │
 - `back-office/`: Vite, React 19, TypeScript, React Router, TanStack Query, Tailwind CSS 4. In development, Vite serves `/api` on the same origin as the page, so the session cookie stays first-party; colours are CSS variables switched by `data-palette` and `data-theme`.
 
 - The **till** is a second page of the same package, at `/caisse/`: it shares the components, the colours and the API client, ships its own smaller bundle, and installs on a phone from the browser.
+- `mobile/`: the **Android app**, in progress. Expo 58, React Native, Expo Router, TanStack Query, TypeScript strict, Jest and Testing Library. One app for both sides: the first launch asks *seller or customer*. A web page cannot reach NFC payment from a phone, a Bluetooth printer or the camera at full speed; a native app can. The device token is kept in the Android keystore (`expo-secure-store`), never the manager's account.
 
 ### Engineering choices worth a look
 - **A till that survives a bad line**: one basket keeps one id until it is sold, so pressing "Valider" again after a lost answer returns the same ticket. Going back to the PIN keeps the basket; changing shop empties it.
@@ -84,6 +86,15 @@ npm run dev                     # http://localhost:5173, the login screen fills 
                                 # the till: http://localhost:5173/caisse/
 ```
 
+The Android app, with a phone on USB (developer mode on) and the Android SDK installed:
+
+```bash
+cd mobile
+npm ci
+adb reverse tcp:3000 tcp:3000   # the phone's localhost becomes the computer's API
+npm run android                 # builds, installs and opens it on the phone
+```
+
 Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.app`, password `kontwa-demo`. At the till, the owner's PIN is `1111` and the seller's `2222`.
 
 ## Quality checks
@@ -98,6 +109,9 @@ cd ../back-office
 npm test           # Vitest + Testing Library
 npm run test:e2e   # Playwright in Chrome: needs ../api installed, and empties kontwa_test
 npm run typecheck && npm run lint && npm run build
+
+cd ../mobile
+npm test && npm run typecheck && npm run lint
 ```
 
 The same checks run on every push in GitHub Actions (the API against a PostgreSQL service).

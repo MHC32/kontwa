@@ -58,6 +58,24 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # The Android app: its logic and screens, without a phone. Building the APK is a manual step for now.
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+
   # A real browser, the built back-office, the real API and its database.
   e2e:
     runs-on: ubuntu-latest

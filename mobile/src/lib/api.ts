@@ -1,0 +1,48 @@
+/** The API this phone talks to. On USB, `adb reverse tcp:3000 tcp:3000` makes localhost the computer. */
+export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000'
+
+/** An error answered by the API: { error: { code, message } }, plus the HTTP status. 0 means no answer at all. */
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string
+
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
+/** A cut network is worth asking again; a clear "no" from the API is not. */
+export const retry = (failures: number, error: Error) => failures < 3 && !(error instanceof ApiError && error.status >= 400 && error.status < 500)
+
+type Init = { method?: string; body?: unknown; token?: string | null; timeoutMs?: number }
+
+/**
+ * Calls the API with JSON. A phone has no cookie: each call carries its token.
+ * Silence counts as no network: a till waiting forever on a shop's weak signal is worse than an error.
+ */
+export async function api<T>(path: string, { method = 'GET', body, token, timeoutMs = 15_000 }: Init = {}): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      method,
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        Accept: 'application/json',
+        ...(token && { Authorization: `Bearer ${token}` }),
+        ...(body !== undefined && { 'Content-Type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError(0, 'network', 'Pas de connexion au serveur. Vérifiez le réseau et réessayez.')
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => null)
+    throw new ApiError(res.status, data?.error?.code ?? 'unknown', data?.error?.message ?? 'Une erreur est survenue, réessayez.')
+  }
+  return res.status === 204 ? (undefined as T) : ((await res.json().catch(() => null)) as T)
+}
+
+export const imageUrl = (id: string) => `${API_URL}/images/${encodeURIComponent(id)}`
