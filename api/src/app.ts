@@ -10,6 +10,7 @@ import { pushRouter } from './push.js'
 import { accountsRouter } from './routes/accounts.js'
 import { catalogRouter } from './routes/catalog.js'
 import { catalogFilesRouter } from './routes/catalog-files.js'
+import { customerAppRouter, customerPhonesRouter } from './routes/customer-app.js'
 import { customerFilesRouter } from './routes/customer-files.js'
 import { customersRouter } from './routes/customers.js'
 import { devicesRouter } from './routes/devices.js'
@@ -48,6 +49,7 @@ export function createApp() {
   app.use('/auth', authRouter, accountsRouter)
   app.use('/provider', providerRouter) // before requireAuth: authenticated by its signature
   app.use('/images', publicImagesRouter)
+  app.use('/customer', customerAppRouter) // the customer's phone has its own token
   app.use(
     requireAuth,
     storeRouter,
@@ -73,6 +75,7 @@ export function createApp() {
     storeCardsRouter,
     customerFilesRouter, // before customersRouter, which would read "export" as a customer
     customersRouter,
+    customerPhonesRouter,
     reportsRouter,
     salesReportsRouter,
     intentsRouter,

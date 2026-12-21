@@ -32,22 +32,26 @@ export function parseNewPin(body: unknown): string {
 export const cardNotFound = () => new HttpError(404, 'card_not_found', 'Cette carte n’est pas connue dans ce magasin')
 const cardBlocked = () => new HttpError(409, 'card_blocked', 'Cette carte est bloquée')
 
-export type Tap = { cardId: number; customerId: number; tokenHash: string; pinChecked: boolean }
+/** `phoneTap`: read from the customer's phone, for one sale (customer-phones.ts). */
+export type Tap = { cardId: number; customerId: number; tokenHash: string; pinChecked: boolean; phoneTap: string | null }
 
 /**
  * Finds the tapped card and checks the PIN if one was typed. Runs before the sale's transaction:
  * a failed try must stay counted even though the sale is rolled back.
  */
 export async function readTap(businessId: number, token: string, pin: string | undefined): Promise<Tap> {
-  const tokenHash = hashCardToken(token)
-  const { rows } = await pool.query<{ id: number; customer_id: number; pin_hmac: string; status: string }>(
-    'SELECT id, customer_id, pin_hmac, status FROM store_cards WHERE business_id = $1 AND token_hash = $2',
-    [businessId, tokenHash],
+  const tapped = hashCardToken(token)
+  const { rows } = await pool.query<{ id: number; customer_id: number; pin_hmac: string; status: string; token_hash: string }>(
+    `SELECT id, customer_id, pin_hmac, status, token_hash FROM store_cards WHERE business_id = $1
+       AND (token_hash = $2 OR customer_id = (SELECT customer_id FROM phone_taps WHERE token_hash = $2 AND expires_at > now()))`,
+    [businessId, tapped],
   )
   const card = rows[0]
   if (!card) throw cardNotFound()
+  const tokenHash = card.token_hash
+  const phoneTap = tokenHash === tapped ? null : tapped
   if (card.status === 'blocked') throw cardBlocked()
-  if (pin === undefined) return { cardId: card.id, customerId: card.customer_id, tokenHash, pinChecked: false }
+  if (pin === undefined) return { cardId: card.id, customerId: card.customer_id, tokenHash, pinChecked: false, phoneTap }
 
   // Each try is counted before it is checked, so tries sent together cannot share one count.
   const counted = await pool.query<{ pin_failures: number }>(
@@ -57,7 +61,7 @@ export async function readTap(businessId: number, token: string, pin: string | u
   if (!counted.rows[0]) throw cardBlocked()
   if (timingSafeEqual(Buffer.from(card.pin_hmac, 'hex'), Buffer.from(cardPinHmac(tokenHash, pin), 'hex'))) {
     await pool.query('UPDATE store_cards SET pin_failures = 0 WHERE id = $1 AND token_hash = $2', [card.id, tokenHash])
-    return { cardId: card.id, customerId: card.customer_id, tokenHash, pinChecked: true }
+    return { cardId: card.id, customerId: card.customer_id, tokenHash, pinChecked: true, phoneTap }
   }
   if (counted.rows[0].pin_failures < MAX_PIN_FAILURES) throw new HttpError(401, 'card_pin_invalid', 'PIN de la carte incorrect')
   await withTransaction(async (db) => {
@@ -78,6 +82,13 @@ export async function chargeCard(db: pg.PoolClient, tap: Tap, sale: { amountCent
   const card = rows[0]
   if (!card) throw cardNotFound()
   if (card.status === 'blocked') throw cardBlocked()
+  if (tap.phoneTap) {
+    const once = await db.query(
+      'UPDATE phone_taps SET ticket_id = $2 WHERE token_hash = $1 AND ticket_id IS NULL AND store_id = $3 AND expires_at > now()',
+      [tap.phoneTap, sale.ticketId, sale.storeId],
+    )
+    if (!once.rowCount) throw new HttpError(409, 'phone_code_used', 'Relisez le téléphone du client : ce code a déjà servi')
+  }
   const pinless = card.pinless_cents + sale.amountCents
   if (!tap.pinChecked && (sale.amountCents >= card.pin_from || pinless > card.pinless_max)) {
     throw new HttpError(422, 'card_pin_required', 'Le client doit taper le PIN de sa carte')

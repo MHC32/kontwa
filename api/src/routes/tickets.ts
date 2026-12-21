@@ -4,6 +4,7 @@ import type pg from 'pg'
 import { z } from 'zod'
 import { type Auth, approverFor, authOf, pinSchema } from '../auth.js'
 import { type Component, lockWithParts, recipeCost, times } from '../components.js'
+import { tellCustomer } from '../customer-phones.js'
 import { customerNotFound, markEarned } from '../customers.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
@@ -546,6 +547,11 @@ ticketsRouter.post('/tickets', async (req, res) => {
       }
     }
     const ticket = (await findByClientId(db, storeId, clientId))!
+    if (customerId !== null) {
+      const points = earnedPoints - spentPoints
+      const said = points ? ` ${points > 0 ? '+' : '−'}${Math.abs(points)} pwen.` : ''
+      await tellCustomer(db, { customerId, tag: created.code, text: `Achat de ${formatHtg(totalCents)}.${said}` })
+    }
     const cardEarned = customerId !== null && (await markEarned(db, businessId, customerId)) > 0
     // ponytail: these two are only in the first answer; a replay returns the ticket without them.
     return [201, { ...ticket, ...(warnings.length && { warnings }), ...(cardEarned && { cardEarned }) }] as const

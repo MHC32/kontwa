@@ -5,6 +5,7 @@ import pg from 'pg'
 import { z } from 'zod'
 import { authOf } from './auth.js'
 import { config } from './config.js'
+import { CUSTOMER_CHANNEL } from './customer-phones.js'
 import { pool } from './db/pool.js'
 
 /** Postgres delivers it when the transaction commits, and never when it rolls back. */
@@ -12,7 +13,8 @@ export const PUSH_CHANNEL = 'kontwa_push'
 
 const keySchema = z.object({ project_id: z.string(), client_email: z.string(), private_key: z.string(), token_uri: z.url() })
 type Key = z.infer<typeof keySchema>
-export type PushMessage = { title: string; body: string; data: Record<string, string> }
+/** `tag`: two messages with the same one show as one. */
+export type PushMessage = { title: string; body: string; data: Record<string, string>; tag?: string }
 /** Whether the phone is still there: a token nobody answers for is forgotten. */
 export type Send = (token: string, message: PushMessage) => Promise<'sent' | 'gone'>
 
@@ -41,7 +43,7 @@ export function createSender(key: Key, call: typeof fetch = fetch): Send {
     return access.token
   }
 
-  return async (token, { title, body, data }) => {
+  return async (token, { title, body, data, tag }) => {
     const response = await call(`https://fcm.googleapis.com/v1/projects/${key.project_id}/messages:send`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${await accessToken()}`, 'Content-Type': 'application/json' },
@@ -50,7 +52,7 @@ export function createSender(key: Key, call: typeof fetch = fetch): Send {
           token,
           notification: { title, body },
           data,
-          android: { priority: 'HIGH', notification: { channel_id: 'shop' } },
+          android: { priority: 'HIGH', notification: { channel_id: 'shop', tag } },
           webpush: { headers: { Urgency: 'high' } },
         },
       }),
@@ -105,11 +107,30 @@ export async function pushNotification(id: number, send: Send): Promise<void> {
   if (gone.length) await pool.query('DELETE FROM push_tokens WHERE token = ANY($1)', [gone])
 }
 
+const customerMessage = z.object({ customerId: z.number(), phoneId: z.number().optional(), tag: z.string(), text: z.string() })
+
+/** A purchase, or the account taken to another phone: told to the customer, with the name of the shop. */
+// ponytail: two servers would both send it, and the tag shows them as one; a table like the shop's when that is not enough.
+export async function pushToCustomer(payload: string, send: Send): Promise<void> {
+  const { customerId, phoneId, tag, text } = customerMessage.parse(JSON.parse(payload))
+  const { rows } = await pool.query<{ token: string; shop: string }>(
+    `SELECT p.push_token AS token, b.name AS shop FROM customers c JOIN businesses b ON b.id = c.business_id
+     JOIN customer_phones p ON p.id = coalesce($2, (SELECT phone_id FROM customer_phone_links WHERE customer_id = c.id))
+     WHERE c.id = $1 AND p.push_token IS NOT NULL`,
+    [customerId, phoneId ?? null],
+  )
+  const phone = rows[0]
+  if (!phone) return
+  const gone = await sendAll([phone.token], { title: phone.shop, body: text, data: { kind: 'customer' }, tag }, send)
+  if (gone.length) await pool.query('UPDATE customer_phones SET push_token = NULL WHERE push_token = $1', [phone.token])
+}
+
 /** Listens for as long as the server runs. Without a key nothing is sent: the bell in the screens still tells everything. */
 export function startPush(): void {
   if (!config.firebaseKeyFile) return
   const send = createSender(keySchema.parse(JSON.parse(readFileSync(config.firebaseKeyFile, 'utf8'))))
   const push = (id: number) => pushNotification(id, send).catch((error) => console.error(error))
+  const tell = (payload: string) => pushToCustomer(payload, send).catch((error) => console.error(error))
   const listen = async () => {
     const client = new pg.Client({ connectionString: config.databaseUrl })
     let retried = false
@@ -121,10 +142,10 @@ export function startPush(): void {
     }
     client.on('error', again)
     client.on('end', again)
-    client.on('notification', ({ payload }) => push(Number(payload)))
+    client.on('notification', ({ channel, payload = '' }) => (channel === CUSTOMER_CHANNEL ? tell(payload) : push(Number(payload))))
     try {
       await client.connect()
-      await client.query(`LISTEN ${PUSH_CHANNEL}`)
+      await client.query(`LISTEN ${PUSH_CHANNEL}; LISTEN ${CUSTOMER_CHANNEL}`)
       // What was written while nobody listened. Older than that, a push would only confuse: the bell has it.
       const { rows } = await client.query<{ id: number }>(
         `SELECT id FROM notifications WHERE pushed_at IS NULL AND created_at > now() - interval '10 minutes'`,
