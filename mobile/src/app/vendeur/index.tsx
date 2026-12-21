@@ -1,18 +1,25 @@
 import { router } from 'expo-router'
 import { useEffect, useState } from 'react'
-import { FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { Alert, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { type Product, totals } from '../../../../shared/basket'
-import { formatHtg, plural } from '../../../../shared/money'
+import { formatHtg, formatTime, plural } from '../../../../shared/money'
 import { ApiError, imageUrl } from '../../lib/api'
 import { useBasket } from '../../lib/basket'
 import { useSession } from '../../lib/session'
-import { useCategories, useProducts } from '../../lib/shelf'
+import { useCategories, useClock, useProducts } from '../../lib/shelf'
 import { type Colors, font, useColors } from '../../lib/theme'
+import { Icon } from '../../ui/Icon'
 import { ShopLogo } from '../../ui/ShopLogo'
 
 /** Sizes, extras, a price or a weight to type: asked in the next step of this lot. Until then such an item waits. */
 const asksFirst = (p: Product) => p.priceCents === null || p.soldBy === 'weight' || p.modifierIds.length > 0 || p.familyId !== null
+
+/** "08:02" → "8 h 02", the way the time is said at the counter. */
+const spoken = (iso: string) => {
+  const [hours = '', minutes = ''] = formatTime(iso).match(/\d+/g) ?? []
+  return `${Number(hours)} h ${minutes}`
+}
 
 /** The shelf: touch an item, it goes into the basket floating at the bottom. */
 export default function Sell() {
@@ -23,6 +30,7 @@ export default function Sell() {
   const [categoryId, setCategoryId] = useState<number | null>(null)
   const products = useProducts(search.trim(), categoryId)
   const categories = useCategories()
+  const clock = useClock()
 
   const leave = () => {
     start(null)
@@ -38,6 +46,12 @@ export default function Sell() {
   const count = lines.reduce((sum, l) => sum + l.quantity, 0)
   const { total } = totals({ lines, discounts: [] })
   const inBasket = (id: number) => lines.filter((l) => l.item.id === id).reduce((sum, l) => sum + l.quantity, 0)
+  const firstName = shift.seller.fullName.trim().split(/\s+/)[0]
+  const since = clock.data?.open ? `, depuis ${spoken(clock.data.open.inAt)}` : ''
+  // ponytail: no printer is paired yet; lot C pairs the PT-210 over Bluetooth and lights the green dot.
+  const printer = () => Alert.alert('Imprimante', 'Aucune imprimante connectée. Les tickets s’affichent à l’écran.')
+  // ponytail: the camera scanner comes with lot D; typing the barcode in the search already finds the item.
+  const scan = () => Alert.alert('Scanner', 'Tapez le code-barres dans la recherche : le scanner par la caméra arrive bientôt.')
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.bg }]} edges={['top']}>
@@ -47,21 +61,46 @@ export default function Sell() {
           <Text style={[styles.shop, { color: c.text }]} numberOfLines={1}>
             {till.name}
           </Text>
-          <Text style={[styles.small, { color: c.muted }]}>{shift.seller.fullName}</Text>
+          <Text style={[styles.small, { color: c.muted }]} numberOfLines={1}>
+            {firstName}
+            {since}
+          </Text>
         </View>
-        <Pressable onPress={leave} accessibilityRole="button" style={[styles.round, { backgroundColor: c.surface }]}>
-          <Text style={[styles.roundText, { color: c.text }]}>Fermer</Text>
-        </Pressable>
+        <View style={styles.tools}>
+          <Pressable
+            onPress={printer}
+            accessibilityRole="button"
+            accessibilityLabel="Imprimante non connectée"
+            style={[styles.round, { backgroundColor: c.surface }]}
+          >
+            <Icon name="printer" color={c.text} />
+          </Pressable>
+          <Pressable
+            onPress={leave}
+            accessibilityRole="button"
+            accessibilityLabel="Fermer la caisse"
+            style={[styles.round, { backgroundColor: c.surface }]}
+          >
+            <Icon name="out" color={c.text} />
+          </Pressable>
+        </View>
       </View>
 
-      <TextInput
-        value={search}
-        onChangeText={setSearch}
-        placeholder="Chercher un article"
-        placeholderTextColor={c.muted}
-        accessibilityLabel="Chercher un article"
-        style={[styles.search, { backgroundColor: c.surface, color: c.text }]}
-      />
+      <View style={[styles.search, { backgroundColor: c.surface }]}>
+        <Icon name="search" color={c.muted} />
+        <TextInput
+          value={search}
+          onChangeText={setSearch}
+          placeholder="Article ou code-barres"
+          placeholderTextColor={c.muted}
+          accessibilityLabel="Article ou code-barres"
+          style={[styles.searchInput, { color: c.text }]}
+        />
+        <Pressable onPress={scan} accessibilityRole="button" style={[styles.scan, { backgroundColor: c.wall }]}>
+          <Icon name="scan" color={c.onWall} size={20} />
+          <Text style={[styles.scanText, { color: c.onWall }]}>Scanner</Text>
+        </Pressable>
+      </View>
 
       {/* A fixed band: a horizontal list measures itself too short on Android and cut the chips. */}
       <View style={styles.chipsRow}>
@@ -99,7 +138,7 @@ export default function Sell() {
             <Text style={styles.cartTotal}>{formatHtg(total)}</Text>
           </View>
           <View style={[styles.pay, { backgroundColor: c.mango }]}>
-            <Text style={[styles.payText, { color: c.onMango }]}>Voir le panier</Text>
+            <Text style={[styles.payText, { color: c.onMango }]}>Encaisser</Text>
           </View>
         </Pressable>
       )}
@@ -154,15 +193,27 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 12 },
   who: { flex: 1 },
-  shop: { fontFamily: font.display, fontSize: 18 },
-  small: { fontFamily: font.text, fontSize: 14 },
-  round: { height: 42, paddingHorizontal: 14, borderRadius: 14, justifyContent: 'center' },
-  roundText: { fontFamily: font.medium, fontSize: 14 },
-  search: { marginHorizontal: 18, height: 50, borderRadius: 18, paddingHorizontal: 16, fontFamily: font.text, fontSize: 16 },
-  chipsRow: { height: 58, flexShrink: 0 },
-  chips: { gap: 8, paddingHorizontal: 18, alignItems: 'center' },
+  shop: { fontFamily: font.display, fontSize: 17.3, lineHeight: 19 },
+  small: { fontFamily: font.text, fontSize: 13.6 },
+  tools: { flexDirection: 'row', gap: 6 },
+  round: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  search: {
+    marginHorizontal: 18,
+    height: 50,
+    borderRadius: 18,
+    paddingLeft: 16,
+    paddingRight: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  searchInput: { flex: 1, height: 50, fontFamily: font.text, fontSize: 16, padding: 0 },
+  scan: { height: 40, paddingHorizontal: 13, borderRadius: 13, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  scanText: { fontFamily: font.bold, fontSize: 14.4 },
+  chipsRow: { height: 54, flexShrink: 0 },
+  chips: { gap: 8, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 4, alignItems: 'center' },
   chip: { height: 36, paddingHorizontal: 15, borderRadius: 18, justifyContent: 'center' },
-  chipText: { fontFamily: font.medium, fontSize: 15 },
+  chipText: { fontFamily: font.medium, fontSize: 14.7 },
   grid: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 120, gap: 11 },
   row: { gap: 11 },
   empty: { fontFamily: font.text, fontSize: 16, textAlign: 'center', marginTop: 40 },
@@ -195,10 +246,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingLeft: 20,
     paddingRight: 8,
-    elevation: 8,
+    boxShadow: '0 20px 34px -16px #1d2040b0',
   },
-  cartSmall: { color: '#c9cff5', fontFamily: font.text, fontSize: 14 },
-  cartTotal: { color: '#fff', fontFamily: font.display, fontSize: 21 },
+  cartSmall: { color: '#c9cff5', fontFamily: font.text, fontSize: 13.6 },
+  cartTotal: { color: '#fff', fontFamily: font.display, fontSize: 20.8 },
   pay: { marginLeft: 'auto', height: 56, paddingHorizontal: 20, borderRadius: 19, justifyContent: 'center' },
-  payText: { fontFamily: font.display, fontSize: 17 },
+  payText: { fontFamily: font.display, fontSize: 17.3 },
 })

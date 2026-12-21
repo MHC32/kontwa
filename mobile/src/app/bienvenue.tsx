@@ -5,10 +5,10 @@ import { SvgXml } from 'react-native-svg'
 import type { Side } from '../lib/saved'
 import { useSession } from '../lib/session'
 import { font, useColors } from '../lib/theme'
-import { Arrow } from '../ui/Arrow'
 import { Awning } from '../ui/Awning'
 import { SOLEY } from '../ui/cards'
 import { Halo } from '../ui/Halo'
+import { Icon } from '../ui/Icon'
 import { Sun } from '../ui/Sun'
 
 /** The first screen, once: no shop is known yet, so this is the Kontwa sun and nothing else. */
@@ -41,7 +41,7 @@ export default function Welcome() {
           <Text style={[styles.pickTitle, styles.belowAwning, { color: c.onWall }]}>Je vends</Text>
           <Text style={[styles.pickText, { color: c.onWall }]}>Ouvrir la caisse du magasin</Text>
           <View style={[styles.go, { backgroundColor: c.surface }]}>
-            <Arrow color={c.text} />
+            <Icon name="next" color={c.text} />
           </View>
         </Pressable>
 
@@ -58,7 +58,7 @@ export default function Welcome() {
           <Text style={[styles.pickTitle, { color: c.onMango }]}>Je suis client</Text>
           <Text style={[styles.pickText, { color: c.onMango }]}>Mes points, mes cartes, payer avec mon téléphone</Text>
           <View style={[styles.go, { backgroundColor: c.surface }]}>
-            <Arrow color={c.text} />
+            <Icon name="next" color={c.text} />
           </View>
         </Pressable>
 

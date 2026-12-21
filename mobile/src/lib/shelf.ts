@@ -27,3 +27,13 @@ export function useCategories() {
   const token = useSession().shift?.token
   return useQuery({ queryKey: ['categories'], queryFn: () => api<{ categories: Category[] }>('/categories', { token }), enabled: !!token })
 }
+
+/** When the seller clocked in today, if they did: "Nadia, depuis 8 h 02". */
+export function useClock() {
+  const token = useSession().shift?.token
+  return useQuery({
+    queryKey: ['clock'],
+    queryFn: () => api<{ open: { inAt: string } | null }>('/timecards/mine', { token }),
+    enabled: !!token,
+  })
+}
