@@ -4,6 +4,7 @@ import helmet from 'helmet'
 import { authRouter, requireAuth } from './auth.js'
 import { config } from './config.js'
 import { errorHandler } from './http.js'
+import { notificationsRouter } from './notifications.js'
 import { intentsRouter, providerRouter } from './payments/mobile.js'
 import { accountsRouter } from './routes/accounts.js'
 import { catalogRouter } from './routes/catalog.js'
@@ -74,6 +75,7 @@ export function createApp() {
     reportsRouter,
     salesReportsRouter,
     intentsRouter,
+    notificationsRouter,
   )
 
   app.use(errorHandler)

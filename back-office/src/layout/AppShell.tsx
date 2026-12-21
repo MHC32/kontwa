@@ -6,6 +6,7 @@ import { rememberStore } from '../lib/known-store'
 import { toggleTheme, useLook } from '../lib/look'
 import { StoreSwitcher } from '../stores/StoreSwitcher'
 import { Toaster } from '../ui/Toaster'
+import { Bell } from './Bell'
 import { CounterBar } from './CounterBar'
 import { navFor } from './nav'
 
@@ -32,8 +33,9 @@ export function AppShell({ me }: { me: Me }) {
         Aller au contenu
       </a>
       <aside className="sticky top-0 hidden h-dvh flex-col overflow-y-auto bg-wall py-7 pl-5 text-on-wall md:flex">
-        <div className="flex pr-3">
+        <div className="flex items-start gap-1 pr-3">
           <StoreSwitcher me={me} size="normal" />
+          <Bell className="ml-auto grid size-11 shrink-0 place-items-center rounded-[10px] hover:bg-wall-deep" />
         </div>
         <nav aria-label="Navigation principale" className="mt-9 flex flex-col gap-1">
           {navFor(me).map(({ to, label, icon: Icon }) => (
@@ -70,6 +72,7 @@ export function AppShell({ me }: { me: Me }) {
       <div className="min-w-0 pb-28 md:pb-0">
         <header className="flex items-center gap-3 bg-wall px-5 py-3 text-on-wall md:hidden">
           <StoreSwitcher me={me} size="small" />
+          <Bell className="ml-auto grid size-11 place-items-center rounded-[10px] hover:bg-wall-deep" />
         </header>
         <main id="contenu" tabIndex={-1} className="outline-none px-5 pt-7 pb-12 md:px-[clamp(1.5rem,3vw,2.8rem)] md:pt-9">
           <Outlet />

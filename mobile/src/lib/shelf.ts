@@ -37,3 +37,16 @@ export function useClock() {
     enabled: !!token,
   })
 }
+
+export type Notice = { id: number; kind: 'low_stock' | 'device' | 'refund'; text: string; createdAt: string; unread: boolean }
+
+/** How many notifications are new: asked every 30 s while the till is open, not in tests where a timer would outlive them. */
+export function useUnread() {
+  const token = useSession().shift?.token
+  return useQuery({
+    queryKey: ['notifications', 'count'],
+    queryFn: () => api<{ unread: number }>('/notifications/count', { token }),
+    enabled: !!token,
+    refetchInterval: process.env.NODE_ENV === 'test' ? false : 30_000,
+  })
+}

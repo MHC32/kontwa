@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { authOf, hashToken, requireRight, requireRole } from '../auth.js'
 import { pool } from '../db/pool.js'
 import { HttpError } from '../http.js'
+import { notify } from '../notifications.js'
 import { MY_STORES } from './stores.js'
 
 export const devicesRouter = Router()
@@ -21,6 +22,8 @@ devicesRouter.post('/devices', requireRight('settings'), async (req, res) => {
     [me.businessId, me.employeeId, me.role, body.storeId, body.name, hashToken(token)],
   )
   if (!rows[0]) throw new HttpError(403, 'store_forbidden', 'Vous ne travaillez pas dans ce magasin')
+  // A till nobody expected is the first sign of a lost manager password.
+  await notify(pool, { storeId: body.storeId, kind: 'device', text: `Nouvelle caisse installée : ${body.name}`, minRole: 'manager' })
   res.status(201).json({ id: rows[0].id, token })
 })
 

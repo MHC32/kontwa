@@ -7,7 +7,7 @@ import { formatHtg, formatTime, plural } from '../../../../shared/money'
 import { ApiError, imageUrl } from '../../lib/api'
 import { useBasket } from '../../lib/basket'
 import { useSession } from '../../lib/session'
-import { useCategories, useClock, useProducts } from '../../lib/shelf'
+import { useCategories, useClock, useProducts, useUnread } from '../../lib/shelf'
 import { type Colors, font, useColors } from '../../lib/theme'
 import { Icon } from '../../ui/Icon'
 import { ShopLogo } from '../../ui/ShopLogo'
@@ -31,11 +31,18 @@ export default function Sell() {
   const products = useProducts(search.trim(), categoryId)
   const categories = useCategories()
   const clock = useClock()
+  const unread = useUnread().data?.unread ?? 0
 
   const leave = () => {
     start(null)
     router.replace('/vendeur/pin')
   }
+  // The prototype's head has two tools, the printer and the bell: closing the till is a touch on the shop, and asks first.
+  const askLeave = () =>
+    Alert.alert('Fermer la caisse ?', 'La personne suivante tapera son propre PIN.', [
+      { text: 'Annuler', style: 'cancel' },
+      { text: 'Fermer', onPress: leave },
+    ])
   // The shift is over (12 h, or the PIN was changed): the next person types theirs.
   const expired = [products.error, categories.error].some((e) => e instanceof ApiError && e.status === 401)
   useEffect(() => {
@@ -56,16 +63,18 @@ export default function Sell() {
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.bg }]} edges={['top']}>
       <View style={styles.head}>
-        <ShopLogo name={till.name} logoId={till.logoId} size={42} />
-        <View style={styles.who}>
-          <Text style={[styles.shop, { color: c.text }]} numberOfLines={1}>
-            {till.name}
-          </Text>
-          <Text style={[styles.small, { color: c.muted }]} numberOfLines={1}>
-            {firstName}
-            {since}
-          </Text>
-        </View>
+        <Pressable onPress={askLeave} accessibilityRole="button" accessibilityLabel="Fermer la caisse" style={styles.shopButton}>
+          <ShopLogo name={till.name} logoId={till.logoId} size={42} />
+          <View style={styles.who}>
+            <Text style={[styles.shop, { color: c.text }]} numberOfLines={1}>
+              {till.name}
+            </Text>
+            <Text style={[styles.small, { color: c.muted }]} numberOfLines={1}>
+              {firstName}
+              {since}
+            </Text>
+          </View>
+        </Pressable>
         <View style={styles.tools}>
           <Pressable
             onPress={printer}
@@ -76,12 +85,13 @@ export default function Sell() {
             <Icon name="printer" color={c.text} />
           </Pressable>
           <Pressable
-            onPress={leave}
+            onPress={() => router.push('/vendeur/notifications')}
             accessibilityRole="button"
-            accessibilityLabel="Fermer la caisse"
+            accessibilityLabel={unread ? `Notifications, ${unread} nouvelles` : 'Notifications'}
             style={[styles.round, { backgroundColor: c.surface }]}
           >
-            <Icon name="out" color={c.text} />
+            <Icon name="bell" color={c.text} />
+            {unread > 0 && <View style={[styles.dot, { backgroundColor: c.mango, borderColor: c.surface }]} />}
           </Pressable>
         </View>
       </View>
@@ -201,6 +211,8 @@ const styles = StyleSheet.create({
   shop: { fontFamily: font.display, fontSize: 17.3, lineHeight: 19 },
   small: { fontFamily: font.text, fontSize: 13.6 },
   tools: { flexDirection: 'row', gap: 6 },
+  shopButton: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  dot: { position: 'absolute', top: 8, right: 8, width: 10, height: 10, borderRadius: 5, borderWidth: 2 },
   round: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   search: {
     marginHorizontal: 18,

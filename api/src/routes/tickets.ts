@@ -11,6 +11,7 @@ import { changesBetween, sendToKitchen, serviceSchema } from '../kitchen.js'
 import { lineKey, lineQuantity, linesSchema } from '../lines.js'
 import { LINE_OPTIONS, readOptions } from '../modifiers.js'
 import { discountCents, lineTotalCents, type RoundingRule, refundLineCents, roundCash, spreadDiscount } from '../money.js'
+import { formatHtg, notify } from '../notifications.js'
 import { cardTokenSchema, chargeCard, moveBalance, readTap } from '../payments/store-card.js'
 import { TIMEZONE } from '../period.js'
 import { movePoints, POINT_CENTS, pointsFor, pointsKept, TICKET_POINTS } from '../points.js'
@@ -873,7 +874,14 @@ ticketsRouter.post('/tickets/:id/refund', async (req, res) => {
         [lineId, line.id],
       )
     }
-    return [201, (await findByClientId(db, storeId, body.clientId))!] as const
+    const refund = (await findByClientId(db, storeId, body.clientId))!
+    await notify(db, {
+      storeId,
+      kind: 'refund',
+      text: `Remboursement de ${formatHtg(refund.totalCents)}${refund.code ? ` (ticket ${refund.code})` : ''}`,
+      minRole: 'manager',
+    })
+    return [201, refund] as const
   }).catch(async (error) => {
     if (!isDuplicateSale(error)) throw error
     return [200, assertSameRefund((await findByClientId(pool, storeId, body.clientId))!, saleId, body)] as const

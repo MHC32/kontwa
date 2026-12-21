@@ -89,3 +89,14 @@ test('a shift the API no longer knows sends the seller back to the PIN', async (
   await render(<Sell />, { wrapper: wrap })
   await waitFor(() => expect(replace).toHaveBeenCalledWith('/vendeur/pin'))
 })
+
+test('the bell says how many are new and opens the list', async () => {
+  fakeApi({
+    'GET /categories': { body: { categories: [] } },
+    'GET /products?limit=100&search=': { body: { products: [] } },
+    'GET /notifications/count': { body: { unread: 3 } },
+  })
+  await render(<Sell />, { wrapper: wrap })
+  await fireEvent.press(await screen.findByRole('button', { name: 'Notifications, 3 nouvelles' }))
+  expect(push).toHaveBeenCalledWith('/vendeur/notifications')
+})

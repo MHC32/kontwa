@@ -1,6 +1,7 @@
 import { ChefHat, Lock, ReceiptText, ScanLine, ShoppingBasket, Wallet } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { type Option, useModifiers } from '../catalog/modifiers'
+import { Bell } from '../layout/Bell'
 import { formatHtg, formatQuantity, plural } from '../lib/format'
 import { imageUrl } from '../lib/image'
 import { useSendOnce } from '../lib/send-once'
@@ -150,6 +151,7 @@ export function Sell({ store, seller, basket: saved, onBasket, onLock }: SellPro
           <Wallet className="size-6" aria-hidden="true" />
           {shift.data?.shift && <span aria-hidden="true" className="absolute top-2 right-2 size-2.5 rounded-full bg-accent" />}
         </button>
+        <Bell className={headerButton} />
         <button type="button" onClick={onLock} aria-label="Verrouiller la caisse" className={headerButton}>
           <Lock className="size-5" aria-hidden="true" />
         </button>

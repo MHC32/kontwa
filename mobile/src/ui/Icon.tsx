@@ -13,6 +13,7 @@ const PATHS = {
   star: 'M12 4l2.3 4.8 5.2.7-3.8 3.6.9 5.2L12 15.8 7.4 18.3l.9-5.2L4.5 9.5l5.2-.7z',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   wa: 'M4.5 19.5l1.2-3.6A7.5 7.5 0 1 1 8.4 18.5z',
+  bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0',
   // Leaving the till: a door and an arrow going out.
   out: 'M14 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 8l-4 4 4 4M6 12h9',
 }
