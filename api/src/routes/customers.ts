@@ -164,6 +164,7 @@ customersRouter.get('/customers/:id', requireRole('manager'), async (req, res) =
   const id = idOf(req.params)
   const { rows } = await pool.query(
     `SELECT ${IDENTITY}, c.note, c.email, c.address, c.created_at AS "createdAt",
+            (SELECT linked_at FROM customer_phone_links WHERE customer_id = c.id) AS "phoneLinkedAt",
             (SELECT json_build_object('id', k.id, 'cardNumber', k.card_number, 'design', k.design, 'status', k.status, 'balanceCents', k.balance_cents)
              FROM store_cards k WHERE k.customer_id = c.id) AS card,
             -- Every shop of the business: the customer is the same person in all of them.

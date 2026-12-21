@@ -28,6 +28,7 @@ const DETAIL = {
   address: 'Delmas 33',
   pointMovements: [{ id: 5, kind: 'earned', points: 30, balance: 30, reason: null, createdAt: ROW.lastSaleAt, employeeName: 'Jean', ticketId: 8 }],
   createdAt: ROW.lastSaleAt,
+  phoneLinkedAt: null,
   card: null,
   tickets: [
     { ...TICKET, id: 8, code: 'ICI', storeId: 1, storeName: 'Boutik' },
@@ -41,7 +42,8 @@ function setup(path: string) {
   const sent: Array<{ call: string; body: unknown }> = []
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== 'GET') {
-      sent.push({ call: `${init.method} ${url}`, body: JSON.parse(String(init.body)) })
+      sent.push({ call: `${init.method} ${url}`, body: init.body && JSON.parse(String(init.body)) })
+      if (url.endsWith('/phone-link')) return reply({ code: 'ABCD2345', expiresAt: '2026-12-21T19:15:00Z' })
       return reply({ id: 3 })
     }
     if (url === '/api/me') return reply({ id: 2, fullName: 'Rose', role: 'owner', rights: EVERY_RIGHT, email: null, store: SHOP, stores: [SHOP] })
@@ -92,6 +94,14 @@ it('takes points away only with a reason', async () => {
   await user.type(screen.getByLabelText(/Pourquoi/), 'Erreur de caisse')
   await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
   expect(sent).toEqual([{ call: 'POST /api/customers/3/points', body: { points: -12, reason: 'Erreur de caisse' } }])
+})
+
+it('gives a code to link the phone of a customer, to scan or to type', async () => {
+  const { sent, user } = setup('/clients/3')
+  await user.click(await screen.findByRole('button', { name: 'Lier un téléphone' }))
+  expect(await screen.findByText('ABCD 2345')).toBeInTheDocument()
+  expect(screen.getByRole('img', { name: /QR code/ })).toBeInTheDocument()
+  expect(sent).toEqual([{ call: 'POST /api/customers/3/phone-link', body: undefined }])
 })
 
 it('counts what is missing in the words of each rule', () => {

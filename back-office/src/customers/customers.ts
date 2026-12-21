@@ -51,6 +51,7 @@ export type CustomerDetail = Pick<Customer, 'id' | 'number' | 'fullName' | 'phon
   email: string | null
   address: string | null
   createdAt: string
+  phoneLinkedAt: string | null
   card: { id: number; cardNumber: string; design: DesignId; status: 'active' | 'blocked'; balanceCents: number } | null
   tickets: CustomerTicket[] // the latest ones
   pointMovements: PointMovement[]

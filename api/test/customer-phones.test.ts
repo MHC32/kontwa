@@ -51,7 +51,10 @@ beforeEach(async () => {
 afterAll(() => pool.end())
 
 it('a phone linked by the shop pays once with its code, and sees the purchase and the points', async () => {
+  const linkedAt = async () => (await call('get', `/customers/${customerId}`, owner)).body.phoneLinkedAt
+  expect(await linkedAt()).toBeNull()
   const phone = await link()
+  expect(await linkedAt()).not.toBeNull()
   const code = codeOf(phone, windowNow(), true)
   const read = await tap(code)
   expect(read.body).toMatchObject({ customerId, holderName: 'Marie Démo', id: cardId, balanceCents: 200_000, usePoints: true })

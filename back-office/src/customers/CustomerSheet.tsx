@@ -25,6 +25,7 @@ import {
   useMoreTickets,
   useSaveCustomer,
 } from './customers'
+import { PhoneLink } from './PhoneLink'
 
 type FormProps = { customer?: CustomerDetail; onClose: () => void; onSaved: (id: number) => void }
 
@@ -143,6 +144,7 @@ export function CustomerSheet({ id, onClose }: { id: string; onClose: () => void
         ) : (
           <TowardsCard progress={c.progress} onGive={mayChange ? () => setStep('card') : undefined} />
         )}
+        <PhoneLink customer={c} mayChange={mayChange} />
         <Points customer={c} onGive={mayChange ? () => setStep('points') : undefined} />
         <Purchases customerId={c.id} tickets={c.tickets} />
         {step === 'points' && <PointsDialog customer={c} onClose={back} />}
