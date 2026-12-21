@@ -34,6 +34,21 @@
           "imageWidth": 160,
           "backgroundColor": "#d3daf8"
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#5560b0",
+          "defaultChannel": "shop"
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Kontwa utilise la caméra pour lire les codes-barres et les codes des clients.",
+          "recordAudioAndroid": false
+        }
       ]
     ],
     "scheme": "kontwa",

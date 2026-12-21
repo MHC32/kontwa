@@ -6,14 +6,13 @@ import { type Product, totals } from '../../../../shared/basket'
 import { formatHtg, formatTime, plural } from '../../../../shared/money'
 import { ApiError, imageUrl } from '../../lib/api'
 import { useBasket } from '../../lib/basket'
+import { usePrinter, wakePrinter } from '../../lib/printer'
+import { followShop, leaveShop } from '../../lib/push'
 import { useSession } from '../../lib/session'
-import { useCategories, useClock, useProducts, useUnread } from '../../lib/shelf'
+import { asksFirst, useCategories, useClock, useProducts, useUnread } from '../../lib/shelf'
 import { type Colors, font, useColors } from '../../lib/theme'
 import { Icon } from '../../ui/Icon'
 import { ShopLogo } from '../../ui/ShopLogo'
-
-/** Sizes, extras, a price or a weight to type: asked in the next step of this lot. Until then such an item waits. */
-const asksFirst = (p: Product) => p.priceCents === null || p.soldBy === 'weight' || p.modifierIds.length > 0 || p.familyId !== null
 
 /** "08:02" → "8 h 02", the way the time is said at the counter. */
 const spoken = (iso: string) => {
@@ -24,7 +23,8 @@ const spoken = (iso: string) => {
 /** The shelf: touch an item, it goes into the basket floating at the bottom. */
 export default function Sell() {
   const c = useColors()
-  const { till, shift, start } = useSession()
+  const { till, shift, start, chooseSide } = useSession()
+  const { connected } = usePrinter()
   const { lines, add } = useBasket()
   const [search, setSearch] = useState('')
   const [categoryId, setCategoryId] = useState<number | null>(null)
@@ -33,7 +33,16 @@ export default function Sell() {
   const clock = useClock()
   const unread = useUnread().data?.unread ?? 0
 
+  const session = shift?.token
+  useEffect(() => {
+    if (session) followShop(session)
+  }, [session])
+  useEffect(() => {
+    wakePrinter()
+  }, [])
+
   const leave = () => {
+    if (session) leaveShop(session)
     start(null)
     router.replace('/vendeur/pin')
   }
@@ -41,6 +50,14 @@ export default function Sell() {
   const askLeave = () =>
     Alert.alert('Fermer la caisse ?', 'La personne suivante tapera son propre PIN.', [
       { text: 'Annuler', style: 'cancel' },
+      {
+        text: 'Côté client',
+        onPress: async () => {
+          leave()
+          await chooseSide('customer')
+          router.replace('/')
+        },
+      },
       { text: 'Fermer', onPress: leave },
     ])
   // The shift is over (12 h, or the PIN was changed): the next person types theirs.
@@ -55,11 +72,6 @@ export default function Sell() {
   const inBasket = (id: number) => lines.filter((l) => l.item.id === id).reduce((sum, l) => sum + l.quantity, 0)
   const firstName = shift.seller.fullName.trim().split(/\s+/)[0]
   const since = clock.data?.open ? `, depuis ${spoken(clock.data.open.inAt)}` : ''
-  // ponytail: no printer is paired yet; lot C pairs the PT-210 over Bluetooth and lights the green dot.
-  const printer = () => Alert.alert('Imprimante', 'Aucune imprimante connectée. Les tickets s’affichent à l’écran.')
-  // ponytail: the camera scanner comes with lot D; typing the barcode in the search already finds the item.
-  const scan = () => Alert.alert('Scanner', 'Tapez le code-barres dans la recherche : le scanner par la caméra arrive bientôt.')
-
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.bg }]} edges={['top']}>
       <View style={styles.head}>
@@ -77,12 +89,13 @@ export default function Sell() {
         </Pressable>
         <View style={styles.tools}>
           <Pressable
-            onPress={printer}
+            onPress={() => router.push('/vendeur/imprimante')}
             accessibilityRole="button"
-            accessibilityLabel="Imprimante non connectée"
+            accessibilityLabel={connected ? 'Imprimante connectée' : 'Imprimante non connectée'}
             style={[styles.round, { backgroundColor: c.surface }]}
           >
             <Icon name="printer" color={c.text} />
+            {connected && <View style={[styles.dot, styles.ready, { borderColor: c.surface }]} />}
           </Pressable>
           <Pressable
             onPress={() => router.push('/vendeur/notifications')}
@@ -106,7 +119,7 @@ export default function Sell() {
           accessibilityLabel="Article ou code-barres"
           style={[styles.searchInput, { color: c.text }]}
         />
-        <Pressable onPress={scan} accessibilityRole="button" style={[styles.scan, { backgroundColor: c.wall }]}>
+        <Pressable onPress={() => router.push('/vendeur/scanner')} accessibilityRole="button" style={[styles.scan, { backgroundColor: c.wall }]}>
           <Icon name="scan" color={c.onWall} size={20} />
           <Text style={[styles.scanText, { color: c.onWall }]}>Scanner</Text>
         </Pressable>
@@ -213,6 +226,7 @@ const styles = StyleSheet.create({
   tools: { flexDirection: 'row', gap: 6 },
   shopButton: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11 },
   dot: { position: 'absolute', top: 8, right: 8, width: 10, height: 10, borderRadius: 5, borderWidth: 2 },
+  ready: { backgroundColor: '#3fb27f' },
   round: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   search: {
     marginHorizontal: 18,

@@ -2,17 +2,16 @@ import { router } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { cashDue, quickCash, saleItems, totals } from '../../../../shared/basket'
+import { cashDue, POINT_CENTS, quickCash } from '../../../../shared/basket'
 import { formatAmount, formatHtg, formatWhole, plural } from '../../../../shared/money'
-import { ApiError } from '../../lib/api'
 import { useBasket } from '../../lib/basket'
-import { newClientId, usePaymentMethods, useSell } from '../../lib/checkout'
+import { usePay } from '../../lib/pay'
 import { useSession } from '../../lib/session'
 import { type Colors, font, useColors } from '../../lib/theme'
 import { Awning } from '../../ui/Awning'
 import { Icon, type IconName } from '../../ui/Icon'
 
-// The four ways to pay, in the prototype's order. Only cash is wired on the phone yet: the others come with their lots.
+// The four ways to pay, in the prototype's order. MonCash is not on the phone yet.
 const WAYS: Array<{ kind: string; name: string; hint: string; icon: IconName }> = [
   { kind: 'cash', name: 'Espèces', hint: 'Monnaie calculée', icon: 'cash' },
   { kind: 'mobile', name: 'MonCash', hint: 'Le client confirme', icon: 'phone' },
@@ -33,46 +32,38 @@ const note = (cents: number) => (cents % 100 ? formatAmount(cents) : formatWhole
 /** What is due, how the customer pays, and the change. The API recounts everything before it writes the ticket. */
 export default function Checkout() {
   const c = useColors()
-  const { shift, start } = useSession()
-  const { lines, done, finish } = useBasket()
-  const methods = usePaymentMethods()
-  const sell = useSell()
-  // One id per sale, kept while this screen is open: pressing again after a lost answer finds the same ticket.
-  const [clientId] = useState(newClientId)
+  const { shift } = useSession()
+  const { lines, done, buyer, setBuyer } = useBasket()
+  const { left, used, method, spendable, send, pending } = usePay()
+  const [way, setWay] = useState('cash')
   const [given, setGiven] = useState<number | null>(null)
 
-  const cash = methods.data?.paymentMethods.find((m) => m.kind === 'cash')
-  const { total } = totals({ lines, discounts: [] })
-  const due = cash ? cashDue(total, cash) : total
+  const cash = method('cash')
+  const due = way === 'cash' && cash ? cashDue(left, cash) : left
   const notes = quickCash(due)
-  const tendered = given ?? notes[0] ?? due
+  const tendered = given !== null && notes.includes(given) ? given : (notes[0] ?? due)
   const count = lines.reduce((sum, l) => sum + l.quantity, 0)
+  const ready = (kind: string) => kind !== 'mobile' && !!method(kind)
 
   useEffect(() => {
     if (lines.length === 0 && !done) router.back()
   }, [lines.length, done])
   if (!shift) return null
 
+  const refused = (error: Error) => Alert.alert('Vente non enregistrée', error.message)
   const validate = () => {
-    if (!cash) return
-    sell.mutate(
-      { clientId, items: saleItems(lines), payments: [{ methodId: cash.id, tenderedCents: tendered }] },
-      {
-        onSuccess: (sale) => {
-          finish(sale)
-          router.replace('/vendeur/recu')
-        },
-        onError: (error) => {
-          if (error instanceof ApiError && error.status === 401) {
-            start(null)
-            router.replace('/vendeur/pin')
-            return
-          }
-          Alert.alert('Vente non enregistrée', error.message)
-        },
-      },
-    )
+    if (left === 0) return send([], refused) // the points pay it all
+    if (way === 'store_card') return router.push('/vendeur/carte')
+    if (way === 'cash') return cash && send([{ methodId: cash.id, tenderedCents: tendered }], refused)
+    if (!buyer) return router.push('/vendeur/carte?pour=points')
+    const points = spendable(buyer.points)
+    if (points === 0) return Alert.alert('Points', `${buyer.name} n’a pas encore de points à dépenser.`)
+    if (left === points * POINT_CENTS) return send([], refused, { customerId: buyer.id, points })
+    setBuyer(buyer, points) // the rest in cash, or with the card
+    setWay('cash')
   }
+  const hint = (kind: string, usual: string) => (kind === 'points' && buyer ? `${formatWhole(buyer.points * POINT_CENTS)} disponibles` : usual)
+  const cta = left === 0 || way === 'cash' ? 'Valider la vente' : way === 'store_card' ? 'Attendre la carte' : 'Payer avec les points'
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.bg }]}>
@@ -101,61 +92,77 @@ export default function Checkout() {
           </Text>
           <Text style={[styles.totalLine, { color: c.onWall }]}>
             {plural(count, 'article')}, {shift.seller.fullName.trim().split(/\s+/)[0]}
+            {buyer && `, pour ${buyer.name}`}
+            {used > 0 && `\n${formatWhole(used * POINT_CENTS)} déjà payés en points`}
           </Text>
         </View>
 
         <View style={styles.how}>
-          {WAYS.map((way) => (
-            <Way key={way.kind} way={way} on={way.kind === 'cash'} ready={way.kind === 'cash'} c={c} />
+          {WAYS.map((w) => (
+            <Way
+              key={w.kind}
+              way={{ ...w, hint: hint(w.kind, w.hint) }}
+              on={way === w.kind}
+              ready={ready(w.kind)}
+              onPress={() => setWay(w.kind)}
+              c={c}
+            />
           ))}
         </View>
 
-        <View style={styles.cash}>
-          <Text style={[styles.cashTitle, { color: c.text }]}>Le client donne</Text>
-          <View style={styles.notes}>
-            {notes.map((v) => {
-              const on = v === tendered
-              return (
-                <Pressable
-                  key={v}
-                  onPress={() => setGiven(v)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: on }}
-                  accessibilityLabel={formatHtg(v)}
-                  style={[styles.note, { backgroundColor: on ? c.strong : c.surface }]}
-                >
-                  <Text style={[styles.noteText, { color: on ? c.onStrong : c.text }]}>{note(v)}</Text>
-                </Pressable>
-              )
-            })}
-          </View>
-        </View>
+        {way === 'cash' && left > 0 && (
+          <>
+            <View style={styles.cash}>
+              <Text style={[styles.cashTitle, { color: c.text }]}>Le client donne</Text>
+              <View style={styles.notes}>
+                {notes.map((v) => {
+                  const on = v === tendered
+                  return (
+                    <Pressable
+                      key={v}
+                      onPress={() => setGiven(v)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: on }}
+                      accessibilityLabel={formatHtg(v)}
+                      style={[styles.note, { backgroundColor: on ? c.strong : c.surface }]}
+                    >
+                      <Text style={[styles.noteText, { color: on ? c.onStrong : c.text }]}>{note(v)}</Text>
+                    </Pressable>
+                  )
+                })}
+              </View>
+            </View>
 
-        <View style={[styles.back, { backgroundColor: c.tint }]}>
-          <Text style={[styles.backLabel, { color: c.onTint }]}>À rendre</Text>
-          <Text style={[styles.backSum, { color: c.onTint }]}>{formatHtg(tendered - due)}</Text>
-        </View>
+            <View style={[styles.back, { backgroundColor: c.tint }]}>
+              <Text style={[styles.backLabel, { color: c.onTint }]}>À rendre</Text>
+              <Text style={[styles.backSum, { color: c.onTint }]}>{formatHtg(tendered - due)}</Text>
+            </View>
+          </>
+        )}
       </ScrollView>
 
       <Pressable
         onPress={validate}
-        disabled={!cash || sell.isPending}
+        disabled={!cash || pending}
         accessibilityRole="button"
         style={({ pressed }) => [
           styles.cta,
-          { backgroundColor: c.mango, opacity: !cash || sell.isPending ? 0.6 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] },
+          { backgroundColor: c.mango, opacity: !cash || pending ? 0.6 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] },
         ]}
       >
-        <Text style={[styles.ctaText, { color: c.onMango }]}>{sell.isPending ? 'Enregistrement…' : 'Valider la vente'}</Text>
+        <Text style={[styles.ctaText, { color: c.onMango }]}>{pending ? 'Enregistrement…' : cta}</Text>
       </Pressable>
     </SafeAreaView>
   )
 }
 
-function Way({ way, on, ready, c }: { way: (typeof WAYS)[number]; on: boolean; ready: boolean; c: Colors }) {
+type WayProps = { way: (typeof WAYS)[number]; on: boolean; ready: boolean; onPress: () => void; c: Colors }
+
+function Way({ way, on, ready, onPress, c }: WayProps) {
   return (
-    <View
-      accessible
+    <Pressable
+      onPress={onPress}
+      disabled={!ready}
       accessibilityRole="button"
       accessibilityState={{ selected: on, disabled: !ready }}
       accessibilityLabel={`${way.name}${ready ? '' : ', bientôt sur l’app'}`}
@@ -169,7 +176,7 @@ function Way({ way, on, ready, c }: { way: (typeof WAYS)[number]; on: boolean; r
         <Text style={[styles.wayName, { color: c.text }]}>{way.name}</Text>
         <Text style={[styles.wayHint, { color: c.muted }]}>{ready ? way.hint : 'Bientôt sur l’app'}</Text>
       </View>
-    </View>
+    </Pressable>
   )
 }
 

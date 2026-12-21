@@ -8,9 +8,9 @@ type Props = {
   onKey: (key: Key) => void
   /** Said between the dots and the keys: who is welcome, or what went wrong. */
   hint: ReactNode
-  /** "Pointer": the next PIN notes an arrival or a departure instead of opening a sale. */
-  onClock: () => void
-  clocking: boolean
+  /** "Pointer": the next PIN notes an arrival or a departure instead of opening a sale. Not there for a customer's own PIN. */
+  onClock?: () => void
+  clocking?: boolean
   disabled?: boolean
 }
 
@@ -22,7 +22,7 @@ const ROWS: Key[][] = [
 ]
 
 /** Four dots and a round keypad. The dots never show the digits: someone may be standing behind the counter. */
-export function PinPad({ typed, onKey, hint, onClock, clocking, disabled = false }: Props) {
+export function PinPad({ typed, onKey, hint, onClock, clocking = false, disabled = false }: Props) {
   const c = useColors()
   const shadow = `0 1px 0 ${c.line}, 0 10px 22px -16px #1a1c3866`
   const digit = (k: Key) => (
@@ -74,7 +74,7 @@ export function PinPad({ typed, onKey, hint, onClock, clocking, disabled = false
         <View style={styles.row}>
           {ghost('Effacer', () => onKey('erase'))}
           {digit('0')}
-          {ghost('Pointer', onClock, clocking)}
+          {onClock ? ghost('Pointer', onClock, clocking) : <View style={styles.key} />}
         </View>
       </View>
     </View>

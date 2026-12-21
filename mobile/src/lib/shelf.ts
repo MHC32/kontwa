@@ -50,3 +50,6 @@ export function useUnread() {
     refetchInterval: process.env.NODE_ENV === 'test' ? false : 30_000,
   })
 }
+
+/** Sizes, extras, a price or a weight to type: asked in the next step of this lot. Until then such an item waits. */
+export const asksFirst = (p: Product) => p.priceCents === null || p.soldBy === 'weight' || p.modifierIds.length > 0 || p.familyId !== null

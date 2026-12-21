@@ -42,3 +42,23 @@ export const readSide = () => read(SIDE, isSide)
 export const saveSide = (side: Side | null) => write(SIDE, side)
 export const readTill = () => read(TILL, isTill)
 export const saveTill = (till: Till | null) => write(TILL, till)
+
+/** The receipt printer, paired in Android and chosen in the app. */
+export type SavedPrinter = { address: string; name: string }
+const PRINTER = 'kontwa.printer'
+const isPrinter = (value: unknown): value is SavedPrinter => {
+  const printer = value as Partial<SavedPrinter> | null
+  return typeof printer?.address === 'string' && typeof printer.name === 'string'
+}
+export const readPrinter = () => read(PRINTER, isPrinter)
+export const savePrinter = (printer: SavedPrinter | null) => write(PRINTER, printer)
+
+/** What the shop's code gave this phone: who it is, and what it signs its payments with. `lag`: how far its clock is from the server's. */
+export type SavedPhone = { phoneId: number; token: string; secret: string; lag: number }
+const PHONE = 'kontwa.customer'
+const isPhone = (value: unknown): value is SavedPhone => {
+  const phone = value as Partial<SavedPhone> | null
+  return typeof phone?.phoneId === 'number' && !!phone.token && !!phone.secret && typeof phone.lag === 'number'
+}
+export const readPhone = () => read(PHONE, isPhone)
+export const savePhone = (phone: SavedPhone | null) => write(PHONE, phone)

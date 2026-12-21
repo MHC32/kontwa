@@ -31,7 +31,7 @@ back-office (React) ──session cookie────┘        │
 - `back-office/`: Vite, React 19, TypeScript, React Router, TanStack Query, Tailwind CSS 4. In development, Vite serves `/api` on the same origin as the page, so the session cookie stays first-party; colours are CSS variables switched by `data-palette` and `data-theme`.
 
 - The **till** is a second page of the same package, at `/caisse/`: it shares the components, the colours and the API client, ships its own smaller bundle, and installs on a phone from the browser.
-- `mobile/`: the **Android app**, in progress. Expo 58, React Native, Expo Router, TanStack Query, TypeScript strict, Jest and Testing Library. One app for both sides: the first launch asks *seller or customer*. A web page cannot reach NFC payment from a phone, a Bluetooth printer or the camera at full speed; a native app can. The device token is kept in the Android keystore (`expo-secure-store`), never the manager's account.
+- `mobile/`: the **Android app**, in progress. Expo 58, React Native, Expo Router, TanStack Query, TypeScript strict, Jest and Testing Library. One app for both sides: the first launch asks *seller or customer*. A web page cannot reach NFC payment from a phone, a Bluetooth printer or the camera at full speed; a native app can. The device token is kept in the Android keystore (`expo-secure-store`), never the manager's account. A small Kotlin module, `modules/kontwa-hardware`, does what React Native has not: ESC/POS receipts over Bluetooth, reading store cards, and turning the customer's phone into a card (NFC host card emulation).
 
 ### Engineering choices worth a look
 - **A till that survives a bad line**: one basket keeps one id until it is sold, so pressing "Valider" again after a lost answer returns the same ticket. Going back to the PIN keeps the basket; changing shop empties it.
@@ -94,6 +94,8 @@ npm ci
 adb reverse tcp:3000 tcp:3000   # the phone's localhost becomes the computer's API
 npm run android                 # builds, installs and opens it on the phone
 ```
+
+Push notifications need your own Firebase project: put its `google-services.json` in `mobile/`. Without it everything else works.
 
 Demo accounts (fictional data): owner `patron@kontwa.app`, seller `demo@kontwa.app`, password `kontwa-demo`. At the till, the owner's PIN is `1111` and the seller's `2222`.
 

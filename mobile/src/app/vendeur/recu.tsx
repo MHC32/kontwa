@@ -1,10 +1,14 @@
+import { useMutation } from '@tanstack/react-query'
 import { router } from 'expo-router'
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { useEffect, useRef } from 'react'
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import Svg, { Circle } from 'react-native-svg'
-import { formatAmount, formatHtg, formatQuantity, formatTime } from '../../../../shared/money'
+import { formatHtg } from '../../../../shared/money'
 import { useBasket } from '../../lib/basket'
-import { type Sale, useReceiptTexts } from '../../lib/checkout'
+import { useReceiptTexts } from '../../lib/checkout'
+import { printPaper, usePrinter } from '../../lib/printer'
+import { asText, type Paper, paperLines } from '../../lib/receipt'
 import { useSession } from '../../lib/session'
 import { type Colors, font, useColors } from '../../lib/theme'
 import { Icon } from '../../ui/Icon'
@@ -12,48 +16,29 @@ import { Icon } from '../../ui/Icon'
 /** A bite every 16 px, as the prototype's mask: wide enough for any phone. */
 const SCALLOPS = Array.from({ length: 40 }, (_, i) => 8 + i * 16)
 
-const day = new Intl.DateTimeFormat('fr-HT', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Port-au-Prince' })
-
-/** The receipt as lines of two columns: the same text goes on screen and into WhatsApp. */
-function paperLines(sale: Sale, shop: string, address: string | null, seller: string, footer: string) {
-  return {
-    head: [shop, address].filter((t): t is string => !!t),
-    when: [day.format(new Date(sale.createdAt)), formatTime(sale.createdAt)] as const,
-    seller,
-    items: sale.items.map((i) => ({ id: i.lineId, what: `${formatQuantity(i.quantity)} × ${i.name}`, cents: formatAmount(i.lineTotalCents) })),
-    total: formatAmount(sale.totalCents),
-    paid: sale.payments.map((p) => [p.name, formatAmount(p.tenderedCents ?? p.amountCents)] as const),
-    change: sale.changeCents > 0 ? formatAmount(sale.changeCents) : null,
-    footer,
-  }
-}
-type Paper = ReturnType<typeof paperLines>
-
-const asText = (p: Paper) =>
-  [
-    ...p.head,
-    p.when.join(' '),
-    `Servi par ${p.seller}`,
-    '',
-    ...p.items.map((i) => `${i.what}  ${i.cents}`),
-    '',
-    `Total  ${p.total}`,
-    ...p.paid.map(([a, b]) => `${a}  ${b}`),
-    ...(p.change ? [`Rendu  ${p.change}`] : []),
-    ...(p.footer ? ['', p.footer] : []),
-  ].join('\n')
-
 /** The sale is written: the change to give, the receipt, and the next customer. */
 export default function Receipt() {
   const c = useColors()
   const { till, shift } = useSession()
   const { done } = useBasket()
   const texts = useReceiptTexts()
-  if (!done || !till || !shift) return null
-  const paper = paperLines(done, till.name, till.address, shift.seller.fullName.trim().split(/\s+/)[0] ?? '', texts.data?.footer ?? '')
+  const { printer } = usePrinter()
+  const print = useMutation({ mutationFn: ({ paper, logoId }: { paper: Paper; logoId: string | null }) => printPaper(paper, logoId) })
+  const paper =
+    done && till && shift
+      ? paperLines(done, till.name, till.address, shift.seller.fullName.trim().split(/\s+/)[0] ?? '', texts.data?.footer ?? '')
+      : null
 
-  // ponytail: the PT-210 is paired in lot C; until then the receipt is on screen and in WhatsApp.
-  const reprint = () => Alert.alert('Imprimante', 'Aucune imprimante connectée. Envoyez le reçu par WhatsApp.')
+  // By itself, once per sale, when the shop's own words have arrived (or will not).
+  const printed = useRef<number | null>(null)
+  const ready = !!printer && !!paper && !texts.isPending
+  useEffect(() => {
+    if (!ready || !done || !paper || printed.current === done.id) return
+    printed.current = done.id
+    print.mutate({ paper, logoId: till?.logoId ?? null })
+  })
+  if (!done || !till || !paper) return null
+  const reprint = () => (printer ? print.mutate({ paper, logoId: till.logoId }) : router.push('/vendeur/imprimante'))
   const whatsapp = () => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(asText(paper))}`)
 
   return (
@@ -67,13 +52,21 @@ export default function Receipt() {
             Vente enregistrée
           </Text>
           <Text style={[styles.change, { color: c.muted }]}>Rendu : {formatHtg(done.changeCents)}</Text>
+          {printer && (
+            <View style={styles.printer} accessibilityRole="alert">
+              {!print.error && <View style={[styles.dot, { backgroundColor: print.isSuccess ? '#3fb27f' : c.line }]} />}
+              <Text style={[styles.printerText, { color: print.error ? c.danger : c.muted }]}>
+                {print.error ? print.error.message : print.isSuccess ? 'Reçu imprimé' : 'Impression…'}
+              </Text>
+            </View>
+          )}
         </View>
         <PaperView paper={paper} c={c} />
       </ScrollView>
 
       <View style={styles.acts}>
         <View style={styles.pair}>
-          <Pressable onPress={reprint} accessibilityRole="button" style={[styles.act, { backgroundColor: c.surface }]}>
+          <Pressable onPress={reprint} disabled={print.isPending} accessibilityRole="button" style={[styles.act, { backgroundColor: c.surface }]}>
             <Icon name="printer" color={c.text} />
             <Text style={[styles.actText, { color: c.text }]}>Réimprimer</Text>
           </Pressable>
@@ -160,6 +153,9 @@ const styles = StyleSheet.create({
   check: { width: 64, height: 64, borderRadius: 32, backgroundColor: '#3fb27f', alignItems: 'center', justifyContent: 'center' },
   title: { fontFamily: font.display, fontSize: 23.2, marginTop: 10 },
   change: { fontFamily: font.text, fontSize: 16 },
+  printer: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 6, paddingHorizontal: 26 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  printerText: { fontFamily: font.text, fontSize: 14.1, textAlign: 'center' },
   paperWrap: { marginHorizontal: 26, marginTop: 16 },
   paper: { backgroundColor: '#fffdf8', paddingTop: 16, paddingHorizontal: 16, paddingBottom: 22, borderTopLeftRadius: 6, borderTopRightRadius: 6 },
   scallops: { position: 'absolute', bottom: 0, left: 0 },

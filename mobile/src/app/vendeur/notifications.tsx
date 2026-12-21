@@ -5,6 +5,7 @@ import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { formatDateTime } from '../../../../shared/money'
 import { api } from '../../lib/api'
+import { followShop } from '../../lib/push'
 import { useSession } from '../../lib/session'
 import type { Notice } from '../../lib/shelf'
 import { font, useColors } from '../../lib/theme'
@@ -28,6 +29,10 @@ export default function Notifications() {
   useEffect(() => {
     if (list.isSuccess) mutate() // after the list arrived: what was new stays marked on this visit
   }, [list.isSuccess, mutate])
+  // Here the question makes sense: the person is looking at what they would be told.
+  useEffect(() => {
+    if (token) followShop(token, true)
+  }, [token])
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.bg }]}>

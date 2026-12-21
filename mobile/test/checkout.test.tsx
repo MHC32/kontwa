@@ -7,7 +7,7 @@ import Sell from '../src/app/vendeur'
 import Checkout from '../src/app/vendeur/encaisser'
 import { BasketProvider } from '../src/lib/basket'
 import { SessionProvider, useSession } from '../src/lib/session'
-import { fakeApi, keystore, push, replace } from './fakes'
+import { fakeApi, keystore, push } from './fakes'
 
 const TILL = { storeId: 1, name: 'Boutik Solèy', address: 'Delmas 33', logoId: null, device: 'dev-token' }
 const item = (over: Partial<Product>): Product => ({
@@ -51,7 +51,7 @@ beforeEach(() => {
   keystore.clear()
   keystore.set('kontwa.till', JSON.stringify(TILL))
   push.mockClear()
-  replace.mockClear()
+  push.mockClear()
 })
 
 const CASH = { id: 1, name: 'Espèces', kind: 'cash', roundingStepCents: 500, roundingRule: 'nearest', asksPhone: false }
@@ -82,7 +82,7 @@ test('cash: the customer hands 1 000, the change is said, and the sale goes once
   expect(screen.getByText(formatHtg(34_000))).toBeOnTheScreen()
 
   await fireEvent.press(screen.getByRole('button', { name: 'Valider la vente' }))
-  await waitFor(() => expect(replace).toHaveBeenCalledWith('/vendeur/recu'))
+  await waitFor(() => expect(push).toHaveBeenCalledWith('/vendeur/recu'))
   const sent = calls.filter((c) => c.path === '/tickets')
   expect(sent).toHaveLength(1)
   expect(sent[0]!.token).toBe('shift-token')

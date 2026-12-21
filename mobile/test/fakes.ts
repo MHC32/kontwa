@@ -7,6 +7,48 @@ jest.mock('expo-secure-store', () => ({
   deleteItemAsync: async (key: string) => void mockKeystore.delete(key),
 }))
 
+/** Android's notifications: allowed, and a token always there. */
+jest.mock('expo-notifications', () => ({
+  AndroidImportance: { HIGH: 4 },
+  setNotificationHandler: () => {},
+  setNotificationChannelAsync: async () => null,
+  getPermissionsAsync: async () => ({ granted: true }),
+  requestPermissionsAsync: async () => ({ granted: true }),
+  getDevicePushTokenAsync: async () => ({ type: 'android', data: 'phone-token-0000000000' }),
+}))
+
+/** Our native module: the test holds cards against it, and reads what it was told. */
+const mockHeard = new Map<string, Set<(event: unknown) => void>>()
+const mockHardware = {
+  addListener: (name: string, listener: (event: unknown) => void) => {
+    const listeners = mockHeard.get(name) ?? new Set()
+    mockHeard.set(name, listeners.add(listener))
+    return { remove: () => void listeners.delete(listener) }
+  },
+  emit: (name: string, event: unknown) => {
+    for (const listener of mockHeard.get(name) ?? []) listener(event)
+  },
+  nfcState: () => 'on',
+  canBeCard: () => true,
+  startReading: jest.fn(),
+  stopReading: jest.fn(),
+  beCard: jest.fn((_code: string | null) => {}),
+  pairedDevices: () => [{ address: '00:00:00:00:00:01', name: 'PT-210' }],
+  connectPrinter: jest.fn(async (_address: string) => {}),
+  forgetPrinter: jest.fn(async () => {}),
+  print: jest.fn(async (_address: string, _data: Uint8Array) => {}),
+  rasterImage: jest.fn(async () => new Uint8Array()),
+}
+export const hardware = mockHardware
+jest.mock('../modules/kontwa-hardware', () => ({ __esModule: true, default: mockHardware }))
+
+/** The camera, with the permission given. */
+jest.mock('expo-camera', () => ({ CameraView: () => null, useCameraPermissions: () => [{ granted: true, canAskAgain: true }, async () => {}] }))
+
+/** What the address of the screen says after its "?". */
+const mockParams: { current: Record<string, string> } = { current: {} }
+export const params = mockParams
+
 const mockReplace = jest.fn()
 export const replace = mockReplace
 const mockPush = jest.fn()
@@ -19,6 +61,8 @@ jest.mock('expo-router', () => ({
     dismissTo: (href: string) => mockReplace(href),
   },
   Stack: () => null,
+  useLocalSearchParams: () => mockParams.current,
+  useGlobalSearchParams: () => mockParams.current,
 }))
 
 type Answer = { status?: number; body?: unknown }

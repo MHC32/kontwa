@@ -14,10 +14,16 @@ export type Sale = {
   payments: Array<{ name: string; amountCents: number; tenderedCents: number | null }>
 }
 
+export type Payment =
+  | { methodId: number; tenderedCents: number }
+  | { methodId: number; amountCents: number; cardToken: string; pin?: string }
+  | { methodId: number; points: number }
+
 export type SaleBody = {
   clientId: string
   items: Array<{ productId: number; quantity: number; unitPriceCents?: number }>
-  payments: Array<{ methodId: number; tenderedCents: number }>
+  payments: Payment[]
+  customerId?: number
 }
 
 /** The words the shop puts on its receipts. */
