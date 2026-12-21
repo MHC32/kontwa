@@ -17,5 +17,5 @@ export async function installTill(managerToken: string, shop: Shop, deviceName: 
     token: managerToken,
     body: { storeId: shop.id, name: deviceName.trim() },
   })
-  return { storeId: shop.id, name: shop.name, address: shop.address, logoId: shop.logoId, device: token }
+  return { storeId: shop.id, name: shop.name, address: shop.address, logoId: shop.logoId, device: token, deviceName: deviceName.trim() }
 }

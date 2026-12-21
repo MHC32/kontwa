@@ -38,7 +38,7 @@ test('a manager installs the till once: the phone keeps the device token, not th
   await act(async () => {})
   expect(calls.find((c) => c.path === '/auth/login')?.body).toEqual({ identifier: 'patron@kontwa.app', password: 'secret' })
   expect(calls.find((c) => c.path === '/devices')).toMatchObject({ token: 'manager-token', body: { storeId: 1, name: 'Téléphone' } })
-  expect(JSON.parse(keystore.get('kontwa.till')!)).toEqual(TILL)
+  expect(JSON.parse(keystore.get('kontwa.till')!)).toEqual({ ...TILL, deviceName: 'Téléphone' })
   expect([...keystore.values()].join()).not.toContain('manager-token')
   expect(replace).toHaveBeenCalledWith('/vendeur/pin')
 })
@@ -77,4 +77,21 @@ test('a phone removed in the back-office offers to install again, not to type mo
   await act(async () => {})
   expect(keystore.has('kontwa.till')).toBe(false)
   expect(replace).toHaveBeenCalledWith('/vendeur/installer')
+})
+
+test('Pointer, then a PIN: the arrival is noted and no sale opens', async () => {
+  keystore.set('kontwa.till', JSON.stringify(TILL))
+  const calls = fakeApi({
+    'POST /auth/pin': { body: { token: 'shift-token', employee: NADIA } },
+    'GET /timecards/mine': { body: { open: null, todayMinutes: 0 } },
+    'POST /timecards/in': { body: { open: { inAt: '2026-12-21T13:00:00Z' }, todayMinutes: 0 } },
+  })
+  await render(<Pin />, { wrapper: wrap })
+  await fireEvent.press(screen.getByRole('button', { name: 'Pointer' }))
+  expect(screen.getByText('Tapez votre PIN pour pointer.')).toBeOnTheScreen()
+  await type('2222')
+  expect(await screen.findByText(/Arrivée notée/)).toBeOnTheScreen()
+  expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /auth/pin', 'GET /timecards/mine', 'POST /timecards/in'])
+  expect(calls[2]!.token).toBe('shift-token')
+  expect(replace).not.toHaveBeenCalledWith('/vendeur')
 })

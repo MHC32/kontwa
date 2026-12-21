@@ -31,7 +31,7 @@ storeRouter.get('/me', async (_req, res) => {
      FROM employees e JOIN stores s ON s.id = $2 WHERE e.id = $1`,
     [employeeId, storeId],
   )
-  const { rows: stores } = await pool.query(`SELECT s.id, s.name, s.logo_id AS "logoId" FROM stores s WHERE ${MY_STORES} ORDER BY s.id`, [
+  const { rows: stores } = await pool.query(`SELECT s.id, s.name, s.address, s.logo_id AS "logoId" FROM stores s WHERE ${MY_STORES} ORDER BY s.id`, [
     businessId,
     employeeId,
     role,

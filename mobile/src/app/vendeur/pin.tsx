@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { router } from 'expo-router'
 import { useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { ApiError, api } from '../../lib/api'
 import { PIN_LENGTH, press } from '../../lib/pin'
@@ -12,16 +12,40 @@ import { Button } from '../../ui/Button'
 import { PinPad } from '../../ui/PinPad'
 import { ShopLogo } from '../../ui/ShopLogo'
 
-/** The shop's door: its awning and logo, then four digits. The API counts wrong PINs per till and locks it after too many. */
+type Clock = { open: { inAt: string } | null }
+type SignedIn = { token: string; employee: Seller }
+
+/** The first name only: the counter is not the place for a full name. */
+const firstName = (seller: Seller) => seller.fullName.trim().split(/\s+/)[0]
+
+/**
+ * The shop's door: its awning and logo, then four digits. The API counts wrong PINs per till and locks it after too
+ * many. "Pointer" first, and the same PIN notes an arrival or a departure instead of opening a sale.
+ */
 export default function Pin() {
   const c = useColors()
   const { till, start, install } = useSession()
   const [typed, setTyped] = useState('')
+  const [clocking, setClocking] = useState(false)
+  const [said, setSaid] = useState<string | null>(null)
+
   const signIn = useMutation({
-    mutationFn: (pin: string) => api<{ token: string; employee: Seller }>('/auth/pin', { method: 'POST', body: { device: till!.device, pin } }),
-    onSuccess: ({ token, employee }) => {
-      start({ token, seller: employee })
-      router.replace('/vendeur')
+    mutationFn: async (pin: string) => {
+      const me = await api<SignedIn>('/auth/pin', { method: 'POST', body: { device: till!.device, pin } })
+      if (!clocking) return { me, clocked: null }
+      // Whoever has a card open is leaving; anyone else is arriving.
+      const { open } = await api<Clock>('/timecards/mine', { token: me.token })
+      await api<Clock>(`/timecards/${open ? 'out' : 'in'}`, { method: 'POST', token: me.token })
+      return { me, clocked: open ? ('out' as const) : ('in' as const) }
+    },
+    onSuccess: ({ me, clocked }) => {
+      if (!clocked) {
+        start({ token: me.token, seller: me.employee })
+        router.replace('/vendeur')
+        return
+      }
+      setClocking(false)
+      setSaid(clocked === 'in' ? `Bonjou, ${firstName(me.employee)} ! Arrivée notée.` : `Orevwa, ${firstName(me.employee)} ! Départ noté.`)
     },
     onSettled: () => setTyped(''),
   })
@@ -32,40 +56,72 @@ export default function Pin() {
   const onKey = (key: Parameters<typeof press>[1]) => {
     const next = press(typed, key)
     setTyped(next)
+    if (next.length > 0) setSaid(null)
     if (next.length === PIN_LENGTH && typed.length < PIN_LENGTH) signIn.mutate(next)
   }
   const reinstall = async () => {
     await install(null)
     router.replace('/vendeur/installer')
   }
+  // Forgetting the shop is the manager's job: their password is asked again on the next screen.
+  const changeShop = () =>
+    Alert.alert('Changer de magasin ?', `Ce téléphone oubliera ${till.name}. Le responsable devra installer la caisse à nouveau.`, [
+      { text: 'Annuler', style: 'cancel' },
+      { text: 'Changer', style: 'destructive', onPress: reinstall },
+    ])
+
+  const hint = signIn.error
+    ? signIn.error.message
+    : signIn.isPending
+      ? 'Un instant…'
+      : (said ?? (clocking ? 'Tapez votre PIN pour pointer.' : 'Bonjou ! Tapez votre PIN.'))
+  const where = [till.address, till.deviceName].filter(Boolean).join(', ')
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: c.bg }]} edges={['bottom']}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: c.bg }]}>
       <Awning height={42} />
       <View style={styles.shop}>
         <ShopLogo name={till.name} logoId={till.logoId} />
         <Text style={[styles.name, { color: c.text }]}>{till.name}</Text>
-        {till.address && <Text style={[styles.address, { color: c.muted }]}>{till.address}</Text>}
+        {where !== '' && <Text style={[styles.where, { color: c.muted }]}>{where}</Text>}
       </View>
-      <Text accessibilityLiveRegion="polite" style={[styles.hint, { color: signIn.error ? c.danger : c.muted }]}>
-        {signIn.error ? signIn.error.message : signIn.isPending ? 'Un instant…' : 'Bonjou ! Tapez votre PIN.'}
-      </Text>
       {lost ? (
         <View style={styles.lost}>
+          <Text style={[styles.hint, { color: c.danger }]}>{hint}</Text>
           <Button label="Installer la caisse à nouveau" onPress={reinstall} />
         </View>
       ) : (
-        <PinPad typed={typed} onKey={onKey} disabled={signIn.isPending} />
+        <PinPad
+          typed={typed}
+          onKey={onKey}
+          disabled={signIn.isPending}
+          clocking={clocking}
+          onClock={() => {
+            setClocking((on) => !on)
+            setSaid(null)
+            signIn.reset()
+          }}
+          hint={
+            <Text accessibilityLiveRegion="polite" style={[styles.hint, { color: signIn.error ? c.danger : c.muted }]}>
+              {hint}
+            </Text>
+          }
+        />
       )}
+      <Pressable accessibilityRole="button" onPress={changeShop} style={styles.foot} hitSlop={12}>
+        <Text style={[styles.footText, { color: c.strong }]}>Changer de magasin</Text>
+      </Pressable>
     </SafeAreaView>
   )
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  shop: { alignItems: 'center', paddingTop: 22, gap: 4 },
-  name: { fontFamily: font.display, fontSize: 24, marginTop: 10 },
-  address: { fontFamily: font.text, fontSize: 15 },
-  hint: { fontFamily: font.text, fontSize: 16, textAlign: 'center', marginVertical: 22, minHeight: 22, paddingHorizontal: 24 },
-  lost: { paddingHorizontal: 24 },
+  shop: { alignItems: 'center', paddingTop: 18, paddingBottom: 6 },
+  name: { fontFamily: font.display, fontSize: 23.2, letterSpacing: -0.35, marginTop: 12 },
+  where: { fontFamily: font.text, fontSize: 16, lineHeight: 23, marginTop: 2 },
+  hint: { fontFamily: font.text, fontSize: 16, lineHeight: 23, textAlign: 'center', minHeight: 24, marginVertical: 16, paddingHorizontal: 24 },
+  lost: { paddingHorizontal: 24, gap: 18, marginTop: 26 },
+  foot: { marginTop: 'auto', marginBottom: 26, alignSelf: 'center' },
+  footText: { fontFamily: font.bold, fontSize: 16 },
 })

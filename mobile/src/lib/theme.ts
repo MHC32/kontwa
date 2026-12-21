@@ -18,6 +18,10 @@ const light = {
   onTint: '#7a3521',
   slot: '#2b3060',
   danger: '#b3261e',
+  // The soft light behind the first screen: three blurred discs, no shadows.
+  halo1: '#c3cdf7',
+  halo2: '#e6daf3',
+  halo3: '#ffd9cb',
 }
 const dark: typeof light = {
   ...light,
@@ -35,6 +39,9 @@ const dark: typeof light = {
   onTint: '#ffd0c0',
   slot: '#0b0d1c',
   danger: '#ffb4ab',
+  halo1: '#2a3170',
+  halo2: '#3a305c',
+  halo3: '#6b4358',
 }
 export type Colors = typeof light
 

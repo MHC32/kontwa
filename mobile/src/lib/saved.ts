@@ -4,7 +4,15 @@ import * as SecureStore from 'expo-secure-store'
 export type Side = 'seller' | 'customer'
 
 /** The shop this phone sells for, chosen once by a manager, and the device token that proves it. */
-export type Till = { storeId: number; name: string; address: string | null; logoId: string | null; device: string }
+export type Till = {
+  storeId: number
+  name: string
+  address: string | null
+  logoId: string | null
+  device: string
+  /** What the manager called this till ("caisse du comptoir"). Missing on a phone installed before it was kept. */
+  deviceName?: string
+}
 
 const SIDE = 'kontwa.side'
 const TILL = 'kontwa.till'
