@@ -43,7 +43,7 @@ export function Bell({ className }: { className: string }) {
             aria-hidden="true"
             className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-strong px-1 font-bold text-[11px] text-on-strong"
           >
-            {unread > 9 ? '9+' : unread}
+            {unread}
           </span>
         )}
       </button>
