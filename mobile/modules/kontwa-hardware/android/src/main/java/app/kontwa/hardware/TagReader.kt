@@ -11,7 +11,7 @@ import java.io.IOException
 /** What was held against the till: a shop card, a customer's phone, or something that is not ours. */
 internal data class Tap(val kind: String, val value: String?)
 
-/** Reads both, with Android's own sound and "new tag" screens kept quiet. */
+/** Reads both. Android's own "new tag" screens stay away; its beep stays, so both people hear that the card was seen. */
 internal class TagReader(private val onTap: (Tap) -> Unit) {
   fun start(activity: Activity) {
     val options = Bundle().apply { putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, 250) }
