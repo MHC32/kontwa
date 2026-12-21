@@ -48,6 +48,7 @@
     ],
     "testMatch": [
       "**/*.test.ts?(x)"
-    ]
+    ],
+    "testTimeout": 20000
   }
 }

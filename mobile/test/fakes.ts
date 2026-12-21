@@ -9,7 +9,12 @@ jest.mock('expo-secure-store', () => ({
 
 const mockReplace = jest.fn()
 export const replace = mockReplace
-jest.mock('expo-router', () => ({ router: { replace: (href: string) => mockReplace(href) } }))
+const mockPush = jest.fn()
+export const push = mockPush
+jest.mock('expo-router', () => ({
+  router: { replace: (href: string) => mockReplace(href), push: (href: string) => mockPush(href), back: () => {} },
+  Stack: () => null,
+}))
 
 type Answer = { status?: number; body?: unknown }
 export type Call = { path: string; method: string; body: unknown; token: string | null }
