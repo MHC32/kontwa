@@ -1,0 +1,8 @@
+<!-- F0: an address of our own, not one of the bank networks. "KONTWA" in ASCII follows. -->
+<host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
+  android:description="@string/kontwa_customer_card"
+  android:requireDeviceUnlock="true">
+  <aid-group android:category="other" android:description="@string/kontwa_customer_card">
+    <aid-filter android:name="F04B4F4E545741" />
+  </aid-group>
+</host-apdu-service>

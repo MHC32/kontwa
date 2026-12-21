@@ -42,3 +42,6 @@ yarn-error.*
 
 # The Firebase project of whoever builds the app
 google-services.json
+
+# built by Gradle
+modules/*/android/build/
