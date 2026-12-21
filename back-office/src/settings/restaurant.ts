@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+/** How an order is served. Same values as the API (src/kitchen.ts). */
+import type { Service } from '../../../shared/basket'
 import { api } from '../lib/api'
 
-/** How an order is served. Same values as the API (src/kitchen.ts). */
-export type Service = 'here' | 'takeaway' | 'delivery'
+export type { Service }
 export const SERVICES: ReadonlyArray<{ id: Service; label: string }> = [
   { id: 'here', label: 'Sur place' },
   { id: 'takeaway', label: 'À emporter' },

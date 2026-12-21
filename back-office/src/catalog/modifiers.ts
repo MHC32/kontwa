@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
+import type { Option } from '../../../shared/basket'
 import { api } from '../lib/api'
 import { useCatalogChange } from './catalog'
 
-export type Option = { id: number; name: string; priceCents: number }
+export type { Option }
 /** A question the till asks about an item: "Cuisson" (one answer needed) or "Suppléments" (as many as wanted). */
 export type Modifier = { id: number; name: string; required: boolean; multiple: boolean; itemCount: number; options: Option[] }
 export type ModifierBody = Pick<Modifier, 'name' | 'required' | 'multiple'> & { options: Array<{ id?: number; name: string; priceCents: number }> }

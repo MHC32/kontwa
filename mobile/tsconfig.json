@@ -6,5 +6,5 @@
     "types": ["jest", "@testing-library/react-native/matchers"],
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["**/*.ts", "**/*.tsx", ".expo/types/**/*.ts", "expo-env.d.ts"]
+  "include": ["**/*.ts", "**/*.tsx", "../shared", ".expo/types/**/*.ts", "expo-env.d.ts"]
 }

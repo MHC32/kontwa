@@ -35,7 +35,7 @@
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
-    "lint": "biome check .",
+    "lint": "biome check . ../shared",
     "format": "biome check --write .",
     "typecheck": "tsc --noEmit",
     "test": "jest"
