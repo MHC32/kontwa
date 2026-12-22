@@ -60,7 +60,9 @@ export function CardsPage() {
       {isPending && <Loading className="mt-8">Chargement des cartes…</Loading>}
 
       {data?.cards.length === 0 && (
-        <Empty title="Aucune carte pour l’instant">Créez une carte, rechargez-la, puis laissez le client payer en la posant.</Empty>
+        <Empty title="Aucune carte pour l’instant">
+          Créez une carte : le client la passe à la caisse pour être reconnu et payer avec ses points.
+        </Empty>
       )}
       {data && data.cards.length > 0 && (
         <>

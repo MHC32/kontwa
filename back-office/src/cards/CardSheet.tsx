@@ -14,7 +14,7 @@ import { Sheet, SheetForm } from '../ui/Sheet'
 import { type CardEvent, lookupCard, type Movement, type NewChip, useCard, useCreateCard } from './cards'
 import { DesignPicker } from './DesignPicker'
 import { DEFAULT_DESIGN, type DesignId } from './designs'
-import { BlockDialog, CancelTopUpDialog, ReplaceDialog, TopUpDialog } from './dialogs'
+import { BlockDialog, CancelTopUpDialog, ReplaceDialog } from './dialogs'
 import { PlasticCard } from './PlasticCard'
 import { ReadCard, WriteCard } from './TapZone'
 
@@ -35,7 +35,11 @@ export function NewCardSheet({ customer, onClose }: { customer?: CustomerDetail;
   const holderName = customer?.fullName ?? name
   if (create.data) return <WriteSheet chip={create.data} onClose={onClose} />
   return (
-    <Sheet title="Nouvelle carte" onClose={onClose} top={<p className="mt-1 text-on-soft">Une carte vide, à recharger ensuite.</p>}>
+    <Sheet
+      title="Nouvelle carte"
+      onClose={onClose}
+      top={<p className="mt-1 text-on-soft">Le client la passe pour être reconnu et payer avec ses points.</p>}
+    >
       <SheetForm
         onSubmit={() =>
           !create.isPending && create.mutate({ ...who, pin, ...(chosen && { design: chosen }), ...(gift && { offeredReason: reason.trim() }) })
@@ -115,7 +119,7 @@ export function FindCardSheet({ onClose, onFound }: { onClose: () => void; onFou
 
 export function CardSheet({ id, onClose }: { id: string; onClose: () => void }) {
   const card = useCard(id)
-  const [dialog, setDialog] = useState<'top-up' | 'block' | 'replace' | null>(null)
+  const [dialog, setDialog] = useState<'block' | 'replace' | null>(null)
   const mayChange = useHasRight('customers')
   const [chip, setChip] = useState<NewChip | null>(null)
   const [cancelling, setCancelling] = useState<Movement | null>(null)
@@ -129,6 +133,8 @@ export function CardSheet({ id, onClose }: { id: string; onClose: () => void }) 
     )
   }
   const blocked = card.data.status === 'blocked'
+  // Top-ups left the screens: stored money is the central bank's business. A card that already holds some still pays with it.
+  const money = card.data.balanceCents !== 0 || card.data.movements.length > 0
   return (
     <Sheet title={card.data.holderName} onClose={onClose}>
       <div className="flex flex-col gap-6 px-7 py-6">
@@ -136,17 +142,16 @@ export function CardSheet({ id, onClose }: { id: string; onClose: () => void }) 
         <Link to={`/clients/${card.data.customerId}`} className={`self-start ${linkClass}`}>
           Voir la fiche du client
         </Link>
-        <p>
-          <span className="block text-muted">Solde</span>
-          <strong className="font-display text-[2rem] tabular-nums leading-tight">{formatHtg(card.data.balanceCents)}</strong>
-        </p>
+        {money ? (
+          <p>
+            <span className="block text-muted">Solde</span>
+            <strong className="font-display text-[2rem] tabular-nums leading-tight">{formatHtg(card.data.balanceCents)}</strong>
+          </p>
+        ) : (
+          <p className="text-muted">Le client passe cette carte à la caisse : elle dit qui il est, et il paie avec ses points.</p>
+        )}
         {mayChange && (
           <div className="flex flex-wrap gap-3 *:flex-1">
-            {!blocked && (
-              <Button variant="main" onClick={() => setDialog('top-up')}>
-                Recharger
-              </Button>
-            )}
             <Button variant={blocked ? 'main' : 'line'} onClick={() => setDialog('replace')}>
               Remplacer
             </Button>
@@ -160,15 +165,16 @@ export function CardSheet({ id, onClose }: { id: string; onClose: () => void }) 
         {blocked && (
           <p className="text-muted">Plus personne ne peut payer avec cette carte. Le solde reste au client : remplacez-la pour le lui rendre.</p>
         )}
-        <section>
-          <h3 className="font-bold font-display text-xl">Mouvements</h3>
-          {card.data.movements.length === 0 && <p className="mt-2 text-muted">Aucun mouvement : rechargez la carte pour commencer.</p>}
-          <ul className="mt-2">
-            {card.data.movements.map((m) => (
-              <MovementLine key={m.id} movement={m} onCancel={mayChange ? () => setCancelling(m) : undefined} />
-            ))}
-          </ul>
-        </section>
+        {card.data.movements.length > 0 && (
+          <section>
+            <h3 className="font-bold font-display text-xl">Mouvements</h3>
+            <ul className="mt-2">
+              {card.data.movements.map((m) => (
+                <MovementLine key={m.id} movement={m} onCancel={mayChange ? () => setCancelling(m) : undefined} />
+              ))}
+            </ul>
+          </section>
+        )}
         {card.data.events.length > 0 && (
           <section>
             <h3 className="font-bold font-display text-xl">Vie de la carte</h3>
@@ -181,7 +187,6 @@ export function CardSheet({ id, onClose }: { id: string; onClose: () => void }) 
         )}
       </div>
       {cancelling && <CancelTopUpDialog card={card.data} topUp={cancelling} onClose={() => setCancelling(null)} />}
-      {dialog === 'top-up' && <TopUpDialog card={card.data} onClose={closeDialog} />}
       {dialog === 'block' && <BlockDialog card={card.data} onClose={closeDialog} />}
       {dialog === 'replace' && <ReplaceDialog card={card.data} onClose={closeDialog} onReplaced={setChip} />}
     </Sheet>

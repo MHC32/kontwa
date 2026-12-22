@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { enterDemo } from './demo.ts'
 
 // The whole life of a card, through the real API and database: the part of Kontwa where a bug costs money.
-test('a customer gets a card, tops it up and pays with it', async ({ page }, { project }) => {
+test('a customer gets a card and pays with the money already on it', async ({ page }, { project }) => {
   const customer = `Cliente ${project.name}`
   await enterDemo(page)
 
@@ -14,10 +14,17 @@ test('a customer gets a card, tops it up and pays with it', async ({ page }, { p
   await page.getByRole('button', { name: 'Créer la carte' }).click()
   await page.getByRole('button', { name: 'Poser une carte vierge' }).click()
 
+  // Top-ups left the screens (stored money is the central bank's business), but a card that already holds money still pays.
+  // The money is put on it the way older cards got theirs: through the API, with the session of this page.
   await page.getByRole('link', { name: new RegExp(customer) }).click()
-  await page.getByRole('button', { name: 'Recharger' }).click()
-  await page.getByLabel('Montant reçu (HTG)').fill('2000')
-  await page.getByRole('button', { name: /^Ajouter/ }).click()
+  const cardId = Number(new URL(page.url()).pathname.split('/').pop())
+  const { paymentMethods } = await (await page.request.get('/api/payment-methods')).json()
+  const cash = paymentMethods.find((m: { kind: string }) => m.kind === 'cash')
+  const topUp = await page.request.post(`/api/store-cards/${cardId}/top-ups`, {
+    data: { clientId: crypto.randomUUID(), amountCents: 200_000, methodId: cash.id },
+  })
+  expect(topUp.ok()).toBe(true)
+  await page.reload()
   await expect(page.getByText('+2 000,00')).toBeVisible()
   await page.getByRole('button', { name: 'Fermer' }).click()
 

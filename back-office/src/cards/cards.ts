@@ -59,11 +59,6 @@ export const useCreateCard = () =>
     api<NewChip>('/store-cards', { method: 'POST', body }),
   )
 
-export const useTopUp = (id: number) =>
-  useCardChange((body: { clientId: string; amountCents: number; methodId: number }) =>
-    api<{ balanceCents: number }>(`/store-cards/${id}/top-ups`, { method: 'POST', body }),
-  )
-
 export const useCancelTopUp = (id: number, topUpId: number) =>
   useCardChange((reason: string) =>
     api<{ balanceCents: number }>(`/store-cards/${id}/top-ups/${topUpId}/cancel`, { method: 'POST', body: { reason } }),

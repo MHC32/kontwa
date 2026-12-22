@@ -123,14 +123,11 @@ it('asks why, when the rule of the shop says the customer has not earned a card'
   ])
 })
 
-it('tops up in cash, never with mobile money or another card', async () => {
-  const { user, changes } = setup('/cartes/7', () => reply({ balanceCents: 250_000 }, 201))
-  await user.click(await screen.findByRole('button', { name: 'Recharger' }))
-  await screen.findByRole('option', { name: 'Espèces' })
-  expect(screen.getAllByRole('option')).toHaveLength(1)
-  await user.type(screen.getByLabelText('Montant reçu (HTG)'), '500')
-  await user.click(screen.getByRole('button', { name: /Ajouter/ }))
-  expect(changes()).toMatchObject([{ url: '/api/store-cards/7/top-ups', body: { amountCents: 50_000, methodId: 1 } }])
+it('offers no top-up: stored money is not the shop’s to take', async () => {
+  setup('/cartes/7', () => reply({}))
+  await screen.findByText('Motif : Perdue')
+  expect(screen.getByRole('button', { name: 'Remplacer' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Recharger' })).not.toBeInTheDocument()
 })
 
 it('cancels a wrong top-up with a reason, and shows who touched the card', async () => {
