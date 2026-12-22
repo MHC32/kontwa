@@ -17,13 +17,16 @@ test('a customer gets a card and pays with the money already on it', async ({ pa
   // Top-ups left the screens (stored money is the central bank's business), but a card that already holds money still pays.
   // The money is put on it the way older cards got theirs: through the API, with the session of this page.
   await page.getByRole('link', { name: new RegExp(customer) }).click()
-  const cardId = Number(new URL(page.url()).pathname.split('/').pop())
+  await page.waitForURL(/\/cartes\/\d+$/)
+  const { origin, pathname } = new URL(page.url())
+  const cardId = Number(pathname.split('/').pop())
   const { paymentMethods } = await (await page.request.get('/api/payment-methods')).json()
   const cash = paymentMethods.find((m: { kind: string }) => m.kind === 'cash')
   const topUp = await page.request.post(`/api/store-cards/${cardId}/top-ups`, {
+    headers: { Origin: origin }, // the API's second lock against CSRF: a page sends it, this direct call must too
     data: { clientId: crypto.randomUUID(), amountCents: 200_000, methodId: cash.id },
   })
-  expect(topUp.ok()).toBe(true)
+  expect(topUp.ok(), await topUp.text()).toBe(true)
   await page.reload()
   await expect(page.getByText('+2 000,00')).toBeVisible()
   await page.getByRole('button', { name: 'Fermer' }).click()
