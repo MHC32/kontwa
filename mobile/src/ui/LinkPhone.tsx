@@ -13,7 +13,7 @@ import { Halo } from './Halo'
 import { Sun } from './Sun'
 import { Title } from './Title'
 
-/** The QR code of the back-office holds a link to this screen; typed by hand, it is the eight letters alone. */
+/** The QR code of the back-office holds a link to the web space (older ones: to this screen); typed by hand, it is the eight letters alone. */
 export const codeIn = (read: string) => /[?&]code=([A-Z0-9]+)/i.exec(read)?.[1] ?? read
 
 /** The shop gives a code, this phone becomes the customer's: no account, no password, no paid SMS. */

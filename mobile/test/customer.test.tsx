@@ -53,7 +53,8 @@ test('the shop’s code makes this phone the customer’s, and is kept in the ke
   expect(await screen.findByText('Accueil client')).toBeOnTheScreen()
   expect(calls[0]).toMatchObject({ path: '/customer/link', body: { code: 'abcd 2345' }, token: null })
   expect(JSON.parse(keystore.get('kontwa.customer')!)).toMatchObject({ phoneId: 42, token: 'phone-token' })
-  expect(codeIn('kontwa://client/lier?code=ABCD2345')).toBe('ABCD2345')
+  expect(codeIn('kontwa://client/lier?code=ABCD2345')).toBe('ABCD2345') // the QR codes of before
+  expect(codeIn('https://kontwa.app/client/?code=ABCD2345')).toBe('ABCD2345') // the link an iPhone opens too
 })
 
 test('home adds the points of every shop, never the debt of one', async () => {

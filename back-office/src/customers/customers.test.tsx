@@ -101,6 +101,7 @@ it('gives a code to link the phone of a customer, to scan or to type', async () 
   await user.click(await screen.findByRole('button', { name: 'Lier un téléphone' }))
   expect(await screen.findByText('ABCD 2345')).toBeInTheDocument()
   expect(screen.getByRole('img', { name: /QR code/ })).toBeInTheDocument()
+  expect(screen.getByText(/Sans appareil photo : localhost(:\d+)?\/client/)).toBeInTheDocument() // the web space, so an iPhone can open it too
   expect(sent).toEqual([{ call: 'POST /api/customers/3/phone-link', body: undefined }])
 })
 

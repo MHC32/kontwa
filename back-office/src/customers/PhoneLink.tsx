@@ -28,8 +28,8 @@ export function PhoneLink({ customer: c, mayChange }: { customer: CustomerDetail
       <h3 className="font-bold font-display text-xl">Son téléphone</h3>
       <p className="mt-1 text-muted">
         {c.phoneLinkedAt
-          ? `Lié depuis le ${formatDate(c.phoneLinkedAt)} : ce client paie et suit ses points avec l’app Kontwa.`
-          : 'Avec l’app Kontwa, ce client voit ses points et paie en approchant son téléphone.'}
+          ? `Lié depuis le ${formatDate(c.phoneLinkedAt)} : ce client paie et suit ses points avec son téléphone.`
+          : 'Avec son téléphone, Android ou iPhone, ce client voit ses points et paie quand il a oublié sa carte.'}
       </p>
       {mayChange && (
         <div className="mt-4 flex flex-wrap gap-3">
@@ -46,17 +46,21 @@ export function PhoneLink({ customer: c, mayChange }: { customer: CustomerDetail
       {link.error && <Alert className="mt-3">{link.error.message}</Alert>}
       {asked === 'link' && link.data && (
         <Modal title={`Le téléphone de ${c.fullName}`} confirm="Terminé" ready pending={false} error={null} onClose={close} onSubmit={close}>
-          <p className="mt-2">Dans l’app Kontwa, côté client, « Scanner le code », ou les huit lettres à la main.</p>
+          <p className="mt-2">
+            Le client vise ce code avec l’appareil photo de son téléphone, ou « Scanner le code » dans l’app Kontwa. Sinon, les huit lettres.
+          </p>
           {/* White in dark mode too: some phones do not read a light code on a dark page. */}
           <img
-            src={`data:image/svg+xml,${encodeURIComponent(renderSVG(`kontwa://client/lier?code=${link.data.code}`, { ecc: 'M', border: 2 }))}`}
+            src={`data:image/svg+xml,${encodeURIComponent(renderSVG(`${location.origin}/client/?code=${link.data.code}`, { ecc: 'M', border: 2 }))}`}
             alt="QR code à scanner par le client"
             className="mx-auto mt-5 size-56 rounded-[14px] bg-white"
           />
           <p className="mt-4 text-center font-bold font-mono text-3xl tracking-[.12em]">
             {link.data.code.slice(0, 4)} {link.data.code.slice(4)}
           </p>
-          <p className="mt-2 text-center text-muted">Valable une fois, jusqu’à {formatTime(link.data.expiresAt)}.</p>
+          <p className="mt-2 text-center text-muted">
+            Valable une fois, jusqu’à {formatTime(link.data.expiresAt)}. Sans appareil photo : {location.host}/client
+          </p>
         </Modal>
       )}
       {asked === 'cut' && (
