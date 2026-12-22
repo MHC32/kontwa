@@ -33,7 +33,7 @@ export function Present({ buyer, why, onProof }: { buyer: Buyer; why: string; on
     },
     onSuccess: (customerToken) => onProof({ customerToken }),
   })
-  const pin = 'approverPin' in vouch.body ? vouch.body.approverPin : ''
+  const pin = ('approverPin' in vouch.body && vouch.body.approverPin) || ''
   return (
     <div className="grid gap-5">
       <p>

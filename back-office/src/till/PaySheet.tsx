@@ -85,6 +85,7 @@ export function PaySheet({ basket, saleId, mobile, seller, storeId, onClose, onS
       setMethod(null)
       return
     }
+    const all = [...parts.map((p) => p.payment), payment]
     const body: SaleBody = {
       clientId: saleId,
       items: saleItems(basket.lines),
@@ -93,10 +94,11 @@ export function PaySheet({ basket, saleId, mobile, seller, storeId, onClose, onS
       ...(basket.service && { service: basket.service }),
       ...(basket.open && { openTicket: { id: basket.open.id, version: basket.open.version } }),
       ...(basket.buyer && { customerId: basket.buyer.id }),
+      // Only for points: a card's code never goes out, nor into the sales kept without network, for nothing.
       // ponytail: one PIN per sale; a reserved discount's comes after, wins, and must then also allow the points.
-      ...present,
+      ...(all.some((p) => 'points' in p) && present),
       ...(asksPin && approval.body),
-      payments: [...parts.map((p) => p.payment), payment],
+      payments: all,
     }
     setCut('')
     sell.mutate(body, {

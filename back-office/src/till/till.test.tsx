@@ -523,3 +523,18 @@ it('links the phone of a customer at the counter, the owner away', async () => {
   expect(screen.getByRole('img', { name: /QR code/ })).toBeInTheDocument()
   expect(sent.find((s) => s.path === '/customers/7/phone-link')?.body).toEqual({ approverPin: '1111' })
 })
+
+it('sends the customer’s card only with their points, never with cash', async () => {
+  // As if found by her card: the basket holds its code.
+  const { sales, user } = setup((path, body) =>
+    path.startsWith('/customers/search') ? reply({ customers: [{ ...NADIA, token: 'code-de-la-carte' }] }) : atCounter(path, body),
+  )
+  await chooseNadia(user)
+  await user.click(screen.getByRole('button', { name: 'Encaisser' }))
+  await user.click(await screen.findByRole('button', { name: 'Espèces' }))
+  await user.type(screen.getByLabelText(/Autre montant/), '1000')
+  await user.click(screen.getByRole('button', { name: 'Valider la vente' }))
+  await waitFor(() => expect(sales()).toHaveLength(1))
+  expect(sales()[0]?.body).not.toHaveProperty('customerToken')
+  expect(sales()[0]?.body).not.toHaveProperty('approverPin')
+})
