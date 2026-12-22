@@ -31,6 +31,7 @@ back-office (React) ──session cookie────┘        │
 - `back-office/`: Vite, React 19, TypeScript, React Router, TanStack Query, Tailwind CSS 4. In development, Vite serves `/api` on the same origin as the page, so the session cookie stays first-party; colours are CSS variables switched by `data-palette` and `data-theme`.
 
 - The **till** is a second page of the same package, at `/caisse/`: it shares the components, the colours and the API client, ships its own smaller bundle, and installs on a phone from the browser.
+- The **customer's space** is a third page, at `/client/`, for an iPhone or a phone without the app: the shop's QR code opens it with a one-time code, and it shows the points, the purchases and a payment QR code that changes every thirty seconds. That code is signed in the browser (`@noble/hashes`), the same way as the Android app and the API, so it works without a network.
 - `mobile/`: the **Android app**, in progress. Expo 58, React Native, Expo Router, TanStack Query, TypeScript strict, Jest and Testing Library. One app for both sides: the first launch asks *seller or customer*. A web page cannot reach NFC payment from a phone, a Bluetooth printer or the camera at full speed; a native app can. The device token is kept in the Android keystore (`expo-secure-store`), never the manager's account. A small Kotlin module, `modules/kontwa-hardware`, does what React Native has not: ESC/POS receipts over Bluetooth, reading store cards, and turning the customer's phone into a card (NFC host card emulation).
 
 ### Engineering choices worth a look
@@ -84,6 +85,7 @@ cd back-office
 npm ci
 npm run dev                     # http://localhost:5173, the login screen fills in the demo account
                                 # the till: http://localhost:5173/caisse/
+                                # the customer's space: http://localhost:5173/client/
 ```
 
 The Android app, with a phone on USB (developer mode on) and the Android SDK installed:

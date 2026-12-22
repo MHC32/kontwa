@@ -28,6 +28,15 @@ const link = async (token?: string) => (await call('post', '/customer/link', tok
 const windowNow = () => Math.floor(Date.now() / 1000 / WINDOW_SECONDS)
 const codeOf = (p: Phone, window = windowNow(), points = false) => payCode(p.phoneId, p.secret, window, points)
 const tap = (code: string, token = seller) => call('post', '/phone-taps', token, { code })
+
+// The Android app (mobile/test/pay-code.test.ts) and the web space (back-office/src/client/client.test.tsx) check the same values:
+// three copies of one signature, kept equal by these lines.
+it('signs the fixed values the phone and the web space check', () => {
+  const secret = 'a-secret-only-for-this-test'
+  expect(payCode(42, secret, 0, true)).toBe('KW1.42.1.p_YWePLKpk76PIJZfKM3d1')
+  expect(payCode(42, secret, 1, true)).toBe('KW1.42.1.fJcYFe3oOxIEHiBrBkRK7m')
+  expect(payCode(42, secret, 59000000, true)).toBe('KW1.42.1.T27Fp3CB54GYKuggArBfHH')
+})
 const methodId = async (kind: string) => (await pool.query('SELECT id FROM payment_methods WHERE kind = $1 AND store_id = 1', [kind])).rows[0].id
 // Oil: 450 HTG, under the amount that asks for a PIN.
 const pay = async (cardToken: string) =>

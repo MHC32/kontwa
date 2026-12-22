@@ -1,6 +1,6 @@
 import { payCode, shortCode, windowAt } from '../src/lib/pay-code'
 
-// Signed by Node's own crypto, as the API does.
+// Signed by Node's own crypto, as the API does; api/test/customer-phones.test.ts and the web space check the same values.
 const EXPECTED: Array<[number, string]> = [
   [0, 'KW1.42.1.p_YWePLKpk76PIJZfKM3d1'],
   [1, 'KW1.42.1.fJcYFe3oOxIEHiBrBkRK7m'],

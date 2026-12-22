@@ -13,8 +13,8 @@ export default defineConfig({
       '/api': { target: process.env.API_URL ?? 'http://localhost:3000', rewrite: (path) => path.replace(/^\/api/, '') },
     },
   },
-  // Two pages from one set of components: the back-office, and the till at /caisse/.
-  build: { rolldownOptions: { input: ['index.html', 'caisse/index.html'] } },
+  // Three pages from one set of components: the back-office, the till at /caisse/, and the customer's space at /client/.
+  build: { rolldownOptions: { input: ['index.html', 'caisse/index.html', 'client/index.html'] } },
   test: {
     environment: 'jsdom',
     globals: true,
