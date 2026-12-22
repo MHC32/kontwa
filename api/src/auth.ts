@@ -8,7 +8,7 @@ import { config } from './config.js'
 import { pool } from './db/pool.js'
 import { HttpError } from './http.js'
 import { pinHmac } from './pin.js'
-import { RIGHTS, type Right, rightsOf, type TillRight } from './rights.js'
+import { RIGHTS, type Right, rightsOf } from './rights.js'
 
 export type Role = 'owner' | 'manager' | 'seller'
 /** `storeId` is the shop open on the screen or the till; `businessId` is what its shops share. */
@@ -183,7 +183,7 @@ async function readPin(till: { deviceId: number; storeId: number; businessId: nu
  * Who answers for an action at the till: null when the caller has the right, or the person who typed their PIN to allow it.
  * The PIN comes with the action itself and is checked each time: nothing is left open behind it.
  */
-export async function approverFor(me: Auth, right: TillRight, pin: string | undefined): Promise<{ id: number; fullName: string } | null> {
+export async function approverFor(me: Auth, right: Right, pin: string | undefined): Promise<{ id: number; fullName: string } | null> {
   if (me.rights.includes(right)) return null
   if (me.deviceId === null) throw new HttpError(403, 'forbidden', 'Droits insuffisants')
   if (pin === undefined) throw new HttpError(403, 'approval_required', 'Un responsable doit autoriser avec son PIN')

@@ -39,7 +39,7 @@ export default function Tap() {
     const wants = forPoints || who.usePoints
     const points = wants ? spendable(who.customerPoints) : used
     const rest = left + (used - points) * POINT_CENTS
-    const customer = { id: who.customerId, name: who.holderName, points: who.customerPoints }
+    const customer = { id: who.customerId, name: who.holderName, points: who.customerPoints, token: who.token }
     // Someone's points already on this bill stay theirs, even when a friend's card pays the rest.
     const payer = !wants && used > 0 && buyer ? buyer.id : who.customerId
     if (forPoints && points === 0) return setError(`${who.holderName} n’a pas encore de points à dépenser.`)
@@ -60,7 +60,7 @@ export default function Tap() {
         setAsked(code === 'card_pin_required' || code === 'card_pin_invalid' ? who : null)
         setError(code === 'card_pin_required' ? null : refused.message)
       },
-      { customerId: payer, points },
+      { customerId: payer, points, customerToken: payer === who.customerId ? who.token : buyer?.token },
     )
   }
   const read = async (value: string) => {

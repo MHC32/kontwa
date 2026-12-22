@@ -26,7 +26,7 @@ export default function Scan() {
     mutationFn: async (code: string) => {
       if (isPayCode(code)) {
         const who = await readHolder(code, token!)
-        setBuyer({ id: who.customerId, name: who.holderName, points: who.customerPoints })
+        setBuyer({ id: who.customerId, name: who.holderName, points: who.customerPoints, token: who.token })
         return { text: `Client : ${who.holderName}` }
       }
       const { products } = await api<{ products: Product[] }>(`/products?limit=5&search=${encodeURIComponent(code)}`, { token })

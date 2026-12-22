@@ -14,6 +14,7 @@ let owner = ''
 let seller = ''
 let customerId = 0
 let cardId = 0
+let cardToken = ''
 
 const login = async (identifier: string) =>
   (await request(app).post('/auth/login').send({ identifier, password: DEMO_PASSWORD })).body.token as string
@@ -55,6 +56,7 @@ beforeEach(async () => {
   const card = (await call('post', '/store-cards', owner, { holderName: 'Marie Démo', pin: '4321' })).body
   customerId = card.customerId
   cardId = card.id
+  cardToken = card.token
   await call('post', `/store-cards/${cardId}/top-ups`, owner, { clientId: randomUUID(), amountCents: 200_000, methodId: await methodId('cash') })
 })
 afterAll(() => pool.end())
@@ -105,8 +107,12 @@ it('pays nothing in a shop it is not linked to, and opens nothing of a till', as
   expect((await call('get', '/customer/me', owner)).status).toBe(401)
 })
 
-it('a link code works once, for fifteen minutes, and only someone with the right gives one', async () => {
-  expect((await call('post', `/customers/${customerId}/phone-link`, seller)).status).toBe(403)
+it('a link code works once, for fifteen minutes, and the till gives one only with the customer read at the counter', async () => {
+  const atTill = (id: number, body?: object) => call('post', `/customers/${id}/phone-link`, seller, body)
+  expect((await atTill(customerId)).body.error.code).toBe('buyer_not_present')
+  const other = (await call('post', '/customers', seller, { fullName: 'Paul Essai' })).body.id
+  expect((await atTill(other, { customerToken: cardToken })).body.error.code).toBe('buyer_not_present') // her card, his phone
+  expect((await atTill(customerId, { customerToken: cardToken })).status).toBe(201)
   const code = await newCode()
   expect(code).toMatch(/^[2-9A-HJKMNP-Z]{8}$/)
   // Typed as people type.

@@ -24,6 +24,7 @@ export type SaleBody = {
   items: Array<{ productId: number; quantity: number; unitPriceCents?: number }>
   payments: Payment[]
   customerId?: number
+  customerToken?: string // their card or phone, read now: needed to spend their points
 }
 
 /** The words the shop puts on its receipts. */

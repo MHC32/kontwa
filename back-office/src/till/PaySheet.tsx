@@ -13,6 +13,7 @@ import { Alert, Loading } from '../ui/messages'
 import { Sheet } from '../ui/Sheet'
 import type { Seller } from './device'
 import { isCut, keepSale, needsNetwork } from './offline'
+import { Present, type Proof, useKnownProof } from './Present'
 import {
   type Basket,
   cashDue,
@@ -70,6 +71,9 @@ export function PaySheet({ basket, saleId, mobile, seller, storeId, onClose, onS
   const asksPin = reasons.length > 0
   const approval = reasons[0]?.right === 'cancel' ? taking : giving // one PIN for both
   const [cut, setCut] = useState('') // why this sale cannot be made without the network
+  const known = useKnownProof(basket.buyer)
+  const [proof, setProof] = useState<Proof | null>(null) // for points: the customer is at the counter
+  const present = proof ?? known
   const choices = methods.data?.paymentMethods.filter(
     (m) => (m.kind !== 'points' || points > 0) && !(ONCE.has(m.kind) && parts.some((p) => p.payment.methodId === m.id)),
   )
@@ -89,6 +93,8 @@ export function PaySheet({ basket, saleId, mobile, seller, storeId, onClose, onS
       ...(basket.service && { service: basket.service }),
       ...(basket.open && { openTicket: { id: basket.open.id, version: basket.open.version } }),
       ...(basket.buyer && { customerId: basket.buyer.id }),
+      // ponytail: one PIN per sale; a reserved discount's comes after, wins, and must then also allow the points.
+      ...present,
       ...(asksPin && approval.body),
       payments: [...parts.map((p) => p.payment), payment],
     }
@@ -184,7 +190,13 @@ export function PaySheet({ basket, saleId, mobile, seller, storeId, onClose, onS
             {method.kind === 'mobile' && (
               <Mobile method={method} saleId={saleId} once={mobile} phone={basket.buyer?.phone ?? ''} taken={taken} {...way} />
             )}
-            {method.kind === 'points' && <Points method={method} has={points} {...way} />}
+            {method.kind === 'points' &&
+              basket.buyer &&
+              (present ? (
+                <Points method={method} has={points} {...way} />
+              ) : (
+                <Present buyer={basket.buyer} why="Pour payer avec ses points" onProof={setProof} />
+              ))}
             {(method.kind === 'card' || method.kind === 'other') && <Other method={method} {...way} />}
             <Button
               disabled={sell.isPending}

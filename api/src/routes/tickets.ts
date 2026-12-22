@@ -15,7 +15,7 @@ import { discountCents, lineTotalCents, type RoundingRule, refundLineCents, roun
 import { formatHtg, notify } from '../notifications.js'
 import { cardTokenSchema, chargeCard, moveBalance, readTap } from '../payments/store-card.js'
 import { TIMEZONE } from '../period.js'
-import { movePoints, POINT_CENTS, pointsFor, pointsKept, TICKET_POINTS } from '../points.js'
+import { movePoints, POINT_CENTS, pointsFor, pointsKept, TICKET_POINTS, vouchFor, whoIsPresent } from '../points.js'
 import { computeReport } from '../report.js'
 import { TILL_RIGHTS } from '../rights.js'
 import { returningShift, sellingShift } from '../shift.js'
@@ -48,6 +48,7 @@ const createBody = z
     clientId: z.uuid(), // created by the till, one per sale: resending it never sells twice
     items: linesSchema,
     customerId: z.number().int().positive().optional(), // otherwise the owner of the store card that pays
+    customerToken: cardTokenSchema.optional(), // their card or phone, read at the till: needed to pay with their points
     discountIds: z
       .array(z.number().int().positive())
       .max(5)
@@ -339,7 +340,7 @@ export const ticketsRouter = Router()
 
 /** Asked before a payment starts, so a wrong PIN shows before the customer has paid. It opens nothing: the sale checks the PIN again. */
 ticketsRouter.post('/approvals', async (req, res) => {
-  const { right, pin } = z.object({ right: z.enum(TILL_RIGHTS), pin: pinSchema }).parse(req.body)
+  const { right, pin } = z.object({ right: z.enum([...TILL_RIGHTS, 'customers']), pin: pinSchema }).parse(req.body)
   const approver = await approverFor(authOf(res.locals), right, pin)
   res.json({ approvedByName: approver?.fullName ?? null })
 })
@@ -362,6 +363,9 @@ ticketsRouter.post('/tickets', async (req, res) => {
   const employeeId = await sellerOf(me, offline)
   const ordered = body.openTicket && !offline ? await savedLines(me, body.openTicket, items, body.approverPin) : []
   const approver = body.discountIds.length && body.approverPin ? await approverFor(me, 'discount', body.approverPin) : null
+  const spends = body.payments.some((p) => 'points' in p)
+  // Not the card that pays: a friend's card may pay the rest of a customer's points.
+  const present = spends && body.customerToken && body.customerToken !== cardPayment?.cardToken ? await whoIsPresent(me, body.customerToken) : null
 
   const [status, ticket] = await withTransaction(async (db) => {
     const orderName = body.openTicket ? await takeOpenTicket(db, storeId, body.openTicket, offline !== undefined) : null
@@ -450,6 +454,10 @@ ticketsRouter.post('/tickets', async (req, res) => {
     )
     const spentPoints = body.payments.reduce((sum, p) => sum + ('points' in p ? p.points : 0), 0)
     if (spentPoints && customerId === null) throw new HttpError(422, 'customer_required', 'Choisissez le client qui paie avec ses points')
+    const pointsApprover =
+      spentPoints && customerId
+        ? await vouchFor(me, customerId, [tap, present].find((r) => r?.customerId === customerId)?.customerId, body.approverPin)
+        : null
     const { rows: program } = await db.query<{ rate: number }>('SELECT points_rate AS rate FROM businesses WHERE id = $1', [businessId])
     // Not on a tax, which is not ours, nor on the part paid with points.
     const earnedPoints = customerId === null ? 0 : pointsFor(totalCents - addedTaxCents - spentPoints * POINT_CENTS, program[0]!.rate)
@@ -468,7 +476,7 @@ ticketsRouter.post('/tickets', async (req, res) => {
         offCents,
         customerId,
         addedTaxCents,
-        discounts.some((d) => d.restricted) ? (approver?.id ?? null) : null,
+        (discounts.some((d) => d.restricted) ? approver?.id : undefined) ?? pointsApprover?.id ?? null,
         earnedPoints,
         body.note || null,
         offline?.soldAt ?? null,
@@ -503,6 +511,13 @@ ticketsRouter.post('/tickets', async (req, res) => {
       )
       // Same transaction as the ticket: the card is never charged without a sale, nor the reverse.
       if (tap && p.cardId) await chargeCard(db, tap, { amountCents: p.amountCents, employeeId, storeId, ticketId: created.id })
+    }
+    if (present?.phoneTap) {
+      const once = await db.query('UPDATE phone_taps SET ticket_id = $2 WHERE token_hash = $1 AND ticket_id IS NULL AND expires_at > now()', [
+        present.phoneTap,
+        created.id,
+      ])
+      if (!once.rowCount) throw new HttpError(409, 'phone_code_used', 'Relisez le téléphone du client : ce code a déjà servi')
     }
     for (const [i, item] of items.entries()) {
       const product = byId.get(item.productId)!

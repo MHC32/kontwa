@@ -9,7 +9,7 @@ import { Modal } from '../ui/Modal'
 import { Alert } from '../ui/messages'
 import type { CustomerDetail } from './customers'
 
-type Code = { code: string; expiresAt: string }
+export type Code = { code: string; expiresAt: string }
 
 /** The phone the customer pays with. Linked here, face to face: whoever holds the code spends for them. */
 export function PhoneLink({ customer: c, mayChange }: { customer: CustomerDetail; mayChange: boolean }) {
@@ -46,21 +46,7 @@ export function PhoneLink({ customer: c, mayChange }: { customer: CustomerDetail
       {link.error && <Alert className="mt-3">{link.error.message}</Alert>}
       {asked === 'link' && link.data && (
         <Modal title={`Le téléphone de ${c.fullName}`} confirm="Terminé" ready pending={false} error={null} onClose={close} onSubmit={close}>
-          <p className="mt-2">
-            Le client vise ce code avec l’appareil photo de son téléphone, ou « Scanner le code » dans l’app Kontwa. Sinon, les huit lettres.
-          </p>
-          {/* White in dark mode too: some phones do not read a light code on a dark page. */}
-          <img
-            src={`data:image/svg+xml,${encodeURIComponent(renderSVG(`${location.origin}/client/?code=${link.data.code}`, { ecc: 'M', border: 2 }))}`}
-            alt="QR code à scanner par le client"
-            className="mx-auto mt-5 size-56 rounded-[14px] bg-white"
-          />
-          <p className="mt-4 text-center font-bold font-mono text-3xl tracking-[.12em]">
-            {link.data.code.slice(0, 4)} {link.data.code.slice(4)}
-          </p>
-          <p className="mt-2 text-center text-muted">
-            Valable une fois, jusqu’à {formatTime(link.data.expiresAt)}. Sans appareil photo : {location.host}/client
-          </p>
+          <LinkCode code={link.data} />
         </Modal>
       )}
       {asked === 'cut' && (
@@ -85,5 +71,28 @@ export function PhoneLink({ customer: c, mayChange }: { customer: CustomerDetail
         </Modal>
       )}
     </section>
+  )
+}
+
+/** What the customer's phone reads: the code as a QR, and the eight letters to type when there is no camera. */
+export function LinkCode({ code: { code, expiresAt } }: { code: Code }) {
+  return (
+    <>
+      <p className="mt-2">
+        Le client vise ce code avec l’appareil photo de son téléphone, ou « Scanner le code » dans l’app Kontwa. Sinon, les huit lettres.
+      </p>
+      {/* White in dark mode too: some phones do not read a light code on a dark page. */}
+      <img
+        src={`data:image/svg+xml,${encodeURIComponent(renderSVG(`${location.origin}/client/?code=${code}`, { ecc: 'M', border: 2 }))}`}
+        alt="QR code à scanner par le client"
+        className="mx-auto mt-5 size-56 rounded-[14px] bg-white"
+      />
+      <p className="mt-4 text-center font-bold font-mono text-3xl tracking-[.12em]">
+        {code.slice(0, 4)} {code.slice(4)}
+      </p>
+      <p className="mt-2 text-center text-muted">
+        Valable une fois, jusqu’à {formatTime(expiresAt)}. Sans appareil photo : {location.host}/client
+      </p>
+    </>
   )
 }

@@ -2,11 +2,13 @@ import { randomBytes } from 'node:crypto'
 import { Router } from 'express'
 import { z } from 'zod'
 import { assertNotLocked, countAttempt } from '../attempts.js'
-import { authOf, hashToken, requireRight } from '../auth.js'
+import { authOf, hashToken, pinSchema, requireRight } from '../auth.js'
 import { cleanLinkCode, newLinkCode, phoneIn, phoneOf, phoneSecret, readPhone, requirePhone, tellCustomer } from '../customer-phones.js'
 import { customerNotFound } from '../customers.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
+import { cardTokenSchema } from '../payments/store-card.js'
+import { vouchFor, whoIsPresent } from '../points.js'
 
 const LINK_MINUTES = 15
 const PAGE = 30
@@ -16,16 +18,23 @@ const idOf = (params: Record<string, unknown>) => z.coerce.number().int().positi
 
 export const customerPhonesRouter = Router()
 
-// Whoever links a phone can spend for the customer: the same right as replacing their card, and the name stays.
-customerPhonesRouter.post('/customers/:id/phone-link', requireRight('customers'), async (req, res) => {
-  const { businessId, employeeId } = authOf(res.locals)
+// Whoever links a phone can spend for the customer: the customer is read at the counter, or a person who may change points answers.
+customerPhonesRouter.post('/customers/:id/phone-link', async (req, res) => {
+  const me = authOf(res.locals)
+  const { businessId, employeeId } = me
+  const id = idOf(req.params)
+  const { customerToken, approverPin } = z
+    .object({ customerToken: cardTokenSchema.optional(), approverPin: pinSchema.optional() })
+    .parse(req.body ?? {})
+  const read = customerToken ? await whoIsPresent(me, customerToken) : null
+  await vouchFor(me, id, read?.customerId, approverPin)
   const code = newLinkCode()
   const { rows } = await pool.query<{ expiresAt: Date }>(
     `INSERT INTO phone_link_codes (customer_id, code_hash, created_by, expires_at)
      SELECT id, $3, $4, now() + $5 * interval '1 minute' FROM customers WHERE id = $1 AND business_id = $2
      ON CONFLICT (customer_id) DO UPDATE SET code_hash = $3, created_by = $4, expires_at = EXCLUDED.expires_at
      RETURNING expires_at AS "expiresAt"`,
-    [idOf(req.params), businessId, hashToken(code), employeeId, LINK_MINUTES],
+    [id, businessId, hashToken(code), employeeId, LINK_MINUTES],
   )
   if (!rows[0]) throw customerNotFound()
   res.status(201).json({ code, expiresAt: rows[0].expiresAt })

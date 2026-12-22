@@ -480,3 +480,46 @@ it('counts a tax only on the orders that pay it', () => {
   expect(totals({ ...basket, service: 'takeaway' }).total).toBe(10_000)
   expect(totals(basket).total).toBe(11_000)
 })
+
+const NADIA = { id: 7, number: 12, fullName: 'Nadia Essai', phone: null, cardId: null, points: 800 }
+const atCounter = (path: string, body: Record<string, unknown>) => {
+  if (path === '/me') return reply(SELLER)
+  if (path.startsWith('/customers/search')) return reply({ customers: [NADIA] })
+  if (path === '/payment-methods') return reply({ paymentMethods: [method(1, 'Espèces', 'cash'), method(6, 'Points', 'points')] })
+  if (path === '/approvals') return body.pin === '1111' ? reply({ approvedByName: 'Rose' }) : refusal(403, 'approver_forbidden')
+  if (path === '/customers/7/phone-link') return reply({ code: 'ABCD2345', expiresAt: '2026-12-22T12:15:00Z' }, 201)
+  return undefined
+}
+const chooseNadia = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole('button', { name: /^Riz 5 lb/ }))
+  await user.click(await screen.findByRole('button', { name: /1 article/ }))
+  await user.click(screen.getByRole('button', { name: 'Ajouter le client' }))
+  await user.type(screen.getByLabelText('Chercher un client'), 'Nadia')
+  await user.click(await screen.findByRole('button', { name: /Nadia Essai/ }))
+}
+
+it('spends points of a customer found by name only with their card or a manager’s PIN', async () => {
+  const { sent, sales, user } = setup(atCounter)
+  await chooseNadia(user)
+  await user.click(screen.getByRole('button', { name: 'Encaisser' }))
+  await user.click(await screen.findByRole('button', { name: /^Points/ }))
+  expect(screen.getByText(/Pour payer avec ses points, Nadia Essai passe sa carte/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Utiliser ces points' })).not.toBeInTheDocument()
+  await user.type(screen.getByLabelText(/PIN d’un responsable/), '1111')
+  await user.click(screen.getByRole('button', { name: 'Autoriser' }))
+  await user.click(await screen.findByRole('button', { name: 'Utiliser ces points' }))
+  await waitFor(() => expect(sales()).toHaveLength(1))
+  expect(sales()[0]?.body).toMatchObject({ customerId: 7, approverPin: '1111', payments: [{ methodId: 6, points: 750 }] })
+  expect(sent.find((s) => s.path === '/approvals')?.body).toEqual({ right: 'customers', pin: '1111' })
+})
+
+it('links the phone of a customer at the counter, the owner away', async () => {
+  const { sent, user } = setup(atCounter)
+  await chooseNadia(user)
+  await user.click(screen.getByRole('button', { name: 'Lier son téléphone' }))
+  await user.type(await screen.findByLabelText(/PIN d’un responsable/), '1111')
+  await user.click(screen.getByRole('button', { name: 'Autoriser' }))
+  expect(await screen.findByText('ABCD 2345')).toBeInTheDocument()
+  expect(screen.getByRole('img', { name: /QR code/ })).toBeInTheDocument()
+  expect(sent.find((s) => s.path === '/customers/7/phone-link')?.body).toEqual({ approverPin: '1111' })
+})

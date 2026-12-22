@@ -3,7 +3,8 @@ import { type Line, lineKey, type Product, withItem } from '../../../shared/bask
 import { newClientId, type Sale } from './checkout'
 
 /** Who is buying, known from their card or their phone. */
-export type Buyer = { id: number; name: string; points: number }
+/** `token`: their card or phone, read at the till. Their points are spent only with it. */
+export type Buyer = { id: number; name: string; points: number; token: string }
 
 type BasketState = {
   lines: Line[]

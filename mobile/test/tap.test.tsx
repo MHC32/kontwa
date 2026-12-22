@@ -90,6 +90,7 @@ test('a phone that asks for its points spends them first, the card pays the rest
   expect(sales(calls)).toMatchObject([
     {
       customerId: 3,
+      customerToken: 'one-sale-token', // the same phone: it proves her there, and the API uses it up once
       payments: [
         { methodId: 3, points: 200 },
         { methodId: 2, amountCents: 75_000, cardToken: 'one-sale-token' },

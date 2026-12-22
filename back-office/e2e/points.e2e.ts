@@ -42,6 +42,11 @@ test('a customer earns points, then pays a part with them', async ({ page, isMob
   await page.getByRole('button', { name: new RegExp(customer) }).click()
   await page.getByRole('button', { name: 'Encaisser' }).click()
   await page.getByRole('button', { name: /^Points/ }).click()
+  // Found by name, not by her card: the seller cannot spend her points alone. The owner's PIN answers for it.
+  await expect(page.getByText(/passe sa carte/)).toBeVisible()
+  await check(page, 'points-proof', project.name)
+  await page.getByLabel(/PIN d’un responsable/).fill('1111')
+  await page.getByRole('button', { name: 'Autoriser' }).click()
   await check(page, 'points-pay', project.name)
   await page.getByRole('button', { name: 'Utiliser ces points' }).click()
   await expect(page.getByText(/restent à payer sur 750,00/)).toBeVisible()

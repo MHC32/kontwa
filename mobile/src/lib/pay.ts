@@ -37,7 +37,11 @@ export function usePay() {
   const spendable = (has: number) => (method('points') ? Math.max(0, Math.min(has, Math.floor(total / POINT_CENTS))) : 0)
   const used = spendable(points)
 
-  const send = (payments: Payment[], onRefused: (error: Error) => void, who = { customerId: buyer?.id, points: used }) => {
+  const send = (
+    payments: Payment[],
+    onRefused: (error: Error) => void,
+    who: { customerId?: number; points: number; customerToken?: string } = { customerId: buyer?.id, points: used, customerToken: buyer?.token },
+  ) => {
     const pointsMethod = method('points')
     if (sell.isPending) return
     sell.mutate(
@@ -46,6 +50,7 @@ export function usePay() {
         items: saleItems(lines),
         payments: [...(who.points && pointsMethod ? [{ methodId: pointsMethod.id, points: who.points }] : []), ...payments],
         ...(who.customerId && { customerId: who.customerId }),
+        ...(who.points && who.customerToken && { customerToken: who.customerToken }),
       },
       {
         onSuccess: (sale) => {

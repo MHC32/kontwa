@@ -17,7 +17,7 @@ export function BuyerSheet({ onChosen, onClose }: { onChosen: (buyer: Buyer) => 
   const add = useAddBuyer()
   const byCard = useMutation({
     mutationFn: lookupCard,
-    onSuccess: (c) =>
+    onSuccess: (c, token) =>
       onChosen({
         id: c.customerId,
         number: c.customerNumber,
@@ -25,6 +25,7 @@ export function BuyerSheet({ onChosen, onClose }: { onChosen: (buyer: Buyer) => 
         phone: c.customerPhone,
         cardId: c.id,
         points: c.customerPoints,
+        token,
       }),
   })
   if (form) {

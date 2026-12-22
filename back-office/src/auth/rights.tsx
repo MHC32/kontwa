@@ -31,7 +31,7 @@ export const useHasRight = (right: Right) => useMe().data?.rights.includes(right
  * Whether an action may be offered. Someone without the right still gets it at the till, with one more box:
  * the PIN of a person who has it. The API has the last word; this only avoids offering what it would refuse.
  */
-export function useRight(right: TillRight) {
+export function useRight(right: Right) {
   const rights = useMe().data?.rights
   const [pin, setPin] = useState('')
   const atTill = bearer() !== null

@@ -133,6 +133,7 @@ The same checks run on every push in GitHub Actions (the API against a PostgreSQ
 - The kitchen screen asks the API every five seconds, and prints through the browser's own window: a slip does not come out of a kitchen printer by itself. An order taken without a connection is not sent to the kitchen.
 - Without a connection the till only takes cash and cards of an outside terminal (store cards, mobile money, points and reserved discounts need the server), nobody can type their PIN to open it, and baskets put aside stay out of reach. Sales not sent yet live in the browser's storage: clearing it loses them.
 - Importing a spreadsheet creates simple items: sizes and colours are added in the back-office. Printed barcodes are checked against the rules of Code 128, not yet with a real scanner.
+- Paying with points needs the customer at the counter: their card or phone read, or a manager's PIN. The web till reads cards, not yet the customer's phone code: points by phone go through the Android till for now.
 - Scanning with the camera uses the browser's Barcode Detection (Chrome on Android, HTTPS or localhost); elsewhere, a hand-held scanner or typing the code works. It has not been tried on a real phone yet.
 
 ## Credits

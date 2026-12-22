@@ -58,7 +58,7 @@ export default function Checkout() {
     if (!buyer) return router.push('/vendeur/carte?pour=points')
     const points = spendable(buyer.points)
     if (points === 0) return Alert.alert('Points', `${buyer.name} n’a pas encore de points à dépenser.`)
-    if (left === points * POINT_CENTS) return send([], refused, { customerId: buyer.id, points })
+    if (left === points * POINT_CENTS) return send([], refused, { customerId: buyer.id, points, customerToken: buyer.token })
     setBuyer(buyer, points) // the rest in cash, or with the card
     setWay('cash')
   }

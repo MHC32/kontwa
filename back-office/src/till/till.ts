@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type Line, lineKey, type Method, type Product, saleItems } from '../../../shared/basket'
-import type { TillRight } from '../auth/rights'
+import type { Right } from '../auth/rights'
 import type { Option } from '../catalog/modifiers'
 import { api } from '../lib/api'
 import type { PaperTicket } from '../receipt/paper'
@@ -9,7 +9,8 @@ import { type TillDiscount, useReceipt, useTillDiscounts } from '../settings/set
 import type { TicketRow } from '../tickets/tickets'
 import { isCut, SHELF, searchShelf } from './offline'
 
-export type Buyer = { id: number; number: number; fullName: string; phone: string | null; cardId: number | null; points: number }
+/** `token`: their card's code, when it was read at the till. It lets their points be spent, for this sale only. */
+export type Buyer = { id: number; number: number; fullName: string; phone: string | null; cardId: number | null; points: number; token?: string }
 export type Basket = {
   lines: Line[]
   discounts: TillDiscount[]
@@ -125,6 +126,7 @@ export type SaleBody = {
   service?: Service
   openTicket?: { id: number; version: number }
   customerId?: number
+  customerToken?: string
   approverPin?: string
   payments: Payment[]
 }
@@ -231,7 +233,7 @@ function useOpenChange<T>(call: (body: T) => Promise<unknown>) {
 /** Checks a manager's PIN before the customer pays. The sale sends it again: this alone allows nothing. */
 export const useApprove = () =>
   useMutation({
-    mutationFn: async ({ rights, pin }: { rights: TillRight[]; pin: string }) => {
+    mutationFn: async ({ rights, pin }: { rights: Right[]; pin: string }) => {
       for (const right of rights) await api('/approvals', { method: 'POST', body: { right, pin } })
     },
   })

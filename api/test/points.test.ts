@@ -5,8 +5,9 @@ import { createApp } from '../src/app.js'
 import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
 import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_PASSWORD, seed } from '../src/db/seed.js'
+import { hashCardToken } from '../src/payments/store-card.js'
 import { pointsFor, pointsKept } from '../src/points.js'
-import { strangerShop } from './helpers.js'
+import { installTill, strangerShop } from './helpers.js'
 
 const app = createApp()
 const RICE = 1 // 750 HTG
@@ -15,6 +16,7 @@ let seller = ''
 let cash = 0
 let byPoints = 0
 let nadia = 0
+let nadiaCard = '' // read at the till: she is at the counter
 
 const login = async (identifier: string) =>
   (await request(app).post('/auth/login').send({ identifier, password: DEMO_PASSWORD })).body.token as string
@@ -26,7 +28,7 @@ const read = async (id = nadia) => (await call('get', `/customers/${id}`)).body
 const balance = async () => (await read()).points as number
 const give = (points: number, reason = 'Anniversaire') => call('post', `/customers/${nadia}/points`).send({ points, reason })
 /** Rice, 750 HTG each, part of it in points. */
-const sell = (quantity: number, points = 0, body: object = { customerId: nadia }) =>
+const sell = (quantity: number, points = 0, body: object = { customerId: nadia, customerToken: nadiaCard }) =>
   call('post', '/tickets', seller).send({
     clientId: randomUUID(),
     ...body,
@@ -51,6 +53,7 @@ beforeEach(async () => {
   cash = rows.find((m) => m.kind === 'cash')!.id
   byPoints = rows.find((m) => m.kind === 'points')!.id
   nadia = (await call('post', '/customers', seller).send({ fullName: 'Nadia Essai' })).body.id
+  nadiaCard = (await call('post', '/store-cards').send({ customerId: nadia, pin: '4826', offeredReason: 'Essai' })).body.token
 })
 afterAll(() => pool.end())
 
@@ -99,6 +102,7 @@ describe('earning and spending', () => {
     const body = {
       clientId: randomUUID(),
       customerId: nadia,
+      customerToken: nadiaCard,
       items: [{ productId: RICE, quantity: 1 }],
       payments: [
         { methodId: byPoints, points: 100 },
@@ -109,6 +113,67 @@ describe('earning and spending', () => {
     expect((await call('post', '/tickets', seller).send(body)).status).toBe(200)
     expect(await balance()).toBe(13)
   })
+})
+
+describe('the customer at the counter', () => {
+  const paul = async () => (await call('post', '/customers', seller).send({ fullName: 'Paul Essai' })).body.id as number
+
+  it('spends points only with her card read, or a PIN of someone who may change points', async () => {
+    await give(300)
+    expect((await sell(1, 100, { customerId: nadia })).body.error.code).toBe('buyer_not_present')
+    const other = await paul()
+    const paulCard = (await call('post', '/store-cards').send({ customerId: other, pin: '4826', offeredReason: 'Essai' })).body.token
+    expect((await sell(1, 100, { customerId: nadia, customerToken: paulCard })).body.error.code).toBe('buyer_not_present')
+    const card = (await pool.query('SELECT id FROM store_cards WHERE customer_id = $1', [nadia])).rows[0].id
+    expect((await call('post', `/store-cards/${card}/block`).send({ reason: 'Perdue' })).status).toBe(200)
+    expect((await sell(1, 100)).body.error.code).toBe('buyer_not_present')
+
+    const device = await installTill((await pool.query('SELECT min(id) AS id FROM stores')).rows[0].id)
+    const till = (await request(app).post('/auth/pin').send({ device, pin: '2222' })).body.token
+    const byPin = (approverPin: string) =>
+      call('post', '/tickets', till).send({
+        clientId: randomUUID(),
+        customerId: nadia,
+        approverPin,
+        items: [{ productId: RICE, quantity: 1 }],
+        payments: [
+          { methodId: byPoints, points: 100 },
+          { methodId: cash, tenderedCents: 65_000 },
+        ],
+      })
+    expect((await byPin('2222')).body.error.code).toBe('approver_forbidden') // the seller herself
+    const sale = await byPin('1111') // the owner
+    expect(sale.status).toBe(201)
+    expect((await pool.query('SELECT approved_by FROM tickets WHERE id = $1', [sale.body.id])).rows[0].approved_by).not.toBeNull()
+    // The owner, signed in, may change points by hand: nothing more is asked.
+    expect((await call('post', '/tickets').send({ ...saleOf(nadia), clientId: randomUUID() })).status).toBe(201)
+  })
+
+  it('takes a phone read a moment ago, for one sale only', async () => {
+    await give(300)
+    const shop = (await pool.query('SELECT min(id) AS id FROM stores')).rows[0].id
+    const tap = async () => {
+      const token = randomUUID().replaceAll('-', '').slice(0, 22)
+      await pool.query(`INSERT INTO phone_taps (token_hash, customer_id, store_id, expires_at) VALUES ($1, $2, $3, now() + interval '2 minutes')`, [
+        hashCardToken(token),
+        nadia,
+        shop,
+      ])
+      return token
+    }
+    const phone = await tap()
+    expect((await sell(1, 100, { customerId: nadia, customerToken: phone })).status).toBe(201)
+    expect((await sell(1, 100, { customerId: nadia, customerToken: phone })).body.error.code).toBe('buyer_not_present')
+  })
+})
+
+const saleOf = (customerId: number) => ({
+  customerId,
+  items: [{ productId: RICE, quantity: 1 }],
+  payments: [
+    { methodId: byPoints, points: 100 },
+    { methodId: cash, tenderedCents: 65_000 },
+  ],
 })
 
 describe('giving back', () => {

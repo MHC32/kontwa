@@ -1,4 +1,4 @@
-import { MessageSquareText, Trash2, UserRound, X } from 'lucide-react'
+import { MessageSquareText, Smartphone, Trash2, UserRound, X } from 'lucide-react'
 import { useState } from 'react'
 import { useRight } from '../auth/rights'
 import { formatAmount, formatHtg, formatQuantity, lineTotalCents, plural } from '../lib/format'
@@ -13,12 +13,14 @@ import { Modal } from '../ui/Modal'
 import { Segmented } from '../ui/Segmented'
 import { Stepper } from '../ui/Stepper'
 import { BuyerSheet } from './BuyerSheet'
+import { PhoneSheet } from './Present'
 import { type Basket, EMPTY, type Line, lineKey, linePrice, totals, withNote } from './till'
 
 type PanelProps = { basket: Basket; blocked: boolean; onChange: (basket: Basket) => void; onPay: () => void; onAside: () => void }
 
 export function BasketPanel({ basket, blocked, onChange, onPay, onAside }: PanelProps) {
   const [choosing, setChoosing] = useState(false)
+  const [linking, setLinking] = useState(false)
   const discounts = useTillDiscounts().data?.discounts ?? []
   const { asksPin } = useRight('discount')
   const [noting, setNoting] = useState(false)
@@ -102,6 +104,15 @@ export function BasketPanel({ basket, blocked, onChange, onPay, onAside }: Panel
               <strong className="block truncate">{buyer.fullName}</strong>
               {buyer.points > 0 && <span className="text-muted text-sm">{plural(buyer.points, 'point')}</span>}
             </span>
+            <button
+              type="button"
+              aria-label="Lier son téléphone"
+              title="Lier son téléphone"
+              onClick={() => setLinking(true)}
+              className="grid size-9 place-items-center rounded-[10px] text-muted hover:bg-bg"
+            >
+              <Smartphone className="size-5" aria-hidden="true" />
+            </button>
             <button
               type="button"
               aria-label="Retirer le client"
@@ -203,6 +214,7 @@ export function BasketPanel({ basket, blocked, onChange, onPay, onAside }: Panel
           }}
         />
       )}
+      {linking && buyer && <PhoneSheet buyer={buyer} onClose={() => setLinking(false)} />}
       {choosing && (
         <BuyerSheet
           onClose={() => setChoosing(false)}

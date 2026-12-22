@@ -1,5 +1,8 @@
 import type pg from 'pg'
+import { type Auth, approverFor } from './auth.js'
+import { pool } from './db/pool.js'
 import { HttpError } from './http.js'
+import { hashCardToken } from './payments/store-card.js'
 
 export const POINT_CENTS = 100 // one point is worth one gourde
 
@@ -43,3 +46,30 @@ export async function movePoints(db: pg.PoolClient, move: Movement): Promise<voi
 /** For a receipt: what this ticket gave, and what the customer had right after it. Null when no point moved. */
 export const TICKET_POINTS = `(SELECT json_build_object('earned', CASE WHEN t.kind = 'sale' THEN t.points_earned ELSE -t.points_earned END, 'balance', m.balance_after)
   FROM point_movements m WHERE m.ticket_id = t.id AND m.kind <> 'cancel' ORDER BY m.id DESC LIMIT 1)`
+
+/** Who the card or the phone read at the till belongs to. `phoneTap`: the phone's one-sale code, used up by the sale. */
+export type Present = { customerId: number; phoneTap: string | null }
+
+/** Points leave only with their owner at the counter: a card not blocked, or a phone read a moment ago in this shop. */
+export async function whoIsPresent(till: { businessId: number; storeId: number }, token: string): Promise<Present> {
+  const hash = hashCardToken(token)
+  const { rows } = await pool.query<{ customer_id: number; phone: boolean }>(
+    `SELECT customer_id, false AS phone FROM store_cards WHERE business_id = $1 AND token_hash = $2 AND status <> 'blocked'
+     UNION ALL
+     SELECT customer_id, true FROM phone_taps WHERE token_hash = $2 AND store_id = $3 AND ticket_id IS NULL AND expires_at > now()`,
+    [till.businessId, hash, till.storeId],
+  )
+  if (!rows[0]) throw new HttpError(404, 'buyer_not_present', 'Relisez la carte ou le téléphone du client')
+  return { customerId: rows[0].customer_id, phoneTap: rows[0].phone ? hash : null }
+}
+
+/**
+ * Spending a customer's points, or linking their phone, for someone who is not at the counter is closed to the till alone:
+ * the customer was read (`readFor`, whose card or phone it was), or someone who may change points by hand answers with their PIN.
+ * Returns that person, null when nobody had to.
+ */
+export async function vouchFor(me: Auth, customerId: number, readFor: number | undefined, pin: string | undefined) {
+  if (readFor === customerId || me.rights.includes('customers')) return null
+  if (!pin) throw new HttpError(403, 'buyer_not_present', 'Passez la carte ou le téléphone du client, ou un responsable autorise avec son PIN')
+  return approverFor(me, 'customers', pin)
+}
