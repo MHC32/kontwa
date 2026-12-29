@@ -116,3 +116,41 @@ export function fakeApi(answers: Record<string, Answer | ((call: Call) => Answer
 
 // The 15 s timeout of each call would outlive the test and hold Jest open: here no call waits.
 AbortSignal.timeout = () => new AbortController().signal
+
+/**
+ * SQLite: a real database in memory (Node's own), behind the few calls of expo-sqlite the app makes. The SQL that
+ * runs is the app's. `broken`: the phone refuses to write, as a full disk would.
+ */
+type MockParams = Array<string | number | null>
+type MockStatement = {
+  run: (...params: MockParams) => { lastInsertRowid: number | bigint; changes: number | bigint }
+  get: (...params: MockParams) => unknown
+  all: (...params: MockParams) => unknown[]
+}
+type MockDatabase = { exec: (sql: string) => void; prepare: (sql: string) => MockStatement }
+const mockSqlite: { db: MockDatabase | null; broken: boolean } = { db: null, broken: false }
+export const sqlite = {
+  set broken(value: boolean) {
+    mockSqlite.broken = value
+  },
+  /** Every table emptied, as on a phone just installed. */
+  clear: () => mockSqlite.db?.exec('DELETE FROM waiting; DELETE FROM copies'),
+  all: (sql: string) => mockSqlite.db!.prepare(sql).all(),
+}
+jest.mock('expo-sqlite', () => ({
+  openDatabaseSync: () => {
+    const { DatabaseSync } = jest.requireActual<{ DatabaseSync: new (path: string) => MockDatabase }>('node:sqlite')
+    const db = new DatabaseSync(':memory:')
+    mockSqlite.db = db
+    return {
+      execSync: (sql: string) => db.exec(sql),
+      runSync: (sql: string, params: MockParams = []) => {
+        if (mockSqlite.broken) throw new Error('database or disk is full')
+        const { lastInsertRowid, changes } = db.prepare(sql).run(...params)
+        return { lastInsertRowId: Number(lastInsertRowid), changes: Number(changes) }
+      },
+      getFirstSync: (sql: string, params: MockParams = []) => db.prepare(sql).get(...params) ?? null,
+      getAllSync: (sql: string, params: MockParams = []) => db.prepare(sql).all(...params),
+    }
+  },
+}))

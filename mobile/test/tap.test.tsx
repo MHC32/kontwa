@@ -48,6 +48,7 @@ const sales = (calls: ReturnType<typeof fakeApi>) => calls.filter((c) => c.path 
 
 beforeEach(() => {
   keystore.clear()
+  keystore.set('kontwa.till', JSON.stringify({ storeId: 1, name: 'Boutik Solèy', address: null, logoId: null, device: 'dev-token' }))
   push.mockClear()
   params.current = {}
 })

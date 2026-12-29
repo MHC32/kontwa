@@ -7,6 +7,7 @@ import { formatHtg, plural } from '../../../../shared/money'
 import { ApiError, imageUrl } from '../../lib/api'
 import { useBasket } from '../../lib/basket'
 import { spoken, useDrawer, usePayRoute } from '../../lib/drawer'
+import { holdsTill, useSendWaiting } from '../../lib/offline'
 import { usePrinter, wakePrinter } from '../../lib/printer'
 import { followShop, leaveShop } from '../../lib/push'
 import { useSession } from '../../lib/session'
@@ -29,6 +30,7 @@ export default function Sell() {
   const unread = useUnread().data?.unread ?? 0
   const drawer = useDrawer().data?.shift
   const payRoute = usePayRoute()
+  const waiting = useSendWaiting()
 
   const session = shift?.token
   useEffect(() => {
@@ -42,6 +44,15 @@ export default function Sell() {
     if (session) leaveShop(session)
     start(null)
     router.replace('/vendeur/pin')
+  }
+  // A sale made without network leaves with a session: whoever goes first sends it, or stays (prototype, screen 16).
+  const unlessHeld = (go: () => void) => async () => {
+    const left = waiting.pending ? await waiting.send() : 0
+    if (!left) return go()
+    Alert.alert('Ventes à envoyer', `${holdsTill(left)} Restez sur la caisse jusque-là.`, [
+      { text: 'Annuler', style: 'cancel' },
+      { text: 'Réessayer maintenant', onPress: unlessHeld(go) },
+    ])
   }
   // The prototype's head has two tools, the printer and the bell: the drawer and leaving are a touch on the shop.
   // Android shows three buttons at most, hence two questions.
@@ -61,13 +72,13 @@ export default function Sell() {
         { text: 'Ma caisse', onPress: askDrawer },
         {
           text: 'Côté client',
-          onPress: async () => {
+          onPress: unlessHeld(async () => {
             leave()
             await chooseSide('customer')
             router.replace('/')
-          },
+          }),
         },
-        { text: 'Changer de vendeur', onPress: leave },
+        { text: 'Changer de vendeur', onPress: unlessHeld(leave) },
       ],
       { cancelable: true },
     )

@@ -1,0 +1,331 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native'
+import { type ReactNode, useEffect } from 'react'
+import { Alert, AppState, type AppStateStatus, View } from 'react-native'
+import type { Line, Product } from '../../shared/basket'
+import { formatHtg } from '../../shared/money'
+import Sell from '../src/app/vendeur'
+import Checkout from '../src/app/vendeur/encaisser'
+import { BasketProvider } from '../src/lib/basket'
+import type { SaleBody } from '../src/lib/checkout'
+import { keepSale, NEEDS_NETWORK, needsNetwork, remembered, useAutoSend } from '../src/lib/offline'
+import { readHolder } from '../src/lib/pay'
+import { SessionProvider, useSession } from '../src/lib/session'
+import { SHELF } from '../src/lib/shelf'
+import { type Call, fakeApi, keystore, push, replace, sqlite } from './fakes'
+
+const TILL = { storeId: 1, name: 'Boutik Solèy', address: 'Delmas 33', logoId: null, device: 'dev-token' }
+const RICE: Product = {
+  id: 1,
+  name: 'Riz 5 lb',
+  categoryId: 1,
+  barcode: '0001',
+  soldBy: 'unit',
+  priceCents: 30_000,
+  stock: 10,
+  trackStock: true,
+  photoId: null,
+  familyId: null,
+  familyName: null,
+  optionValues: null,
+  color: null,
+  description: null,
+  modifierIds: [],
+  taxes: [{ id: 1, name: 'TCA', rate: 1000, included: false }],
+}
+const OIL: Product = { ...RICE, id: 2, name: 'Huile', barcode: '0002', priceCents: 50_000, taxes: [] }
+const CASH = { id: 1, name: 'Espèces', kind: 'cash' as const, roundingStepCents: 500, roundingRule: 'nearest' as const, asksPhone: false }
+const SELLER = { id: 7, fullName: 'Nadia Pierre', role: 'seller' as const }
+const TICKET = { id: 9, code: 'A-9', createdAt: '2026-12-21T14:32:00Z', totalCents: 33_000, changeCents: 0, items: [], payments: [] }
+
+/** No answer at all: what fetch does when the phone has no network. */
+const CUT = () => {
+  throw new TypeError('Network request failed')
+}
+const tickets = (calls: Call[]) => calls.filter((c) => c.path === '/tickets').map((c) => c.body as SaleBody & { offline?: { employeeId: number } })
+const waiting = () =>
+  sqlite.all('SELECT client_id AS clientId, refused FROM waiting ORDER BY seq') as Array<{ clientId: string; refused: string | null }>
+
+/** Sales made earlier without network, as the shelf and checkout write them. */
+const kept = (...products: Product[]) =>
+  products.map((p, i) => {
+    const lines: Line[] = [{ item: p, quantity: 1, unitPriceCents: p.priceCents!, options: [] }]
+    const body = {
+      clientId: `00000000-0000-4000-8000-00000000000${i}`,
+      items: [{ productId: p.id, quantity: 1 }],
+      payments: [{ methodId: 1, tenderedCents: 100_000 }],
+    }
+    keepSale(body, lines, [CASH], { id: SELLER.id, storeId: TILL.storeId })
+    return body.clientId
+  })
+
+/** The seller's screens, with what the layout runs behind them. */
+function Signed({ children, token = 'shift-token' }: { children: ReactNode; token?: string }) {
+  const { shift, start } = useSession()
+  useEffect(() => start({ token, seller: SELLER }), [start, token])
+  return shift ? children : null
+}
+function Sender() {
+  useAutoSend()
+  return null
+}
+const wrap =
+  (token?: string) =>
+  ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY } } })}>
+      <SessionProvider>
+        <Signed token={token}>
+          <BasketProvider>
+            <Sender />
+            {children}
+          </BasketProvider>
+        </Signed>
+      </SessionProvider>
+    </QueryClientProvider>
+  )
+
+let front: ((state: AppStateStatus) => void) | null = null
+const alert = jest.spyOn(Alert, 'alert')
+beforeEach(() => {
+  keystore.clear()
+  keystore.set('kontwa.till', JSON.stringify(TILL))
+  sqlite.clear()
+  sqlite.broken = false
+  push.mockClear()
+  replace.mockClear()
+  alert.mockReset()
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+    front = listener
+    return { remove: () => {} }
+  })
+})
+/** The seller comes back to the app: it tries to send. */
+const backToFront = () => act(async () => front?.('active'))
+
+const shop = (cut: () => boolean, tickets: (call: Call) => { status?: number; body?: unknown } = () => ({ status: 201, body: TICKET })) => {
+  const online =
+    <T,>(answer: T) =>
+    () =>
+      cut() ? CUT() : answer
+  return fakeApi({
+    'GET /categories': online({ body: { categories: [] } }),
+    'GET /products?limit=100&search=': online({ body: { products: [RICE, OIL] } }),
+    [`GET ${SHELF}`]: online({ body: { products: [RICE, OIL] } }),
+    'GET /payment-methods': online({ body: { paymentMethods: [CASH] } }),
+    'POST /tickets': (call) => (cut() ? CUT() : tickets(call)),
+  })
+}
+
+test('a cash sale without network is kept with its id, its receipt is ready, and it leaves once, alone, when the network is back', async () => {
+  let cut = false
+  let recorded = 0
+  const calls = shop(
+    () => cut,
+    () => {
+      recorded++
+      return { status: 201, body: TICKET }
+    },
+  )
+  await render(
+    <>
+      <Sell />
+      <Checkout />
+    </>,
+    { wrapper: wrap() },
+  )
+  await fireEvent.press(await screen.findByRole('button', { name: /^Riz 5 lb/ }))
+  await screen.findByLabelText(`À payer : ${formatHtg(33_000)}`)
+
+  cut = true
+  await fireEvent.press(screen.getByRole('button', { name: 'Valider la vente' }))
+  await waitFor(() => expect(push).toHaveBeenCalledWith('/vendeur/recu'))
+  const [first] = tickets(calls)
+  expect(waiting()).toEqual([{ clientId: first!.clientId, refused: null }])
+
+  // Still no network: the app tries again, the sale stays.
+  await backToFront()
+  expect(waiting()).toHaveLength(1)
+
+  cut = false
+  await waitFor(async () => {
+    await backToFront()
+    expect(waiting()).toEqual([])
+  })
+  expect(recorded).toBe(1)
+  const sent = tickets(calls)
+  expect(new Set(sent.map((s) => s.clientId))).toEqual(new Set([first!.clientId]))
+  // The very sale: the price shown, the seller who made it, the total the customer saw.
+  expect(sent.at(-1)).toMatchObject({
+    items: [{ productId: 1, quantity: 1, unitPriceCents: 30_000 }],
+    payments: [{ methodId: 1, tenderedCents: 33_000 }],
+    offline: { employeeId: 7, totalCents: 33_000 },
+  })
+})
+
+test('an answer lost on the way: the resend finds the ticket already there, and nothing is sold twice', async () => {
+  const recorded = new Map<string, unknown>()
+  let lose = true
+  const calls = shop(
+    () => false,
+    (call) => {
+      const { clientId } = call.body as SaleBody
+      const known = recorded.has(clientId)
+      recorded.set(clientId, call.body)
+      if (lose) {
+        lose = false
+        return CUT() // written by the API, the answer never came back
+      }
+      return { status: known ? 200 : 201, body: TICKET }
+    },
+  )
+  await render(
+    <>
+      <Sell />
+      <Checkout />
+    </>,
+    { wrapper: wrap() },
+  )
+  await fireEvent.press(await screen.findByRole('button', { name: /^Riz 5 lb/ }))
+  await fireEvent.press(await screen.findByRole('button', { name: 'Valider la vente' }))
+  await waitFor(() => expect(push).toHaveBeenCalledWith('/vendeur/recu'))
+  // Kept, then sent again at once by the app: the API answers with the ticket it already has.
+  await waitFor(() => expect(waiting()).toEqual([]))
+  const sent = tickets(calls)
+  expect(sent).toHaveLength(2)
+  expect(sent[1]!.clientId).toBe(sent[0]!.clientId)
+  expect(recorded.size).toBe(1)
+})
+
+test('when the app opens, the oldest leaves first; a cut stops the rest, in order, for the next try', async () => {
+  const ids = kept(RICE, OIL, RICE)
+  let answered = 0
+  const calls = shop(
+    () => false,
+    () => (++answered === 2 ? CUT() : { status: 201, body: TICKET }),
+  )
+  // Another seller opens the till: the sales leave under their session, each still the work of whoever made it.
+  await render(<View />, { wrapper: wrap('next-token') })
+  await waitFor(() => expect(waiting().map((w) => w.clientId)).toEqual([ids[1], ids[2]]))
+  await backToFront()
+  await waitFor(() => expect(waiting()).toEqual([]))
+  const sent = calls.filter((c) => c.path === '/tickets')
+  expect(sent.map((c) => (c.body as SaleBody).clientId)).toEqual([ids[0], ids[1], ids[1], ids[2]])
+  expect(sent.every((c) => c.token === 'next-token' && (c.body as { offline: { employeeId: number } }).offline.employeeId === 7)).toBe(true)
+})
+
+test('a sale the API refuses is set aside with its reason, said once, and does not hold the ones after it', async () => {
+  const ids = kept(RICE, OIL)
+  shop(
+    () => false,
+    (call) =>
+      (call.body as SaleBody).clientId === ids[0]
+        ? { status: 409, body: { error: { code: 'offline_total_changed', message: 'Une remise a changé depuis cette vente' } } }
+        : { status: 201, body: TICKET },
+  )
+  await render(<View />, { wrapper: wrap() })
+  await waitFor(() => expect(waiting()).toEqual([{ clientId: ids[0], refused: 'Une remise a changé depuis cette vente' }]))
+  expect(alert).toHaveBeenCalledTimes(1)
+  expect(alert.mock.calls[0]![1]).toMatch(/^HC0000000000, 330,00\sHTG : Une remise a changé depuis cette vente\. Elle reste sur ce téléphone\.$/)
+})
+
+test('an expired session stops the sending and asks for a PIN: the sales wait for the next one', async () => {
+  kept(RICE)
+  shop(
+    () => false,
+    () => ({ status: 401, body: { error: { code: 'session_expired', message: 'Session expirée' } } }),
+  )
+  await render(<View />, { wrapper: wrap() })
+  await waitFor(() => expect(replace).toHaveBeenCalledWith('/vendeur/pin'))
+  expect(waiting()).toEqual([{ clientId: expect.any(String), refused: null }])
+})
+
+test('without any network, the shelf, its search and cash come from the copies on the phone', async () => {
+  await remembered(1, SHELF, async () => ({ products: [RICE, OIL] }))
+  await remembered(1, '/payment-methods', async () => ({ paymentMethods: [CASH] }))
+  await remembered(1, '/categories', async () => ({ categories: [] }))
+  // Every path, asked or not: no answer.
+  const calls: Call[] = []
+  globalThis.fetch = jest.fn(async (url: string) => {
+    calls.push({ path: url.replace(/^https?:\/\/[^/]+/, ''), method: '', body: undefined, token: null })
+    return CUT()
+  }) as unknown as typeof fetch
+  await render(
+    <>
+      <Sell />
+      <Checkout />
+    </>,
+    { wrapper: wrap() },
+  )
+  expect(await screen.findByRole('button', { name: /^Huile/ })).toBeOnTheScreen()
+  await fireEvent.changeText(screen.getByLabelText('Article ou code-barres'), 'riz')
+  await waitFor(() => expect(screen.queryByRole('button', { name: /^Huile/ })).toBeNull())
+  await fireEvent.press(screen.getByRole('button', { name: /^Riz 5 lb/ }))
+  await fireEvent.press(await screen.findByRole('button', { name: 'Valider la vente' }))
+  await waitFor(() => expect(push).toHaveBeenCalledWith('/vendeur/recu'))
+  expect(waiting()).toHaveLength(1)
+  expect(calls.some((c) => c.path.startsWith('/products?limit=100&search=riz'))).toBe(true)
+})
+
+test('a phone that refuses to write keeps nothing it cannot: the sale is refused, the basket stays', async () => {
+  sqlite.broken = true
+  shop(() => false)
+  await render(
+    <>
+      <Sell />
+      <Checkout />
+    </>,
+    { wrapper: wrap() },
+  )
+  await fireEvent.press(await screen.findByRole('button', { name: /^Riz 5 lb/ }))
+  shop(() => true)
+  await fireEvent.press(await screen.findByRole('button', { name: 'Valider la vente' }))
+  await waitFor(() => expect(alert).toHaveBeenCalledWith('Vente non enregistrée', 'Ce téléphone refuse de garder la vente : attendez le réseau.'))
+  expect(push).not.toHaveBeenCalledWith('/vendeur/recu')
+  expect(screen.getByRole('button', { name: /Panier : 1 article/ })).toBeOnTheScreen()
+})
+
+test('without network, what needs the server is refused in words: a card, a phone, points', async () => {
+  fakeApi({ 'POST /store-cards/lookup': CUT, 'POST /phone-taps': CUT })
+  await expect(readHolder('04a1b2c3d4e5f6', 'shift-token')).rejects.toThrow(NEEDS_NETWORK)
+  await expect(readHolder(`KW1.42.1.${'a'.repeat(22)}`, 'shift-token')).rejects.toThrow(NEEDS_NETWORK)
+  const sale = { clientId: 'x', items: [{ productId: 1, quantity: 1 }] }
+  expect(
+    needsNetwork({
+      ...sale,
+      payments: [
+        { methodId: 3, points: 50 },
+        { methodId: 1, tenderedCents: 1_000 },
+      ],
+    }),
+  ).toBe(NEEDS_NETWORK)
+  expect(needsNetwork({ ...sale, payments: [{ methodId: 2, amountCents: 1_000, cardToken: '04a1' }] })).toBe(NEEDS_NETWORK)
+  expect(needsNetwork({ ...sale, payments: [{ methodId: 1, tenderedCents: 1_000 }] })).toBeNull()
+})
+
+test('nobody leaves the till while a sale waits: “Réessayer maintenant” lets them go once it has left', async () => {
+  kept(RICE)
+  let cut = true
+  shop(() => cut)
+  await render(<Sell />, { wrapper: wrap() })
+  const choose = async (title: string, button: string) => {
+    const call = alert.mock.calls.findLast((c) => c[0] === title)!
+    await act(async () => call[2]!.find((b) => b.text === button)!.onPress!())
+  }
+  await fireEvent.press(await screen.findByRole('button', { name: 'Ma caisse, changer de vendeur' }))
+  await choose(TILL.name, 'Changer de vendeur')
+  await waitFor(() =>
+    expect(alert).toHaveBeenLastCalledWith('Ventes à envoyer', expect.stringMatching(/^Une vente faite sans réseau/), expect.any(Array)),
+  )
+  expect(replace).not.toHaveBeenCalledWith('/vendeur/pin')
+
+  cut = false
+  await choose('Ventes à envoyer', 'Réessayer maintenant')
+  await waitFor(() => expect(replace).toHaveBeenCalledWith('/vendeur/pin'))
+  expect(waiting()).toEqual([])
+})
+
+test('the same sale kept twice (a double tap) is one sale on the phone', () => {
+  const [id] = kept(RICE)
+  kept(RICE)
+  expect(waiting()).toEqual([{ clientId: id, refused: null }])
+})

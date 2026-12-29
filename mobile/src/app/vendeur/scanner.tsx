@@ -3,14 +3,13 @@ import { router } from 'expo-router'
 import { useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { type Product, totals } from '../../../../shared/basket'
+import { totals } from '../../../../shared/basket'
 import { formatHtg, plural } from '../../../../shared/money'
-import { api } from '../../lib/api'
 import { useBasket } from '../../lib/basket'
 import { readHolder } from '../../lib/pay'
 import { isPayCode } from '../../lib/pay-code'
 import { useSession } from '../../lib/session'
-import { asksFirst } from '../../lib/shelf'
+import { asksFirst, findProducts } from '../../lib/shelf'
 import { font, useColors } from '../../lib/theme'
 import { Button } from '../../ui/Button'
 import { CodeScanner } from '../../ui/CodeScanner'
@@ -19,7 +18,9 @@ import { Title } from '../../ui/Title'
 /** One item after the other into the basket. A customer's code says who is buying instead. */
 export default function Scan() {
   const c = useColors()
-  const token = useSession().shift?.token
+  const { till, shift } = useSession()
+  const token = shift?.token
+  const storeId = till?.storeId
   const { lines, add, setBuyer } = useBasket()
   const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null)
   const read = useMutation({
@@ -29,7 +30,7 @@ export default function Scan() {
         setBuyer({ id: who.customerId, name: who.holderName, points: who.customerPoints, token: who.token })
         return { text: `Client : ${who.holderName}` }
       }
-      const { products } = await api<{ products: Product[] }>(`/products?limit=5&search=${encodeURIComponent(code)}`, { token })
+      const products = await findProducts(storeId!, token, code, null, 5)
       // The search also looks into names: only the very code printed on the item counts here.
       const item = products.find((p) => p.barcode === code)
       if (!item) return { text: `Aucun article avec le code ${code}`, bad: true }

@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { router } from 'expo-router'
 import { useRef, useState } from 'react'
-import { ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { plural } from '../../../../shared/money'
 import { ApiError } from '../../lib/api'
 import { type ClosedDrawer, spoken, useDrawer, useDrawerChange } from '../../lib/drawer'
+import { holdsTill, useSendWaiting } from '../../lib/offline'
 import { font, useColors } from '../../lib/theme'
 import { CashPad, CashTotal, Cta } from '../../ui/CashPad'
 import { Icon } from '../../ui/Icon'
@@ -21,12 +22,16 @@ export default function CountDrawer() {
   if (current) seen.current = current
   const drawer = seen.current
   const [gourdes, setGourdes] = useState(0)
+  const waiting = useSendWaiting()
   const close = useDrawerChange<{ countedCents: number }, ClosedDrawer>(`/shifts/${drawer?.id}/close`)
   if (!drawer) return null
 
   const closed = () => router.replace(`/vendeur/caisse-fermee?id=${drawer.id}`)
   // The same count sent again after a lost answer is accepted: no id is needed.
-  const send = () =>
+  const send = async () => {
+    // A sale sent after the close would count in no drawer, and this one would show a false gap.
+    const left = waiting.pending ? await waiting.send() : 0
+    if (left) return Alert.alert('Ventes à envoyer', `${holdsTill(left)} Fermez la caisse après : elles comptent dans ce tiroir.`)
     close.mutate(
       { countedCents: gourdes * 100 },
       {
@@ -38,6 +43,7 @@ export default function CountDrawer() {
         onError: (error) => error instanceof ApiError && error.code === 'shift_closed' && closed(),
       },
     )
+  }
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.bg }]}>

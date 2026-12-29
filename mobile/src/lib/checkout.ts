@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { Method } from '../../../shared/basket'
 import { api } from './api'
+import { isCut, needsNetwork, remembered } from './offline'
 import { useSession } from './session'
 
 /** The ticket the API wrote, as it is printed. Its totals are the server's, never the phone's. */
@@ -12,6 +13,8 @@ export type Sale = {
   changeCents: number
   items: Array<{ lineId: number; name: string; quantity: number; lineTotalCents: number }>
   payments: Array<{ name: string; amountCents: number; tenderedCents: number | null }>
+  /** Made without a connection: on the phone, waiting to be sent. */
+  waiting?: boolean
 }
 
 export type Payment =
@@ -37,26 +40,51 @@ export const newClientId = () =>
     return (ch === 'x' ? r : (r & 0x3) | 0x8).toString(16)
   })
 
+/** Kept on the phone too: without them no sale can be paid in cash the day the network is gone. */
 export function usePaymentMethods() {
-  const token = useSession().shift?.token
+  const { till, shift } = useSession()
+  const token = shift?.token
   return useQuery({
     queryKey: ['payment-methods'],
-    queryFn: () => api<{ paymentMethods: Method[] }>('/payment-methods', { token }),
-    enabled: !!token,
+    queryFn: () => remembered(till!.storeId, '/payment-methods', () => api<{ paymentMethods: Method[] }>('/payment-methods', { token })),
+    enabled: !!token && !!till,
   })
 }
 
 export function useReceiptTexts() {
-  const token = useSession().shift?.token
-  return useQuery({ queryKey: ['receipt-texts'], queryFn: () => api<ReceiptTexts>('/settings/receipt', { token }), enabled: !!token })
+  const { till, shift } = useSession()
+  const token = shift?.token
+  return useQuery({
+    queryKey: ['receipt-texts'],
+    queryFn: () => remembered(till!.storeId, '/settings/receipt', () => api<ReceiptTexts>('/settings/receipt', { token })),
+    enabled: !!token && !!till,
+  })
 }
 
-/** Sends the sale. The same clientId sent again gets the same ticket back: a lost answer never sells twice. */
+/**
+ * Sends the sale. The same clientId sent again gets the same ticket back: a lost answer never sells twice.
+ * No answer at all: a sale paid in cash is kept on the phone by `keep`, and leaves later; any other is refused, saying why.
+ */
 export function useSell() {
   const token = useSession().shift?.token
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (body: SaleBody) => api<Sale>('/tickets', { method: 'POST', body, token }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['products'] }), // the stock moved
+    mutationFn: async ({ body, keep }: { body: SaleBody; keep: () => Sale }) => {
+      try {
+        return await api<Sale>('/tickets', { method: 'POST', body, token })
+      } catch (error) {
+        if (!isCut(error)) throw error
+        const reason = needsNetwork(body)
+        if (reason) throw new Error(reason)
+        try {
+          return keep()
+        } catch {
+          throw new Error('Ce téléphone refuse de garder la vente : attendez le réseau.')
+        }
+      }
+    },
+    onSuccess: (sale) => {
+      if (!sale.waiting) void queryClient.invalidateQueries({ queryKey: ['products'] }) // the stock moved
+    },
   })
 }

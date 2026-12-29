@@ -5,6 +5,7 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { ApiError, api } from '../../lib/api'
 import type { Current } from '../../lib/drawer'
+import { holdsTill, useWaiting } from '../../lib/offline'
 import { PIN_LENGTH, press } from '../../lib/pin'
 import { type Seller, useSession } from '../../lib/session'
 import { font, useColors } from '../../lib/theme'
@@ -29,6 +30,7 @@ export default function Pin() {
   const [typed, setTyped] = useState('')
   const [clocking, setClocking] = useState(false)
   const [said, setSaid] = useState<string | null>(null)
+  const { pending } = useWaiting()
 
   const signIn = useMutation({
     mutationFn: async (pin: string) => {
@@ -69,11 +71,14 @@ export default function Pin() {
     router.replace('/vendeur/installer')
   }
   // Forgetting the shop is the manager's job: their password is asked again on the next screen.
+  // Sales made without network leave with the next session: a phone that forgets the shop could never send them.
   const changeShop = () =>
-    Alert.alert('Changer de magasin ?', `Ce téléphone oubliera ${till.name}. Le responsable devra installer la caisse à nouveau.`, [
-      { text: 'Annuler', style: 'cancel' },
-      { text: 'Changer', style: 'destructive', onPress: reinstall },
-    ])
+    pending
+      ? Alert.alert('Ventes à envoyer', `${holdsTill(pending)} Tapez votre PIN pour les envoyer, puis changez de magasin.`)
+      : Alert.alert('Changer de magasin ?', `Ce téléphone oubliera ${till.name}. Le responsable devra installer la caisse à nouveau.`, [
+          { text: 'Annuler', style: 'cancel' },
+          { text: 'Changer', style: 'destructive', onPress: reinstall },
+        ])
 
   const hint = signIn.error
     ? signIn.error.message

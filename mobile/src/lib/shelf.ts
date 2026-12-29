@@ -1,31 +1,70 @@
 import { useQuery } from '@tanstack/react-query'
 import type { Product } from '../../../shared/basket'
 import { api } from './api'
+import { isCut, recall, remembered } from './offline'
 import { useSession } from './session'
 
 export type Category = { id: number; name: string; color: string | null }
 
-/** What the shop sells here, asked with the seller's own token: the API knows the shop from it. */
+/** The whole shelf, kept on the phone for the day the network is gone. */
+export const SHELF = '/products?limit=5000'
+
+/** The search of the API: a name in part, a barcode exactly. */
+export function searchShelf(products: Product[], search: string, categoryId: number | null) {
+  const text = search.toLowerCase()
+  return products.filter(
+    (p) => (!text || p.name.toLowerCase().includes(text) || p.barcode === search) && (categoryId === null || p.categoryId === categoryId),
+  )
+}
+
+/**
+ * What the shop sells here, asked with the seller's own token: the API knows the shop from it.
+ * Without a connection, the same search on the shelf kept on the phone, at the prices it had then.
+ */
+export async function findProducts(storeId: number, token: string | undefined, search: string, categoryId: number | null, limit: number) {
+  try {
+    const query = new URLSearchParams({ limit: String(limit), search, ...(categoryId && { categoryId: String(categoryId) }) })
+    return (await api<{ products: Product[] }>(`/products?${query}`, { token })).products
+  } catch (error) {
+    const kept = isCut(error) ? recall<{ products: Product[] }>(storeId, SHELF) : null
+    if (!kept) throw error
+    return searchShelf(kept.products, search, categoryId).slice(0, limit)
+  }
+}
+
 export function useProducts(search: string, categoryId: number | null) {
-  const token = useSession().shift?.token
+  const { till, shift } = useSession()
+  const token = shift?.token
   return useQuery({
     queryKey: ['products', search, categoryId],
-    // ponytail: the first hundred; a shop with more finds the rest by searching (lot D adds the scanner).
-    queryFn: () =>
-      api<{ products: Product[] }>(
-        `/products?${new URLSearchParams({ limit: '100', search, ...(categoryId && { categoryId: String(categoryId) }) })}`,
-        {
-          token,
-        },
-      ),
-    enabled: !!token,
+    // ponytail: the first hundred; a shop with more finds the rest by searching or scanning.
+    queryFn: async () => ({ products: await findProducts(till!.storeId, token, search, categoryId, 100) }),
+    enabled: !!token && !!till,
     placeholderData: (previous) => previous,
   })
 }
 
+/** Asked when a seller signs in, then every quarter of an hour: not after each sale, a whole shelf is heavy on a weak signal. */
+export function useShelf() {
+  const { till, shift } = useSession()
+  const token = shift?.token
+  return useQuery({
+    queryKey: ['shelf', till?.storeId],
+    queryFn: () => remembered(till!.storeId, SHELF, () => api<{ products: Product[] }>(SHELF, { token })),
+    enabled: !!token && !!till,
+    staleTime: 15 * 60_000,
+    refetchInterval: process.env.NODE_ENV === 'test' ? false : 15 * 60_000,
+  })
+}
+
 export function useCategories() {
-  const token = useSession().shift?.token
-  return useQuery({ queryKey: ['categories'], queryFn: () => api<{ categories: Category[] }>('/categories', { token }), enabled: !!token })
+  const { till, shift } = useSession()
+  const token = shift?.token
+  return useQuery({
+    queryKey: ['categories'],
+    queryFn: () => remembered(till!.storeId, '/categories', () => api<{ categories: Category[] }>('/categories', { token })),
+    enabled: !!token && !!till,
+  })
 }
 
 /** When the seller clocked in today, if they did: "Nadia, depuis 8 h 02". */
