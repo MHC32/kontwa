@@ -88,6 +88,16 @@ test('the copies and the drawer of a cash sale go out in one job, the drawer onc
   expect(text(sent(1))).not.toContain(text(DRAWER))
 })
 
+test('a drawer that did not open because the printer was off opens with the receipt asked again', async () => {
+  await changePrinterSettings({ drawer: true })
+  printer.print.mockRejectedValueOnce(Object.assign(new Error('native'), { code: 'PRINTER_UNREACHABLE' }))
+  await show(<Receipt />)
+  expect(await screen.findByText(/ne répond pas/)).toBeOnTheScreen()
+  await fireEvent.press(screen.getByRole('button', { name: 'Réimprimer' }))
+  expect(await screen.findByText('Reçu imprimé')).toBeOnTheScreen()
+  expect(text(sent(1)).endsWith(text(DRAWER))).toBe(true)
+})
+
 test('with no receipt after each sale, a cash sale still opens the drawer, and nothing is said about a receipt', async () => {
   await changePrinterSettings({ auto: false, drawer: true })
   await show(<Receipt />)

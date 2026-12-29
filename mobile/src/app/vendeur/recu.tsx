@@ -43,8 +43,9 @@ export default function Receipt() {
     if (copies > 0 || drawer) print.mutate({ paper, copies, drawer })
   })
   if (!done || !till || !paper) return null
-  // One copy, and never the drawer: the money is already in it.
-  const reprint = () => (printer ? print.mutate({ paper, copies: 1, drawer: false }) : router.push('/vendeur/imprimante'))
+  // One copy. The drawer only again when the job that should have opened it failed: it goes out last, so it did not.
+  const drawerShut = print.isError && !!print.variables?.drawer
+  const reprint = () => (printer ? print.mutate({ paper, copies: 1, drawer: drawerShut }) : router.push('/vendeur/imprimante'))
   // Nothing said while no receipt was asked for: a drawer that opens shows itself.
   const receipt = print.variables && print.variables.copies > 0
   const whatsapp = () => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(asText(paper))}`)

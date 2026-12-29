@@ -76,9 +76,7 @@ export default function PrinterScreen() {
               ]}
             >
               <Icon name="printer" color={c.text} />
-              <Text style={[styles.tryText, { color: c.text }]}>
-                {test.isPending ? 'Impression…' : test.isSuccess ? 'Essai envoyé' : 'Imprimer un essai'}
-              </Text>
+              <Text style={[styles.tryText, { color: c.text }]}>{test.isPending ? 'Impression…' : 'Imprimer un essai'}</Text>
             </Pressable>
           </View>
         )}
@@ -189,7 +187,7 @@ function Step({ sign, label, disabled, onPress }: { sign: string; label: string;
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
-      style={[styles.stepButton, { backgroundColor: c.bg, opacity: disabled ? 0.45 : 1 }]}
+      style={[styles.stepButton, { backgroundColor: c.bg }]}
     >
       <Text style={[styles.stepSign, { color: c.text }]}>{sign}</Text>
     </Pressable>
