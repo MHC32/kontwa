@@ -57,40 +57,41 @@ async function readBack(storeId: number, token: string, barcode: string): Promis
 }
 
 /**
- * Creates the item, then sends its photo. `made` keeps the id once the API has it: a second press after a failed photo
- * never makes a second item. A first answer lost on the way comes back as `barcode_taken`: the item found under its code
- * is that one. Answers the item as the till now sells it, and whether the photo could not be sent.
+ * Creates the item, then sends its photo. The POST has no id of its own: when an earlier try of this form was cut
+ * (`tried.cut`), its answer may have been lost with the item made, and the API now says `barcode_taken`: the item found
+ * under the code is that one. On a first try the same answer is another item's, and it is said as it is.
+ * Answers the item as the till now sells it, and whether the photo could not be sent.
  */
 export async function createItem(
   item: NewItem,
   photoUri: string | null,
-  { storeId, token, made }: { storeId: number; token: string; made: { id: number | null; photo: boolean } },
+  { storeId, token, tried }: { storeId: number; token: string; tried: { cut: boolean } },
 ): Promise<{ product: Product | null; photoFailed: boolean }> {
+  let id: number
   try {
-    if (made.id === null) {
-      const body = { ...item, soldBy: 'unit', trackStock: true, costCents: null, sku: null, lowStockAt: null }
-      try {
-        made.id = (await api<{ id: number }>('/store/products', { method: 'POST', body, token })).id
-      } catch (error) {
-        const known = error instanceof ApiError && error.code === 'barcode_taken' ? await readBack(storeId, token, item.barcode) : null
-        if (!known) throw error
-        made.id = known.id
-      }
+    const body = { ...item, soldBy: 'unit', trackStock: true, costCents: null, sku: null, lowStockAt: null }
+    try {
+      id = (await api<{ id: number }>('/store/products', { method: 'POST', body, token })).id
+    } catch (error) {
+      if (isCut(error)) tried.cut = true
+      const lost = tried.cut && error instanceof ApiError && error.code === 'barcode_taken'
+      const known = lost ? await readBack(storeId, token, item.barcode) : null
+      if (!known) throw error
+      id = known.id
     }
-    let photoFailed = false
-    if (photoUri && !made.photo) {
-      try {
-        const photo = await (await fetch(photoUri)).blob()
-        if (photo.size > MAX_PHOTO) throw new Error('too big')
-        await api(`/store/products/${made.id}/photo`, { method: 'PUT', body: photo, token })
-        made.photo = true
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 401) throw error
-        photoFailed = true // the item is there all the same; the photo can be added from the back-office
-      }
-    }
-    return { product: await readBack(storeId, token, item.barcode).catch(() => null), photoFailed }
   } catch (error) {
     throw isCut(error) ? new Error(NO_NETWORK) : error
   }
+  // From here the item exists: nothing makes the screen try it again.
+  let photoFailed = false
+  if (photoUri) {
+    try {
+      const photo = await (await fetch(photoUri)).blob()
+      if (photo.size > MAX_PHOTO) throw new Error('too big')
+      await api(`/store/products/${id}/photo`, { method: 'PUT', body: photo, token })
+    } catch {
+      photoFailed = true // it can be added from the back-office
+    }
+  }
+  return { product: await readBack(storeId, token, item.barcode).catch(() => null), photoFailed }
 }

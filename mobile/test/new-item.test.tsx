@@ -238,9 +238,16 @@ test('without network the item is not made: it is said, and the form stays as ty
   expect(screen.getByDisplayValue('225')).toBeOnTheScreen()
 })
 
-test('a photo that does not leave keeps the item made, once, and says so; a lost first answer finds the item by its code', async () => {
+test('a first answer lost with the network: the next try finds the item by its code; a photo that does not leave is said', async () => {
+  let first = true
   const calls = itemApi({
-    'POST /store/products': { status: 409, body: { error: { code: 'barcode_taken', message: 'Ce code-barres est déjà utilisé' } } },
+    'POST /store/products': () => {
+      if (first) {
+        first = false
+        throw new TypeError('Network request failed') // made on the server, the answer lost
+      }
+      return { status: 409, body: { error: { code: 'barcode_taken', message: 'Ce code-barres est déjà utilisé' } } }
+    },
     'PUT /store/products/41/photo': { status: 500 },
   })
   await show(<NewItem />)
@@ -250,27 +257,56 @@ test('a photo that does not leave keeps the item made, once, and says so; a lost
   await screen.findByText('Photo prise')
   await fill()
   await press("Créer l'article")
+  expect(await screen.findByText(NO_NETWORK)).toBeOnTheScreen()
+  await press("Créer l'article")
   await act(async () => {})
-  expect(made(calls)).toHaveLength(1)
+  expect(made(calls)).toHaveLength(2)
+  expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1) // the photo goes to the item found, number 41
   expect(alert).toHaveBeenCalledWith('Article créé sans sa photo', expect.stringMatching(/back-office/))
   expect(screen.getByText('1 × Jus de mangue 1 L')).toBeOnTheScreen()
   expect(replace).toHaveBeenCalledWith('/vendeur/scanner')
 })
 
-test('a code taken by an item the till cannot find (archived) is the API’s own no', async () => {
-  itemApi({
+test('on a first try, a code already taken is another item’s: the API’s no is said, nothing is taken over', async () => {
+  const calls = itemApi({
     'POST /store/products': {
       status: 409,
       body: { error: { code: 'barcode_taken', message: 'Ce code-barres est déjà utilisé par un autre article, peut-être archivé' } },
     },
-    [FOUND]: { body: { products: [] } },
   })
   await show(<NewItem />)
   await screen.findByDisplayValue('Jus de mangue 1 L')
   await fill()
   await press("Créer l'article")
   expect(await screen.findByText(/peut-être archivé/)).toBeOnTheScreen()
+  expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(0)
   expect(replace).not.toHaveBeenCalled()
+  expect(screen.getByText('Panier vide')).toBeOnTheScreen()
+})
+
+test('a new category typed and not yet sent is made first, and the item goes on it', async () => {
+  const calls = itemApi({ 'POST /categories': { status: 201, body: { id: 9, name: 'Jus', color: '#9fcf8a' } } })
+  await show(<NewItem />)
+  await screen.findByDisplayValue('Jus de mangue 1 L')
+  await fireEvent.changeText(screen.getByLabelText('Prix de vente'), '225')
+  await press('+ Nouvelle')
+  await fireEvent.changeText(screen.getByLabelText('Nouvelle catégorie'), ' Jus ')
+  await press("Créer l'article")
+  await act(async () => {})
+  expect(calls.filter((c) => c.path === '/categories' && c.method === 'POST').map((c) => c.body)).toEqual([{ name: 'Jus', color: '#f2d95c' }])
+  expect(made(calls).map((c) => (c.body as { categoryId: number }).categoryId)).toEqual([9])
+  expect(replace).toHaveBeenCalledWith('/vendeur/scanner')
+})
+
+test('an item made but not found back by the till is said: scan it to sell it', async () => {
+  itemApi({ [FOUND]: { body: { products: [] } } })
+  await show(<NewItem />)
+  await screen.findByDisplayValue('Jus de mangue 1 L')
+  await fill()
+  await press("Créer l'article")
+  await act(async () => {})
+  expect(alert).toHaveBeenCalledWith('Article créé', 'Scannez-le pour l’ajouter au panier.')
+  expect(screen.getByText('Panier vide')).toBeOnTheScreen()
 })
 
 test('without the right to change items, the screen makes nothing', async () => {

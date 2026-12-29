@@ -1,12 +1,12 @@
 import { useMutation } from '@tanstack/react-query'
 import { CameraView } from 'expo-camera'
 import { router } from 'expo-router'
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { totals } from '../../../../shared/basket'
 import { formatHtg, plural } from '../../../../shared/money'
-import { isOffline } from '../../lib/api'
+import { isOffline, onOffline } from '../../lib/api'
 import { useBasket } from '../../lib/basket'
 import { useRights } from '../../lib/drawer'
 import { MAX_CODE, NO_NETWORK, spaced } from '../../lib/new-item'
@@ -89,7 +89,7 @@ const CAMERA = 296 // the prototype's 330 px, less its 34 px status bar
  */
 function UnknownCode({ code, onAgain }: { code: string; onAgain: () => void }) {
   const c = useColors()
-  const offline = isOffline() // the scan has just asked the API: this is fresh
+  const offline = useSyncExternalStore(onOffline, isOffline) // the scan has just asked the API; it follows the next answers
   return (
     <View style={[styles.screen, { backgroundColor: c.bg }]}>
       <View style={styles.dark}>

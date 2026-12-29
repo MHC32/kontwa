@@ -47,7 +47,7 @@ export default function NewItem() {
   const [newShelf, setNewShelf] = useState<string | null>(null) // the name of a category being added
   const [photo, setPhoto] = useState<string | null>(null)
   const [shooting, setShooting] = useState(false)
-  const made = useRef({ id: null as number | null, photo: false })
+  const tried = useRef({ cut: false })
 
   const expired = (error: Error) => {
     if (error instanceof ApiError && error.status === 401) {
@@ -74,17 +74,21 @@ export default function NewItem() {
   const priceCents = parseDecimal(price, 2)
   const units = stock === '' ? 0 : Number(stock)
   const create = useMutation({
-    mutationFn: () =>
-      createItem({ name, priceCents: priceCents!, stock: units, categoryId, barcode: code }, photo, {
+    mutationFn: async () => {
+      // A category typed but not yet sent goes first: it is the one the seller sees chosen.
+      const shelf = newShelf?.trim() ? (await addShelf.mutateAsync(newShelf.trim())).id : categoryId
+      return createItem({ name, priceCents: priceCents!, stock: units, categoryId: shelf, barcode: code }, photo, {
         storeId: till!.storeId,
         token: shift!.token,
-        made: made.current,
-      }),
+        tried: tried.current,
+      })
+    },
     onSuccess: ({ product, photoFailed }) => {
       if (product && !asksFirst(product)) add(product)
       // The shelf kept on the phone knows it at once, for a sale without network.
       for (const queryKey of [['products'], ['shelf']]) void queryClient.invalidateQueries({ queryKey })
-      if (photoFailed) Alert.alert('Article créé sans sa photo', 'La photo n’a pas pu être envoyée. Ajoutez-la depuis le back-office.')
+      if (!product) Alert.alert('Article créé', 'Scannez-le pour l’ajouter au panier.')
+      else if (photoFailed) Alert.alert('Article créé sans sa photo', 'La photo n’a pas pu être envoyée. Ajoutez-la depuis le back-office.')
       toScanner()
     },
     onError: expired,
@@ -225,7 +229,11 @@ export default function NewItem() {
           </Text>
         )}
       </ScrollView>
-      <Cta label={create.isPending ? 'Création…' : "Créer l'article"} onPress={() => create.mutate()} disabled={!ready || create.isPending} />
+      <Cta
+        label={create.isPending ? 'Création…' : "Créer l'article"}
+        onPress={() => create.mutate()}
+        disabled={!ready || create.isPending || addShelf.isPending}
+      />
     </SafeAreaView>
   )
 }
@@ -262,19 +270,20 @@ function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () 
 function Shoot({ onShot, onCancel }: { onShot: (uri: string) => void; onCancel: () => void }) {
   const c = useColors()
   const camera = useRef<CameraView>(null)
-  const [size, setSize] = useState<string | undefined>()
+  // Ready once the size is chosen: a photo taken before would be the camera's largest, over the 2 MB.
+  const [size, setSize] = useState<string | null | undefined>() // null: the camera named no size, its own is taken
   const take = useMutation({
     mutationFn: async () => {
-      const picture = await camera.current?.takePictureAsync({ quality: 0.7 })
+      const picture = await camera.current?.takePictureAsync({ quality: 0.7 }).catch(() => null)
       if (!picture) throw new Error('La photo n’a pas pu être prise. Réessayez.')
       return picture.uri
     },
     onSuccess: onShot,
   })
-  const ready = async () => setSize(photoSize((await camera.current?.getAvailablePictureSizesAsync().catch(() => [])) ?? []))
+  const ready = async () => setSize(photoSize((await camera.current?.getAvailablePictureSizesAsync().catch(() => [])) ?? []) ?? null)
   return (
     <View style={[styles.screen, styles.dark]}>
-      <CameraView ref={camera} style={StyleSheet.absoluteFill} facing="back" pictureSize={size} onCameraReady={ready} />
+      <CameraView ref={camera} style={StyleSheet.absoluteFill} facing="back" pictureSize={size ?? undefined} onCameraReady={ready} />
       <SafeAreaView style={styles.shootBar}>
         {take.error && <Text style={styles.shootError}>{take.error.message}</Text>}
         <View style={styles.shootRow}>
@@ -283,10 +292,11 @@ function Shoot({ onShot, onCancel }: { onShot: (uri: string) => void; onCancel: 
           </Pressable>
           <Pressable
             onPress={() => take.mutate()}
-            disabled={take.isPending}
+            disabled={size === undefined || take.isPending}
             accessibilityRole="button"
             accessibilityLabel="Prendre la photo"
-            style={[styles.shutter, { borderColor: c.mango }]}
+            accessibilityState={{ disabled: size === undefined || take.isPending }}
+            style={[styles.shutter, { borderColor: c.mango, opacity: size === undefined ? 0.5 : 1 }]}
           />
           <View style={styles.shootCancel} />
         </View>
@@ -316,7 +326,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   shotTitle: { fontFamily: font.bold, fontSize: 16, lineHeight: 23.2 },
-  shotText: { fontFamily: font.text, fontSize: 13.8, lineHeight: 20 },
+  // In a 16 px block: the line keeps the block's 23.2 px.
+  shotText: { fontFamily: font.text, fontSize: 13.8, lineHeight: 23.2 },
   // The CSS ring is an inset shadow: a 2 px border always there, clear when off, keeps the box from moving.
   box: { marginTop: 10, marginHorizontal: 18, paddingVertical: 7, paddingHorizontal: 12, borderRadius: 18, borderWidth: 2 },
   half: { flex: 1, marginTop: 0, marginHorizontal: 0 },
