@@ -295,6 +295,30 @@ test('without any network, the shelf, its search and cash come from the copies o
   expect(calls.some((c) => c.path.startsWith('/products?limit=100&search=riz'))).toBe(true)
 })
 
+test('without network, the favorites come from the copy on the phone; a search there still looks through the whole shop', async () => {
+  await remembered(1, SHELF, async () => ({ products: [RICE, { ...OIL, favorite: true }] }))
+  await remembered(1, '/categories', async () => ({ categories: [] }))
+  globalThis.fetch = jest.fn(CUT) as unknown as typeof fetch
+  await render(<Sell />, { wrapper: wrap() })
+  expect(await screen.findByRole('button', { name: /^Huile/ })).toBeOnTheScreen()
+  expect(screen.getByRole('button', { name: 'Favoris' })).toBeSelected()
+  expect(screen.queryByRole('button', { name: /^Riz 5 lb/ })).toBeNull()
+  await fireEvent.changeText(screen.getByLabelText('Article ou code-barres'), 'riz')
+  await waitFor(() => expect(screen.queryByRole('button', { name: /^Huile/ })).toBeNull())
+  expect(screen.getByRole('button', { name: /^Riz 5 lb/ })).toBeOnTheScreen()
+})
+
+test('a copy kept before the favorites existed has none: no tab, no error, the whole shelf', async () => {
+  await remembered(1, SHELF, async () => ({ products: [RICE, OIL] })) // no `favorite` field at all
+  await remembered(1, '/categories', async () => ({ categories: [] }))
+  globalThis.fetch = jest.fn(CUT) as unknown as typeof fetch
+  await render(<Sell />, { wrapper: wrap() })
+  expect(await screen.findByRole('button', { name: /^Huile/ })).toBeOnTheScreen()
+  expect(screen.getByRole('button', { name: /^Riz 5 lb/ })).toBeOnTheScreen()
+  expect(screen.getByRole('button', { name: 'Tout' })).toBeSelected()
+  expect(screen.queryByRole('button', { name: 'Favoris' })).toBeNull()
+})
+
 test('a phone that refuses to write keeps nothing it cannot: the sale is refused, the basket stays', async () => {
   sqlite.broken = true
   shop(() => false)

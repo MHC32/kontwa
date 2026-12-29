@@ -11,10 +11,13 @@ import { useSendWaiting } from '../../lib/offline'
 import { usePrinter, wakePrinter } from '../../lib/printer'
 import { followShop } from '../../lib/push'
 import { useLeave, useSession } from '../../lib/session'
-import { asksFirst, useCategories, useClock, useProducts, useUnread } from '../../lib/shelf'
+import { asksFirst, useCategories, useClock, useFavorites, useProducts, useUnread } from '../../lib/shelf'
 import { type Colors, font, useColors } from '../../lib/theme'
 import { Icon } from '../../ui/Icon'
 import { ShopLogo } from '../../ui/ShopLogo'
+
+/** The tabs above the shelf: the favorites, everything, or one category. */
+type Tab = 'favoris' | 'tout' | number
 
 /** The shelf: touch an item, it goes into the basket floating at the bottom. */
 export default function Sell() {
@@ -23,8 +26,16 @@ export default function Sell() {
   const { connected } = usePrinter()
   const { lines, add } = useBasket()
   const [search, setSearch] = useState('')
-  const [categoryId, setCategoryId] = useState<number | null>(null)
-  const products = useProducts(search.trim(), categoryId)
+  const [chosen, setChosen] = useState<Tab | null>(null) // null: the till opens on its favorites, if the shop has any
+  const favorites = useFavorites()
+  const anyFavorite = (favorites.data?.products.length ?? 0) > 0
+  // The favorites gone meanwhile, the tab goes with them.
+  const tab: Tab = chosen === null || (chosen === 'favoris' && !anyFavorite) ? (anyFavorite ? 'favoris' : 'tout') : chosen
+  const text = search.trim()
+  // A search from the favorites looks through the whole shop: the first tab must not hide the other items.
+  const searched = useProducts(text, typeof tab === 'number' ? tab : null)
+  // Until the favorites are known, nothing: "Tout" would show for a moment, then give way.
+  const products = !text && (tab === 'favoris' || (chosen === null && favorites.isPending)) ? favorites : searched
   const categories = useCategories()
   const clock = useClock()
   const unread = useUnread().data?.unread ?? 0
@@ -69,7 +80,7 @@ export default function Sell() {
       { cancelable: true },
     )
   // The shift is over (12 h, or the PIN was changed): the next person types theirs.
-  const expired = [products.error, categories.error].some((e) => e instanceof ApiError && e.status === 401)
+  const expired = [searched.error, favorites.error, categories.error].some((e) => e instanceof ApiError && e.status === 401)
   useEffect(() => {
     if (expired) void leave()
   })
@@ -138,9 +149,10 @@ export default function Sell() {
       {/* A fixed band: a horizontal list measures itself too short on Android and cut the chips. */}
       <View style={styles.chipsRow}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-          <Chip label="Tout" on={categoryId === null} onPress={() => setCategoryId(null)} c={c} />
+          {anyFavorite && <Chip label="Favoris" star on={tab === 'favoris'} onPress={() => setChosen('favoris')} c={c} />}
+          <Chip label="Tout" on={tab === 'tout'} onPress={() => setChosen('tout')} c={c} />
           {categories.data?.categories.map((k) => (
-            <Chip key={k.id} label={k.name} on={categoryId === k.id} onPress={() => setCategoryId(k.id)} c={c} />
+            <Chip key={k.id} label={k.name} on={tab === k.id} onPress={() => setChosen(k.id)} c={c} />
           ))}
         </ScrollView>
       </View>
@@ -210,7 +222,8 @@ function Band({ waiting, c }: { waiting: ReturnType<typeof useSendWaiting>; c: C
   )
 }
 
-function Chip({ label, on, onPress, c }: { label: string; on: boolean; onPress: () => void; c: Colors }) {
+function Chip({ label, star, on, onPress, c }: { label: string; star?: boolean; on: boolean; onPress: () => void; c: Colors }) {
+  const color = on ? c.onStrong : c.muted
   return (
     <Pressable
       onPress={onPress}
@@ -218,7 +231,8 @@ function Chip({ label, on, onPress, c }: { label: string; on: boolean; onPress: 
       accessibilityState={{ selected: on }}
       style={[styles.chip, { backgroundColor: on ? c.strong : c.surface }]}
     >
-      <Text style={[styles.chipText, { color: on ? c.onStrong : c.muted }]}>{label}</Text>
+      {star && <Icon name="star" color={color} size={16} />}
+      <Text style={[styles.chipText, { color }]}>{label}</Text>
     </Pressable>
   )
 }
@@ -292,7 +306,8 @@ const styles = StyleSheet.create({
   scanText: { fontFamily: font.bold, fontSize: 14.4 },
   chipsRow: { height: 54, flexShrink: 0 },
   chips: { gap: 8, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 4, alignItems: 'center' },
-  chip: { height: 36, paddingHorizontal: 15, borderRadius: 18, justifyContent: 'center' },
+  // The star stands a non-breaking space (3.7 px) before its word, as in the prototype.
+  chip: { height: 36, paddingHorizontal: 15, borderRadius: 18, flexDirection: 'row', alignItems: 'center', gap: 3.7 },
   chipText: { fontFamily: font.medium, fontSize: 14.7 },
   grid: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 120, gap: 11 },
   row: { gap: 11 },

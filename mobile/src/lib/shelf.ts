@@ -9,11 +9,14 @@ export type Category = { id: number; name: string; color: string | null }
 /** The whole shelf, kept on the phone for the day the network is gone. */
 export const SHELF = '/products?limit=5000'
 
-/** The search of the API: a name in part, a barcode exactly. */
-export function searchShelf(products: Product[], search: string, categoryId: number | null) {
+/** The search of the API: a name in part, a barcode exactly. A copy kept before the favorites existed has none. */
+export function searchShelf(products: Product[], search: string, categoryId: number | null, favorite = false) {
   const text = search.toLowerCase()
   return products.filter(
-    (p) => (!text || p.name.toLowerCase().includes(text) || p.barcode === search) && (categoryId === null || p.categoryId === categoryId),
+    (p) =>
+      (!text || p.name.toLowerCase().includes(text) || p.barcode === search) &&
+      (categoryId === null || p.categoryId === categoryId) &&
+      (!favorite || p.favorite === true),
   )
 }
 
@@ -21,14 +24,26 @@ export function searchShelf(products: Product[], search: string, categoryId: num
  * What the shop sells here, asked with the seller's own token: the API knows the shop from it.
  * Without a connection, the same search on the shelf kept on the phone, at the prices it had then.
  */
-export async function findProducts(storeId: number, token: string | undefined, search: string, categoryId: number | null, limit: number) {
+export async function findProducts(
+  storeId: number,
+  token: string | undefined,
+  search: string,
+  categoryId: number | null,
+  limit: number,
+  favorite = false,
+) {
   try {
-    const query = new URLSearchParams({ limit: String(limit), search, ...(categoryId && { categoryId: String(categoryId) }) })
+    const query = new URLSearchParams({
+      limit: String(limit),
+      search,
+      ...(categoryId && { categoryId: String(categoryId) }),
+      ...(favorite && { favorite: 'true' }),
+    })
     return (await api<{ products: Product[] }>(`/products?${query}`, { token })).products
   } catch (error) {
     const kept = isCut(error) ? recall<{ products: Product[] }>(storeId, SHELF) : null
     if (!kept) throw error
-    return searchShelf(kept.products, search, categoryId).slice(0, limit)
+    return searchShelf(kept.products, search, categoryId, favorite).slice(0, limit)
   }
 }
 
@@ -41,6 +56,17 @@ export function useProducts(search: string, categoryId: number | null) {
     queryFn: async () => ({ products: await findProducts(till!.storeId, token, search, categoryId, 100) }),
     enabled: !!token && !!till,
     placeholderData: (previous) => previous,
+  })
+}
+
+/** The first tab of the till; without any, the tab is not there. 30 at most, chosen in the back-office for the whole shop. */
+export function useFavorites() {
+  const { till, shift } = useSession()
+  const token = shift?.token
+  return useQuery({
+    queryKey: ['products', 'favorites'], // asked again after each sale, with the other searches
+    queryFn: async () => ({ products: await findProducts(till!.storeId, token, '', null, 100, true) }),
+    enabled: !!token && !!till,
   })
 }
 
