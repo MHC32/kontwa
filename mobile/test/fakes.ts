@@ -141,6 +141,17 @@ export function fakeApi(answers: Record<string, Answer | ((call: Call) => Answer
   return calls
 }
 
+/**
+ * Waits until the screen has the API's answer to `path`, not only the call: React Query publishes an answer on a
+ * timer, so a timer started after the call runs after it, however loaded the machine is.
+ */
+export async function answered(calls: Call[], path: string) {
+  // Loaded here, not on top: this file runs before Jest has its `expect`, which the library needs.
+  const { act, waitFor } = require('@testing-library/react-native') as typeof import('@testing-library/react-native')
+  await waitFor(() => expect(calls.some((c) => c.path === path)).toBe(true))
+  await act(() => new Promise((done) => setTimeout(done, 0)))
+}
+
 // The 15 s timeout of each call would outlive the test and hold Jest open: here no call waits.
 AbortSignal.timeout = () => new AbortController().signal
 

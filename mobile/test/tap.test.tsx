@@ -5,7 +5,7 @@ import type { Product } from '../../shared/basket'
 import TapCard from '../src/app/vendeur/carte'
 import { BasketProvider, useBasket } from '../src/lib/basket'
 import { SessionProvider, useSession } from '../src/lib/session'
-import { fakeApi, hardware, keystore, params, push } from './fakes'
+import { answered, fakeApi, hardware, keystore, params, push } from './fakes'
 
 const RICE = { id: 1, name: 'Riz 5 lb', priceCents: 95_000, soldBy: 'unit', modifierIds: [], taxes: [] } as unknown as Product
 const HOLDER = { customerId: 3, holderName: 'Marie Démo', customerPoints: 200, id: 7, balanceCents: 500_000 }
@@ -63,7 +63,7 @@ test('a card pays the bill; its PIN is asked only when the API wants it', async 
   })
   await show()
   await screen.findByText('Prêt à lire')
-  await waitFor(() => expect(calls.some((c) => c.path === '/payment-methods')).toBe(true))
+  await answered(calls, '/payment-methods')
   await hold('unknown', null)
   expect(screen.getByText('Ce n’est pas une carte Kontwa.')).toBeOnTheScreen()
 
@@ -85,7 +85,7 @@ test('a phone that asks for its points spends them first, the card pays the rest
   })
   await show()
   await screen.findByText('Prêt à lire')
-  await waitFor(() => expect(calls.some((c) => c.path === '/payment-methods')).toBe(true))
+  await answered(calls, '/payment-methods')
   await hold('phone', CODE)
   await waitFor(() => expect(push).toHaveBeenCalledWith('/vendeur/recu'))
   expect(sales(calls)).toMatchObject([
