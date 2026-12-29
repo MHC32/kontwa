@@ -34,3 +34,39 @@ Then sign in (`POST /admin/auth/login`, then `POST /admin/auth/two-factor/setup`
 
 A founder who lost their phone or password: `npm run team:founder -- --email … --reset` ends their sessions and prints
 a new invitation. The other founder cannot do it from the console, or their agreement on grave actions would mean nothing.
+
+### Roles
+
+The table of the "Équipe et rôles" screen, applied by the API (`src/admin/rights.ts`):
+
+| Right | Founder | Billing | Support | Tech |
+|---|:-:|:-:|:-:|:-:|
+| See the businesses | ✓ | ✓ | ✓ | ✓ |
+| Record a payment | ✓ | ✓ | | |
+| Open the support view | ✓ | | ✓ | ✓ |
+| Block a device | ✓ | | ✓ | ✓ |
+| See the health | ✓ | | ✓ | ✓ |
+| Manage the team, read the journal | ✓ | | | |
+| Suspend, offer months, refund | 2 founders | | | |
+
+Every sensitive action takes a reason (8 characters at least) and writes a line in `team_audit`, in the same
+transaction, a table that refuses any change or deletion. Grave actions are requests: one founder asks, the other
+approves or refuses, and nobody decides on their own request (also a CHECK in the database).
+
+### Subscriptions
+
+One price per shop: 1 000 HTG a month or 250 HTG a week (`src/subscription.ts`). The 7-day trial starts with the first
+sale (a trigger on `tickets`). Payments are typed in by the team (MonCash, NatCash, transfer, cash, with a reference);
+12 months paid give 13. Paid on time or within the 7 days of grace, the new period follows the old due date; later,
+it starts on the day of the payment.
+
+After the grace, `requireWritable` turns the back-office read-only (`402 subscription_read_only`), in one place, right
+after `requireAuth`. A till, a PIN typed on an installed device, is never stopped: sales, payments, drawers and kitchen
+go on. The owner may still block a device and deactivate an employee.
+
+### Support view
+
+`POST /admin/businesses/:id/support` opens a visit of one hour with a reason. During it,
+`GET /admin/support/:accessId/view/<path>` answers with the shop's own GET routes, for an allowed list of screens, with
+the owner's view; anything else is refused, and keys that could hold a secret are removed from the answers. The owner
+lists the visits with `GET /support-accesses`.
