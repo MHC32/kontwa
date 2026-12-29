@@ -1,7 +1,7 @@
 import { router } from 'expo-router'
 import { POINT_CENTS, saleItems, totals } from '../../../shared/basket'
 import { ApiError, api } from './api'
-import { useBasket } from './basket'
+import { type MobilePart, useBasket } from './basket'
 import { type Payment, type Sale, usePaymentMethods, useSell } from './checkout'
 import { isCut, keepSale, NEEDS_NETWORK } from './offline'
 import { isPayCode } from './pay-code'
@@ -52,7 +52,8 @@ export function usePay() {
   const sell = useSell()
   const { total } = totals({ lines, discounts: [] })
   const method = (kind: string) => methods.data?.paymentMethods.find((m) => m.kind === kind)
-  const mobile = parts.filter((p) => p.kind === 'mobile')
+  // A refused request pays nothing: it is left out until someone takes it off.
+  const mobile = parts.filter((p): p is MobilePart => p.kind === 'mobile' && p.status !== 'declined')
   const byPhone = mobile.reduce((sum, p) => sum + p.cents, 0)
   /** The points someone can spend here: one is one gourde, and what the phone pays is never paid twice. */
   const spendable = (has: number) => (method('points') ? Math.max(0, Math.min(has, Math.floor((total - byPhone) / POINT_CENTS))) : 0)

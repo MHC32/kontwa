@@ -242,6 +242,9 @@ test('a sale the API refuses is set aside with its reason, does not hold the one
 
   await screen.unmount()
   await render(<WaitingSales />, { wrapper: wrap() })
+  expect(await screen.findByText('1 vente refusée par le serveur')).toBeOnTheScreen()
+  // Its cause settled in the back-office, it can be sent again from here.
+  expect(screen.getByRole('button', { name: 'Réessayer maintenant' })).toBeEnabled()
   await fireEvent.press(await screen.findByRole('button', { name: /^Vente HC0000000000, 330,00\sHTG, refusée : Une remise a changé/ }))
   const [title, text, buttons] = alert.mock.calls.at(-1)!
   expect(title).toBe('Retirer la vente HC0000000000 ?')

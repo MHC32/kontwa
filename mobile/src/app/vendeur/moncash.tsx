@@ -5,7 +5,6 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { formatHtg, formatPhone, formatTime } from '../../../../shared/money'
 import { ApiError } from '../../lib/api'
 import { type MobilePart, useBasket } from '../../lib/basket'
-import { LOST_ANSWER } from '../../lib/checkout'
 import { isMonCashNumber, MONCASH_WAIT_MS, spacedNumber, useAskMobile, useIntent, useUnusedIntents, WHOLE_ONLY } from '../../lib/mobile'
 import { isCut, NEEDS_NETWORK } from '../../lib/offline'
 import { usePay } from '../../lib/pay'
@@ -37,6 +36,7 @@ export default function MonCash() {
   const [ended, setEnded] = useState<'declined' | 'expired' | null>(null)
   const [sold, setSold] = useState(false)
   const [failure, setFailure] = useState<Error | null>(null)
+  const [cancelling, setCancelling] = useState(false)
   const ask = useAskMobile()
   const part = parts.find((p): p is MobilePart => p.kind === 'mobile' && p.intentId === watching)
   const intent = useIntent(part?.status === 'pending' ? part.intentId : undefined)
@@ -47,8 +47,8 @@ export default function MonCash() {
   const amount = split ? Number(params.montant) : left
   const taken = parts.flatMap((p) => (p.kind === 'mobile' ? [p.intentId] : []))
   const unused = useUnusedIntents(part ? undefined : moncash?.id)
-  // Paid to this shop after a seller stopped waiting, never on a ticket: the same amount is likely this customer.
-  const late = unused.data?.intents.filter((i) => i.amountCents === amount && !taken.includes(i.id)) ?? []
+  // Paid to this shop after a seller stopped waiting, never on a ticket: the seller says whether it is this customer.
+  const late = unused.data?.intents.filter((i) => i.amountCents <= amount && !taken.includes(i.id)) ?? []
 
   const signedOut = (error: unknown) => {
     if (!(error instanceof ApiError && error.status === 401)) return false
@@ -85,25 +85,32 @@ export default function MonCash() {
     })
   }, [timeUp, part, intent, dropPart])
 
-  // Alone, the sale is recorded once the money is there. Once: the answer is read every three seconds.
+  // When it pays all that is left, the sale is recorded once the money is there; otherwise the rest is paid on the
+  // screen before. Once: the answer is read every three seconds.
   const recorded = useRef<number>(undefined)
   const record = () => {
     setFailure(null)
     send([], setFailure, undefined, () => setSold(true))
   }
+  const closes = left === 0 && !parts.some((p) => p.kind === 'cash')
   useEffect(() => {
-    if (split || part?.status !== 'accepted' || recorded.current === part.intentId) return
+    if (!closes || part?.status !== 'accepted' || recorded.current === part.intentId) return
     recorded.current = part.intentId
     record()
   })
 
   const cancel = async () => {
-    if (!part) return
-    // It may have been accepted a moment ago: then it is money received, not a request to drop.
-    const { data } = await intent.refetch()
-    if (data && data.status !== 'pending') return
-    dropPart(part)
-    setWatching(undefined)
+    if (!part || cancelling) return
+    setCancelling(true)
+    try {
+      // It may have been accepted a moment ago: then it is money received, not a request to drop.
+      const { data } = await intent.refetch()
+      if (data && data.status !== 'pending') return
+      dropPart(part)
+      setWatching(undefined)
+    } finally {
+      setCancelling(false)
+    }
   }
 
   const problem = !moncash
@@ -183,7 +190,6 @@ export default function MonCash() {
     )
   }
   if (view && (sold || part?.status === 'accepted')) {
-    const lost = failure?.message === LOST_ANSWER
     return (
       <Wait c={c}>
         <View style={[styles.check, styles.checkPlace]}>
@@ -200,10 +206,10 @@ export default function MonCash() {
         </View>
         {failure && (
           <Text accessibilityRole="alert" style={[styles.lead, styles.error, { color: c.danger }]}>
-            {lost ? 'Pas de réponse du serveur. L’argent est reçu : enregistrez la vente encore, elle ne comptera qu’une fois.' : failure.message}
+            {failure.message}
           </Text>
         )}
-        {split ? (
+        {!closes && !sold ? (
           <LineCta label="Retour au paiement" onPress={() => router.back()} />
         ) : sold ? (
           <LineCta label="Voir le reçu" onPress={toReceipt} />
@@ -229,7 +235,7 @@ export default function MonCash() {
         <Text style={[styles.clock, { color: c.muted }]} accessibilityLabel={`Encore ${Math.ceil(seconds / 60)} minutes au plus`}>
           {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
         </Text>
-        <LineCta label="Annuler la demande" onPress={cancel} disabled={intent.isRefetching} />
+        <LineCta label="Annuler la demande" onPress={cancel} disabled={cancelling} />
       </Wait>
     )
   }

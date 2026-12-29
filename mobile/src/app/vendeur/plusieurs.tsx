@@ -20,7 +20,7 @@ import { Title } from '../../ui/Title'
 export default function Split() {
   const c = useColors()
   const { shift } = useSession()
-  const { lines, done, parts, addPart, dropPart } = useBasket()
+  const { lines, done, parts, addPart, dropPart, renewAsk } = useBasket()
   const { total, used, left, method, send, pending } = usePay()
   const [adding, setAdding] = useState(false)
   const [gourdes, setGourdes] = useState(0)
@@ -28,11 +28,15 @@ export default function Split() {
   const moncash = method('mobile')
   const handed = parts.find((p) => p.kind === 'cash')
   const mobile = parts.filter((p): p is MobilePart => p.kind === 'mobile')
-  // `left` leaves out what MonCash pays; cash is rounded to the coins, as the API rounds it.
+  // `left` leaves out what MonCash pays. What remains is paid in cash, rounded to the coins as the API rounds it:
+  // 0,50 HTG left after MonCash is nothing to pay when the till counts by 5.
   const due = cash ? cashDue(left, cash) : left
-  const rest = handed ? Math.max(0, due - handed.tenderedCents) : left
+  const rest = Math.max(0, due - (handed?.tenderedCents ?? 0))
   const change = handed ? Math.max(0, handed.tenderedCents - due) : 0
   const waiting = mobile.some((p) => p.status !== 'accepted')
+  // MonCash takes whole gourdes: the cents stay with the cash, which rounds them.
+  const forMonCash = Math.floor(rest / 100) * 100
+  const canAdd = rest > 0 && ((!handed && !!cash) || (!!moncash && forMonCash > 0))
 
   useEffect(() => {
     if (lines.length === 0 && !done) router.back()
@@ -68,9 +72,9 @@ export default function Split() {
     )
   }
 
-  const askMonCash = () => router.push(`/vendeur/moncash?montant=${handed ? left - handed.tenderedCents : left}`)
+  const askMonCash = () => router.push(`/vendeur/moncash?montant=${forMonCash}`)
   const add = () => {
-    if (!handed && cash && moncash) {
+    if (!handed && cash && moncash && forMonCash > 0) {
       return Alert.alert('Ajouter une part', `Reste à payer : ${formatHtg(rest)}`, [
         { text: 'Annuler', style: 'cancel' },
         { text: 'Espèces', onPress: () => setAdding(true) },
@@ -83,10 +87,18 @@ export default function Split() {
   const removing = (part: Part) => () =>
     Alert.alert('Retirer cette part ?', 'Elle ne compte plus dans ce ticket.', [
       { text: 'Annuler', style: 'cancel' },
-      { text: 'Retirer', style: 'destructive', onPress: () => dropPart(part) },
+      {
+        text: 'Retirer',
+        style: 'destructive',
+        onPress: () => {
+          dropPart(part)
+          if (part.kind === 'mobile') renewAsk() // asked again, a refused request is another one
+        },
+      },
     ])
   const refused = (error: Error) => Alert.alert('Vente non enregistrée', error.message)
-  const validate = () => send(handed ? [{ methodId: handed.methodId, tenderedCents: handed.tenderedCents }] : [], refused)
+  // Whatever MonCash leaves goes on the cash line, even 0 handed over for cents the rounding takes away.
+  const validate = () => send(left > 0 && cash ? [{ methodId: cash.id, tenderedCents: handed?.tenderedCents ?? 0 }] : [], refused)
   const count = lines.reduce((sum, l) => sum + l.quantity, 0)
 
   return (
@@ -114,7 +126,7 @@ export default function Split() {
           {mobile.map((p) => (
             <MonCashShare key={p.intentId} part={p} onDrop={removing(p)} c={c} />
           ))}
-          {rest > 0 && (
+          {canAdd && (
             <Pressable onPress={add} accessibilityRole="button" style={[styles.add, { borderColor: c.line }]}>
               <Text style={[styles.addText, { color: c.strong }]}>+ Ajouter une part</Text>
             </Pressable>

@@ -258,7 +258,7 @@ test('accepted, but the ticket’s answer is lost: “Enregistrer la vente” se
   await open()
   await dial('37124588')
   await ask()
-  expect(await screen.findByText(/L’argent est reçu : enregistrez la vente encore/)).toBeOnTheScreen()
+  expect(await screen.findByText(/L’argent MonCash est reçu : enregistrez la vente encore/)).toBeOnTheScreen()
   expect(push).not.toHaveBeenCalledWith('/vendeur/recu')
   await fireEvent.press(screen.getByRole('button', { name: 'Enregistrer la vente' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Voir le reçu' })).toBeEnabled())

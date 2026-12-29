@@ -87,8 +87,8 @@ const press = async (...keys: string[]) => {
 const leftToPay = (cents: number) => expect(screen.getByLabelText(`Reste à payer : ${formatHtg(cents)}`)).toBeOnTheScreen()
 
 /** Screen 19 with 950 HTG in the basket; screen 18 beside it for the MonCash share, when asked. */
-async function open(withMonCash = false) {
-  if (withMonCash) params.current = { montant: '45000' }
+async function open(withMonCash = false, total = 95_000, montant = '45000') {
+  if (withMonCash) params.current = { montant }
   await render(
     <>
       <Sell />
@@ -98,7 +98,7 @@ async function open(withMonCash = false) {
     { wrapper: wrap },
   )
   await fireEvent.press(await screen.findByRole('button', { name: /^Riz 5 lb/ }))
-  await screen.findByLabelText(`Total du ticket : ${formatHtg(95_000)}`)
+  await screen.findByLabelText(`Total du ticket : ${formatHtg(total)}`)
 }
 async function cashShare(...keys: string[]) {
   await fireEvent.press(screen.getByRole('button', { name: '+ Ajouter une part' }))
@@ -177,4 +177,77 @@ test('a share taken back no longer counts: “Retirer” asks first', async () =
   await choose('Retirer cette part ?', 'Retirer')
   expect(screen.queryByLabelText(/^Espèces/)).toBeNull()
   leftToPay(95_000)
+})
+
+test('a bill with cents: MonCash asks whole gourdes, and the cash share takes the cents with its rounding', async () => {
+  const calls = shop(
+    {
+      'POST /payment-intents': { status: 201, body: intent('pending') },
+      'GET /payment-intents/5': { body: intent('accepted') },
+      'POST /tickets': { status: 201, body: TICKET },
+    },
+    95_050,
+  )
+  await open(true, 95_050)
+  await cashShare('5', '0', '0')
+  await fireEvent.press(screen.getByRole('button', { name: 'Ajouter la part' }))
+  leftToPay(45_000) // 950,50 is 950 in cash, counted by 5
+  await fireEvent.press(screen.getByRole('button', { name: '+ Ajouter une part' }))
+  expect(push).toHaveBeenLastCalledWith('/vendeur/moncash?montant=45000')
+  await press('3', '7', '1', '2', '4', '5', '8', '8')
+  await fireEvent.press(screen.getByRole('button', { name: 'Envoyer la demande MonCash' }))
+  expect(await screen.findByLabelText(`MonCash, ${formatHtg(45_000)}, Accepté`)).toBeOnTheScreen()
+  leftToPay(0)
+  await fireEvent.press(screen.getByRole('button', { name: 'Valider la vente' }))
+  await waitFor(() => expect(sales(calls)).toHaveLength(1))
+  expect(sales(calls)[0]!.payments).toEqual([
+    { methodId: 2, intentId: 5 },
+    { methodId: 1, tenderedCents: 50_000 },
+  ])
+})
+
+test('MonCash first on a bill with cents: the 0,50 the coins cannot pay closes the ticket with no cash handed over', async () => {
+  const calls = shop(
+    {
+      'POST /payment-intents': { status: 201, body: intent('pending', 95_000) },
+      'GET /payment-intents/5': { body: intent('accepted', 95_000) },
+      'POST /tickets': { status: 201, body: TICKET },
+    },
+    95_050,
+  )
+  await open(true, 95_050, '95000')
+  await fireEvent.press(screen.getByRole('button', { name: '+ Ajouter une part' }))
+  await choose('Ajouter une part', 'MonCash')
+  expect(push).toHaveBeenLastCalledWith('/vendeur/moncash?montant=95000')
+  await press('3', '7', '1', '2', '4', '5', '8', '8')
+  await fireEvent.press(screen.getByRole('button', { name: 'Envoyer la demande MonCash' }))
+  expect(await screen.findByLabelText(`MonCash, ${formatHtg(95_000)}, Accepté`)).toBeOnTheScreen()
+  // Not the whole bill: screen 18 sends back to this one, which records it.
+  expect(screen.getByRole('button', { name: 'Retour au paiement' })).toBeOnTheScreen()
+  leftToPay(0)
+  await fireEvent.press(screen.getByRole('button', { name: 'Valider la vente' }))
+  await waitFor(() => expect(sales(calls)).toHaveLength(1))
+  expect(sales(calls)[0]!.payments).toEqual([
+    { methodId: 2, intentId: 5 },
+    { methodId: 1, tenderedCents: 0 },
+  ])
+})
+
+test('a refused MonCash share pays nothing: the rest is due again, and asking again is another request', async () => {
+  let next = 5
+  const calls = shop({
+    'POST /payment-intents': () => ({ status: 201, body: { ...intent('pending', 95_000), id: next++ } }),
+    'GET /payment-intents/5': { body: intent('declined', 95_000) },
+    'GET /payment-intents/6': { body: { ...intent('pending', 95_000), id: 6 } },
+  })
+  await open(true, 95_000, '95000')
+  await press('3', '7', '1', '2', '4', '5', '8', '8')
+  await fireEvent.press(screen.getByRole('button', { name: 'Envoyer la demande MonCash' }))
+  expect(await screen.findByText('MonCash a refusé')).toBeOnTheScreen()
+  leftToPay(95_000)
+  await fireEvent.press(screen.getByRole('button', { name: 'Demander encore' }))
+  await fireEvent.press(screen.getByRole('button', { name: 'Envoyer la demande MonCash' }))
+  await waitFor(() => expect(asks(calls)).toHaveLength(2))
+  const [first, second] = asks(calls).map((c) => (c.body as { clientId: string }).clientId)
+  expect(second).not.toBe(first)
 })

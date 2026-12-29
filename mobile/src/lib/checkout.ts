@@ -62,6 +62,8 @@ export function useReceiptTexts() {
   })
 }
 
+/** The money is already in the shop's MonCash: only the ticket is missing, and sending it again never counts it twice. */
+export const LOST_ANSWER_MONCASH = 'Pas de réponse du serveur. L’argent MonCash est reçu : enregistrez la vente encore, elle ne comptera qu’une fois.'
 export const LOST_ANSWER =
   'Pas de réponse du serveur : la vente est peut-être déjà passée. Réessayez avec la même carte avant d’encaisser en espèces.'
 
@@ -79,7 +81,7 @@ export function useSell() {
       } catch (error) {
         if (!isCut(error)) throw error
         // A card or points may have been charged before the answer was lost: the same sale, sent again, is the safe way.
-        if (needsNetwork(body)) throw new Error(LOST_ANSWER)
+        if (needsNetwork(body)) throw new Error(body.payments.some((p) => 'intentId' in p) ? LOST_ANSWER_MONCASH : LOST_ANSWER)
         try {
           return keep()
         } catch {

@@ -26,7 +26,7 @@ export default function WaitingSales() {
   const pour = useLocalSearchParams<{ pour?: string }>().pour
   // Opened from the shelf's band, nobody is leaving: only the list.
   const exit = pour === 'vendeur' || pour === 'client' ? EXITS[pour] : null
-  const { waiting, pending, send } = useSendWaiting()
+  const { waiting, refused, pending, send } = useSendWaiting()
   const leave = useLeave()
   const [trying, setTrying] = useState(false)
   const retry = async () => {
@@ -57,7 +57,9 @@ export default function WaitingSales() {
               ? `${plural(pending, 'vente')} ne sont pas encore envoyées`
               : pending
                 ? '1 vente n’est pas encore envoyée'
-                : 'Toutes les ventes sont envoyées'}
+                : refused.length
+                  ? `${plural(refused.length, 'vente')} ${refused.length > 1 ? 'refusées' : 'refusée'} par le serveur`
+                  : 'Toutes les ventes sont envoyées'}
           </Text>
           <Text style={[styles.heldText, { color: c.onTint }]}>
             {pending
@@ -73,7 +75,7 @@ export default function WaitingSales() {
           ))}
         </View>
       </ScrollView>
-      <LineCta label={trying ? 'Envoi…' : 'Réessayer maintenant'} onPress={retry} disabled={trying || !pending} above={!!exit} />
+      <LineCta label={trying ? 'Envoi…' : 'Réessayer maintenant'} onPress={retry} disabled={trying || !waiting.length} above={!!exit} />
       {exit && <Cta label={exit.go} onPress={() => leave(exit.to)} disabled={pending > 0} />}
     </SafeAreaView>
   )
@@ -95,7 +97,8 @@ function Row({ sale, onPress, c }: { sale: Waiting; onPress?: () => void; c: Col
         <Icon name="cash" color={c.onWall} size={26} />
       </View>
       <View style={styles.what}>
-        <Text style={[styles.code, { color: c.text }]} numberOfLines={1}>
+        {/* An HC code is longer than the prototype's: it may take two lines rather than be cut. */}
+        <Text style={[styles.code, { color: c.text }]} numberOfLines={2}>
           Vente {code}
         </Text>
         <Text style={[styles.small, { color: c.muted }]} numberOfLines={refused ? 2 : 1}>
