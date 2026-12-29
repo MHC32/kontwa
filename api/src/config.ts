@@ -39,4 +39,8 @@ export const config = {
   allowedOrigins: required('ALLOWED_ORIGINS', 'http://localhost:5173')
     .split(',')
     .map((origin) => origin.trim()),
+  // The team console lives on its own site: its cookie and its origins are not the back-office's.
+  adminOrigins: required('ADMIN_ORIGINS', 'http://localhost:5174')
+    .split(',')
+    .map((origin) => origin.trim()),
 }

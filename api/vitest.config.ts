@@ -10,6 +10,7 @@ export default defineConfig({
       FAKE_MOBILE_DELAY_MS: '0',
       MOBILE_PROVIDER: 'simulator', // never the real one, whatever api/.env says
       ALLOWED_ORIGINS: 'http://localhost:5173',
+      ADMIN_ORIGINS: 'http://localhost:5174',
     },
     fileParallelism: false,
     // Every test starts from a fresh seed, with real password hashing: slow on a busy laptop, never wrong.

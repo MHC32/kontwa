@@ -1,6 +1,7 @@
 import cors from 'cors'
 import express from 'express'
 import helmet from 'helmet'
+import { adminRouter } from './admin/index.js'
 import { authRouter, requireAuth } from './auth.js'
 import { config } from './config.js'
 import { errorHandler } from './http.js'
@@ -38,6 +39,8 @@ import { timecardsRouter } from './routes/timecards.js'
 export function createApp() {
   const app = express()
   app.use(helmet())
+  // The team console first, with its own origins and cookie: nothing under /admin reaches the shops' routes.
+  app.use('/admin', cors({ origin: config.adminOrigins, credentials: true }), express.json({ limit: '100kb' }), adminRouter)
   // Only the back-office may call with its cookie; the till sends a Bearer token and needs no CORS.
   app.use(cors({ origin: config.allowedOrigins, credentials: true }))
   app.use(['/store/products/import', '/customers/import'], express.json({ limit: '3mb' })) // a whole catalog, or address book, in one file

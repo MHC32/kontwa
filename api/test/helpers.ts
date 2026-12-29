@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import bcrypt from 'bcryptjs'
 import { hashToken } from '../src/auth.js'
 import { pool } from '../src/db/pool.js'
 
@@ -31,3 +32,40 @@ export async function installTill(storeId: number): Promise<string> {
   ])
   return token
 }
+
+export const CONSOLE = 'http://localhost:5174' // the team console's origin in tests (vitest.config.ts)
+const TEAM_COOKIE = '__Host-kontwa_team'
+
+/** The team tables are not the shops': seed() leaves them alone, so each test file empties them itself. */
+export const resetTeam = () => pool.query('TRUNCATE team_members RESTART IDENTITY CASCADE')
+
+export type Member = { id: number; email: string; password: string; seed: string; cookie: string }
+
+/**
+ * A member of the Kontwa team, double authentication on, already signed in: `cookie` opens the console.
+ * Written straight to the tables, with a cheap hash: the real sign-in has its own tests (admin-auth.test.ts).
+ */
+export async function teamMember(role: 'founder' | 'billing' | 'support' | 'tech', fullName: string = role): Promise<Member> {
+  const email = `${fullName.toLowerCase().replace(/\W/g, '')}.${randomUUID().slice(0, 6)}@kontwa.test`
+  const password = 'mot-de-passe-equipe'
+  const seed = randomUUID()
+  const { rows } = await pool.query<{ id: number }>(
+    `INSERT INTO team_members (email, full_name, role, founder_seat, password_hash, totp_seed, totp_enabled_at)
+     VALUES ($1, $2, $3, CASE WHEN $3 = 'founder' THEN (SELECT coalesce(max(founder_seat), 0) + 1 FROM team_members) END, $4, $5, now())
+     RETURNING id`,
+    [email, fullName, role, bcrypt.hashSync(password, 4), seed],
+  )
+  const token = randomUUID()
+  await pool.query(`INSERT INTO team_sessions (token_hash, member_id, verified, expires_at) VALUES ($1, $2, true, now() + interval '1 hour')`, [
+    hashToken(token),
+    rows[0]!.id,
+  ])
+  return { id: rows[0]!.id, email, password, seed, cookie: `${TEAM_COOKIE}=${token}` }
+}
+
+/** The `name=value` part of the team cookie in an answer, as a browser would send it back. */
+export const teamCookieOf = (res: { headers: Record<string, unknown> }) =>
+  ([] as string[])
+    .concat((res.headers['set-cookie'] as string[] | undefined) ?? [])
+    .find((c) => c.startsWith(`${TEAM_COOKIE}=`) && !c.startsWith(`${TEAM_COOKIE}=;`))
+    ?.split(';')[0]
