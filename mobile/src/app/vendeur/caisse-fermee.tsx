@@ -71,11 +71,7 @@ export default function ClosedDrawerScreen() {
         </View>
         <View style={[styles.sums, { backgroundColor: c.surface }]}>
           {drawerSums(done, firstName).map((s, i, all) => {
-            const style = [
-              styles.sum,
-              { color: s.kind === 'gap' && gap < 0 ? c.onTint : c.text },
-              s.kind && styles.strong,
-            ]
+            const style = [styles.sum, { color: s.kind === 'gap' && gap < 0 ? c.onTint : c.text }, s.kind && styles.strong]
             return (
               <View key={s.label} style={[styles.line, i < all.length - 1 && { borderBottomWidth: 1.5, borderStyle: 'dashed', borderColor: c.line }]}>
                 <Text style={style}>{s.label}</Text>

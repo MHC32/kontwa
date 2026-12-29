@@ -35,7 +35,8 @@ const show = (screenToShow: ReactElement) =>
     ),
   })
 const press = async (name: string | RegExp) => fireEvent.press(await screen.findByRole('button', { name }))
-const posted = (calls: Call[], path: string) => calls.filter((c) => c.method === 'POST' && c.path === path).map((c) => c.body as Record<string, unknown>)
+const posted = (calls: Call[], path: string) =>
+  calls.filter((c) => c.method === 'POST' && c.path === path).map((c) => c.body as Record<string, unknown>)
 
 beforeEach(() => {
   keystore.clear()
@@ -151,13 +152,20 @@ test('the closed drawer shows each line and the gap; a right count gets the chec
   const shown = await show(<ClosedDrawer />)
   expect(await screen.findByText(/Il manque 50,00\sHTG/)).toBeOnTheScreen()
   const lines = [
-    'Fond de caisse', '1\u00a0000,00',
-    'Ventes en espèces', '8\u00a0450,00',
-    'Entrées', '+500,00',
-    'Sorties', '−250,00',
-    'Attendu', '9\u00a0700,00',
-    'Compté par Nadia', '9\u00a0650,00',
-    'Écart', '−50,00',
+    'Fond de caisse',
+    '1\u00a0000,00',
+    'Ventes en espèces',
+    '8\u00a0450,00',
+    'Entrées',
+    '+500,00',
+    'Sorties',
+    '−250,00',
+    'Attendu',
+    '9\u00a0700,00',
+    'Compté par Nadia',
+    '9\u00a0650,00',
+    'Écart',
+    '−50,00',
   ]
   for (const text of lines) expect(screen.getByText(text)).toBeOnTheScreen()
   expect(screen.getByText('!')).toBeOnTheScreen()

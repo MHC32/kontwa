@@ -53,15 +53,17 @@ export function CashPad({ gourdes, onChange, quick }: { gourdes: number; onChang
         {ROWS.map((row) => (
           <View key={row.join()} style={styles.row}>
             {row.map((k) => (
-          <Pressable
-            key={k}
-            onPress={() => onChange(typed(gourdes, k))}
-            accessibilityRole="button"
-            accessibilityLabel={k === 'del' ? 'Effacer' : k}
-            style={({ pressed }) => [styles.key, { backgroundColor: pressed ? c.wall : c.surface, transform: [{ scale: pressed ? 0.94 : 1 }] }]}
-          >
-            <Text style={k === 'del' ? [styles.ghost, { color: c.muted }] : [styles.digit, { color: c.text }]}>{k === 'del' ? 'Effacer' : k}</Text>
-          </Pressable>
+              <Pressable
+                key={k}
+                onPress={() => onChange(typed(gourdes, k))}
+                accessibilityRole="button"
+                accessibilityLabel={k === 'del' ? 'Effacer' : k}
+                style={({ pressed }) => [styles.key, { backgroundColor: pressed ? c.wall : c.surface, transform: [{ scale: pressed ? 0.94 : 1 }] }]}
+              >
+                <Text style={k === 'del' ? [styles.ghost, { color: c.muted }] : [styles.digit, { color: c.text }]}>
+                  {k === 'del' ? 'Effacer' : k}
+                </Text>
+              </Pressable>
             ))}
           </View>
         ))}

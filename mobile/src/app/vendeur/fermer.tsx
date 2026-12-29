@@ -51,8 +51,8 @@ export default function CountDrawer() {
         <View style={[styles.blind, { backgroundColor: c.surface }]}>
           <Icon name="cash" color={c.muted} />
           <Text style={[styles.blindText, { color: c.muted }]}>
-            <Text style={[styles.bold, { color: c.text }]}>Comptez les billets et la monnaie.</Text> Le montant attendu s'affiche après, pour que
-            le comptage reste juste.
+            <Text style={[styles.bold, { color: c.text }]}>Comptez les billets et la monnaie.</Text> Le montant attendu s'affiche après, pour que le
+            comptage reste juste.
           </Text>
         </View>
         <CashPad gourdes={gourdes} onChange={setGourdes} />
@@ -70,7 +70,16 @@ export default function CountDrawer() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   body: { paddingBottom: 110 },
-  blind: { marginHorizontal: 18, marginTop: 14, paddingVertical: 13, paddingHorizontal: 15, borderRadius: 18, flexDirection: 'row', gap: 11, alignItems: 'center' },
+  blind: {
+    marginHorizontal: 18,
+    marginTop: 14,
+    paddingVertical: 13,
+    paddingHorizontal: 15,
+    borderRadius: 18,
+    flexDirection: 'row',
+    gap: 11,
+    alignItems: 'center',
+  },
   blindText: { flex: 1, fontFamily: font.text, fontSize: 14.7, lineHeight: 21 },
   bold: { fontFamily: font.bold },
   error: { fontFamily: font.text, fontSize: 15, textAlign: 'center', marginTop: 14, paddingHorizontal: 18 },
