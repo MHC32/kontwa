@@ -2,7 +2,7 @@ import { router } from 'expo-router'
 import { POINT_CENTS, saleItems, totals } from '../../../shared/basket'
 import { ApiError, api } from './api'
 import { useBasket } from './basket'
-import { type Payment, usePaymentMethods, useSell } from './checkout'
+import { type Payment, type Sale, usePaymentMethods, useSell } from './checkout'
 import { isCut, keepSale, NEEDS_NETWORK } from './offline'
 import { isPayCode } from './pay-code'
 import { useSession } from './session'
@@ -33,29 +33,49 @@ export async function readHolder(value: string, session: string): Promise<Holder
   }
 }
 
-/** The bill of the basket, what points already pay, and the one way to send the sale: every payment screen uses it. */
+export const NOT_ACCEPTED = 'MonCash n’a pas encore accepté : attendez la réponse du client avant de valider.'
+
+/** What leaves the receipt screen open: the usual end of a sale. */
+const toReceipt = () => {
+  router.dismissTo('/vendeur')
+  router.push('/vendeur/recu')
+}
+
+/**
+ * The bill of the basket, what points and MonCash already pay, and the one way to send the sale: every payment screen
+ * uses it. `left`: what is still to pay another way.
+ */
 export function usePay() {
-  const { lines, saleId, buyer, points, finish } = useBasket()
+  const { lines, saleId, buyer, points, parts, finish } = useBasket()
   const { till, shift, start } = useSession()
   const methods = usePaymentMethods()
   const sell = useSell()
   const { total } = totals({ lines, discounts: [] })
   const method = (kind: string) => methods.data?.paymentMethods.find((m) => m.kind === kind)
-  /** The points someone can spend here: one is one gourde, and the bill is never passed. */
-  const spendable = (has: number) => (method('points') ? Math.max(0, Math.min(has, Math.floor(total / POINT_CENTS))) : 0)
+  const mobile = parts.filter((p) => p.kind === 'mobile')
+  const byPhone = mobile.reduce((sum, p) => sum + p.cents, 0)
+  /** The points someone can spend here: one is one gourde, and what the phone pays is never paid twice. */
+  const spendable = (has: number) => (method('points') ? Math.max(0, Math.min(has, Math.floor((total - byPhone) / POINT_CENTS))) : 0)
   const used = spendable(points)
 
   const send = (
     payments: Payment[],
     onRefused: (error: Error) => void,
     who: { customerId?: number; points: number; customerToken?: string } = { customerId: buyer?.id, points: used, customerToken: buyer?.token },
+    onSold: (sale: Sale) => void = toReceipt,
   ) => {
     const pointsMethod = method('points')
     if (sell.isPending || !till || !shift) return
+    // Money still on its way is not money received: nothing is handed over before MonCash says yes.
+    if (mobile.some((p) => p.status !== 'accepted')) return onRefused(new Error(NOT_ACCEPTED))
     const body = {
       clientId: saleId,
       items: saleItems(lines),
-      payments: [...(who.points && pointsMethod ? [{ methodId: pointsMethod.id, points: who.points }] : []), ...payments],
+      payments: [
+        ...(who.points && pointsMethod ? [{ methodId: pointsMethod.id, points: who.points }] : []),
+        ...mobile.map((p) => ({ methodId: p.methodId, intentId: p.intentId })),
+        ...payments,
+      ],
       ...(who.customerId && { customerId: who.customerId }),
       ...(who.points && who.customerToken && { customerToken: who.customerToken }),
     }
@@ -65,8 +85,7 @@ export function usePay() {
       {
         onSuccess: (sale) => {
           finish(sale)
-          router.dismissTo('/vendeur')
-          router.push('/vendeur/recu')
+          onSold(sale)
         },
         onError: (error) => {
           if (error instanceof ApiError && error.status === 401 && error.code !== 'card_pin_invalid') {
@@ -80,5 +99,5 @@ export function usePay() {
       },
     )
   }
-  return { total, used, left: total - used * POINT_CENTS, method, spendable, send, pending: sell.isPending }
+  return { total, used, left: total - used * POINT_CENTS - byPhone, method, spendable, send, pending: sell.isPending, error: sell.error }
 }

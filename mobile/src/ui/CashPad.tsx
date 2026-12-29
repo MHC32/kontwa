@@ -26,8 +26,37 @@ const ROWS = [
   ['1', '2', '3'],
   ['4', '5', '6'],
   ['7', '8', '9'],
-  ['del', '0', '00'],
 ]
+
+/** The prototype's `.pad`: three by four keys, "Effacer" bottom left. A phone number has no "00": `last` leaves its place empty. */
+export function Keys({ onKey, last = '00' }: { onKey: (key: string) => void; last?: '00' | null }) {
+  const c = useColors()
+  return (
+    <View style={styles.pad}>
+      {[...ROWS, ['del', '0', last ?? '']].map((row) => (
+        <View key={row.join()} style={styles.row}>
+          {row.map((k) =>
+            k === '' ? (
+              <View key="empty" style={styles.key} />
+            ) : (
+              <Pressable
+                key={k}
+                onPress={() => onKey(k)}
+                accessibilityRole="button"
+                accessibilityLabel={k === 'del' ? 'Effacer' : k}
+                style={({ pressed }) => [styles.key, { backgroundColor: pressed ? c.wall : c.surface, transform: [{ scale: pressed ? 0.94 : 1 }] }]}
+              >
+                <Text style={k === 'del' ? [styles.ghost, { color: c.muted }] : [styles.digit, { color: c.text }]}>
+                  {k === 'del' ? 'Effacer' : k}
+                </Text>
+              </Pressable>
+            ),
+          )}
+        </View>
+      ))}
+    </View>
+  )
+}
 
 /** Whole gourdes on a pad, and the usual floats to take in one touch. */
 export function CashPad({ gourdes, onChange, quick }: { gourdes: number; onChange: (gourdes: number) => void; quick?: number[] }) {
@@ -49,25 +78,7 @@ export function CashPad({ gourdes, onChange, quick }: { gourdes: number; onChang
           ))}
         </View>
       )}
-      <View style={styles.pad}>
-        {ROWS.map((row) => (
-          <View key={row.join()} style={styles.row}>
-            {row.map((k) => (
-              <Pressable
-                key={k}
-                onPress={() => onChange(typed(gourdes, k))}
-                accessibilityRole="button"
-                accessibilityLabel={k === 'del' ? 'Effacer' : k}
-                style={({ pressed }) => [styles.key, { backgroundColor: pressed ? c.wall : c.surface, transform: [{ scale: pressed ? 0.94 : 1 }] }]}
-              >
-                <Text style={k === 'del' ? [styles.ghost, { color: c.muted }] : [styles.digit, { color: c.text }]}>
-                  {k === 'del' ? 'Effacer' : k}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        ))}
-      </View>
+      <Keys onKey={(k) => onChange(typed(gourdes, k))} />
     </>
   )
 }

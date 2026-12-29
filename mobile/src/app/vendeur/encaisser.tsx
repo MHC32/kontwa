@@ -11,7 +11,7 @@ import { type Colors, font, useColors } from '../../lib/theme'
 import { Awning } from '../../ui/Awning'
 import { Icon, type IconName } from '../../ui/Icon'
 
-// The four ways to pay, in the prototype's order. MonCash is not on the phone yet.
+// The four ways to pay, in the prototype's order.
 const WAYS: Array<{ kind: string; name: string; hint: string; icon: IconName }> = [
   { kind: 'cash', name: 'Espèces', hint: 'Monnaie calculée', icon: 'cash' },
   { kind: 'mobile', name: 'MonCash', hint: 'Le client confirme', icon: 'phone' },
@@ -33,7 +33,7 @@ const note = (cents: number) => (cents % 100 ? formatAmount(cents) : formatWhole
 export default function Checkout() {
   const c = useColors()
   const { shift } = useSession()
-  const { lines, done, buyer, setBuyer } = useBasket()
+  const { lines, done, buyer, setBuyer, parts } = useBasket()
   const { left, used, method, spendable, send, pending } = usePay()
   const [way, setWay] = useState('cash')
   const [given, setGiven] = useState<number | null>(null)
@@ -43,7 +43,9 @@ export default function Checkout() {
   const notes = quickCash(due)
   const tendered = given !== null && notes.includes(given) ? given : (notes[0] ?? due)
   const count = lines.reduce((sum, l) => sum + l.quantity, 0)
-  const ready = (kind: string) => kind !== 'mobile' && !!method(kind)
+  const ready = (kind: string) => !!method(kind)
+  // A MonCash request still waiting for the customer: its screen, not a second request.
+  const asking = parts.find((p) => p.kind === 'mobile' && p.status === 'pending')
 
   useEffect(() => {
     if (lines.length === 0 && !done) router.back()
@@ -52,7 +54,9 @@ export default function Checkout() {
 
   const refused = (error: Error) => Alert.alert('Vente non enregistrée', error.message)
   const validate = () => {
-    if (left === 0) return send([], refused) // the points pay it all
+    if (asking?.kind === 'mobile') return router.push(`/vendeur/moncash?demande=${asking.intentId}`)
+    if (left === 0) return send([], refused) // the points, or MonCash, pay it all
+    if (way === 'mobile') return router.push('/vendeur/moncash')
     if (way === 'store_card') return router.push('/vendeur/carte')
     if (way === 'cash') return cash && send([{ methodId: cash.id, tenderedCents: tendered }], refused)
     if (!buyer) return router.push('/vendeur/carte?pour=points')
@@ -63,7 +67,11 @@ export default function Checkout() {
     setWay('cash')
   }
   const hint = (kind: string, usual: string) => (kind === 'points' && buyer ? `${formatWhole(buyer.points * POINT_CENTS)} disponibles` : usual)
-  const cta = left === 0 || way === 'cash' ? 'Valider la vente' : way === 'store_card' ? 'Attendre la carte' : 'Payer avec les points'
+  const cta = asking
+    ? 'Voir la demande MonCash'
+    : left === 0 || way === 'cash'
+      ? 'Valider la vente'
+      : ({ store_card: 'Attendre la carte', mobile: 'Envoyer la demande MonCash' }[way] ?? 'Payer avec les points')
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.bg }]}>
@@ -165,7 +173,7 @@ function Way({ way, on, ready, onPress, c }: WayProps) {
       disabled={!ready}
       accessibilityRole="button"
       accessibilityState={{ selected: on, disabled: !ready }}
-      accessibilityLabel={`${way.name}${ready ? '' : ', bientôt sur l’app'}`}
+      accessibilityLabel={`${way.name}${ready ? '' : ', pas proposé dans ce magasin'}`}
       style={[
         styles.way,
         { backgroundColor: on ? mix(c.wall, c.surface, 0.45) : c.surface, borderColor: on ? c.strong : 'transparent', opacity: ready ? 1 : 0.55 },
@@ -174,7 +182,7 @@ function Way({ way, on, ready, onPress, c }: WayProps) {
       <Icon name={way.icon} color={c.text} />
       <View>
         <Text style={[styles.wayName, { color: c.text }]}>{way.name}</Text>
-        <Text style={[styles.wayHint, { color: c.muted }]}>{ready ? way.hint : 'Bientôt sur l’app'}</Text>
+        <Text style={[styles.wayHint, { color: c.muted }]}>{ready ? way.hint : 'Pas proposé ici'}</Text>
       </View>
     </Pressable>
   )

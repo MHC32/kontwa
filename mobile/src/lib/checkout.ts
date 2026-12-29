@@ -21,6 +21,7 @@ export type Payment =
   | { methodId: number; tenderedCents: number }
   | { methodId: number; amountCents: number; cardToken: string; pin?: string }
   | { methodId: number; points: number }
+  | { methodId: number; intentId: number } // MonCash: a request the customer has accepted
 
 export type SaleBody = {
   clientId: string

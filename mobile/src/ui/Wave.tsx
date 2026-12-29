@@ -2,12 +2,16 @@ import { useEffect, useRef } from 'react'
 import { AccessibilityInfo, Animated, Easing, Image, StyleSheet, View } from 'react-native'
 import { CARDS } from '../lib/cards'
 import { useColors } from '../lib/theme'
+import { Icon } from './Icon'
 import { Sun } from './Sun'
 
 const RIPPLES = [0, 850, 1700]
 
-/** The sun becomes a wave: the till waits for a card. Three rings leaving one after the other, and a card floating above. */
-export function Wave() {
+/**
+ * The sun becomes a wave: the till waits for a card. Three rings leaving one after the other, and a card floating above.
+ * `phone`: the till waits for the customer's phone (MonCash), a phone in the middle and no card.
+ */
+export function Wave({ phone = false }: { phone?: boolean }) {
   const c = useColors()
   const rings = useRef(RIPPLES.map(() => new Animated.Value(0))).current
   const float = useRef(new Animated.Value(0)).current
@@ -49,14 +53,19 @@ export function Wave() {
           ]}
         />
       ))}
-      <View style={[styles.core, { backgroundColor: c.mango, boxShadow: `0 0 0 14px ${c.mango}4d` }]}>
-        <Sun size={70} color={c.onMango} spin />
+      <View style={[styles.core, { backgroundColor: phone ? c.wall : c.mango, boxShadow: `0 0 0 14px ${c.mango}4d` }]}>
+        {phone ? <Icon name="phone" color={c.onWall} size={58} /> : <Sun size={70} color={c.onMango} spin />}
       </View>
-      <Animated.View
-        style={[styles.float, { transform: [{ translateY: float.interpolate({ inputRange: [0, 1], outputRange: [0, 10] }) }, { rotate: '-13deg' }] }]}
-      >
-        <Image source={CARDS.soley.art} style={[styles.card, { backgroundColor: CARDS.soley.background }]} />
-      </Animated.View>
+      {!phone && (
+        <Animated.View
+          style={[
+            styles.float,
+            { transform: [{ translateY: float.interpolate({ inputRange: [0, 1], outputRange: [0, 10] }) }, { rotate: '-13deg' }] },
+          ]}
+        >
+          <Image source={CARDS.soley.art} style={[styles.card, { backgroundColor: CARDS.soley.background }]} />
+        </Animated.View>
+      )}
     </View>
   )
 }
