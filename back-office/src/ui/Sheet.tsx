@@ -12,7 +12,8 @@ export function Sheet({ title, top, wall, onClose, children }: SheetProps) {
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      onClose={onClose}
+      // A sheet opened over another one: React passes its `close` on to the sheet below, which must stay open.
+      onClose={(event) => event.target === event.currentTarget && onClose()}
       className={`mr-0 ml-auto h-dvh max-h-none w-[min(520px,100%)] max-w-none animate-side text-text backdrop:bg-[#1a1c33a6] ${wall ? 'bg-wall' : 'bg-surface'}`}
     >
       <div className="flex min-h-full flex-col">

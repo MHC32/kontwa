@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { saveSession, saveStore } from './device'
@@ -97,6 +97,7 @@ function setup(answer: (path: string, body: Record<string, unknown>, auth: strin
 }
 
 beforeEach(() => {
+  vi.unstubAllGlobals()
   localStorage.clear()
   sessionStorage.clear()
   saveStore({ id: 4, name: 'Boutik', logoId: null, device: 'appareil' })
@@ -537,4 +538,91 @@ it('sends the customer’s card only with their points, never with cash', async 
   await waitFor(() => expect(sales()).toHaveLength(1))
   expect(sales()[0]?.body).not.toHaveProperty('customerToken')
   expect(sales()[0]?.body).not.toHaveProperty('approverPin')
+})
+
+/** The tablet's camera, held over the customer's screen « Payer ». */
+const cameraSees = (code: string) => {
+  vi.stubGlobal(
+    'BarcodeDetector',
+    class {
+      detect = async () => [{ rawValue: code }]
+    },
+  )
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [] }) } })
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+}
+const PAY_CODE = 'KW1.3.1.abcdefghijklmnopqrstuv'
+
+it('spends the points of a customer whose phone the camera reads, without a manager', async () => {
+  cameraSees(PAY_CODE)
+  const { sent, sales, user } = setup((path, body) =>
+    path === '/phone-taps'
+      ? reply({ customerId: 7, holderName: 'Nadia Essai', customerPoints: 800, id: null, token: 'jeton-du-tel' })
+      : atCounter(path, body),
+  )
+  await chooseNadia(user)
+  await user.click(screen.getByRole('button', { name: 'Encaisser' }))
+  await user.click(await screen.findByRole('button', { name: /^Points/ }))
+  await user.click(screen.getByRole('button', { name: 'Scanner son téléphone' }))
+  await user.click(await screen.findByRole('button', { name: 'Utiliser ces points' }))
+  await waitFor(() => expect(sales()).toHaveLength(1))
+  expect(sent.find((s) => s.path === '/phone-taps')?.body).toEqual({ code: PAY_CODE })
+  expect(sales()[0]?.body).toMatchObject({ customerId: 7, customerToken: 'jeton-du-tel', payments: [{ methodId: 6, points: 750 }] })
+  expect(sales()[0]?.body).not.toHaveProperty('approverPin')
+})
+
+it('says why a phone’s code is refused, and lets the seller try again', async () => {
+  cameraSees(PAY_CODE)
+  const { sales, user } = setup((path, body) => (path === '/phone-taps' ? refusal(409, 'phone_code_used') : atCounter(path, body)))
+  await chooseNadia(user)
+  await user.click(screen.getByRole('button', { name: 'Encaisser' }))
+  await user.click(await screen.findByRole('button', { name: /^Points/ }))
+  await user.click(screen.getByRole('button', { name: 'Scanner son téléphone' }))
+  expect(await screen.findByText('refus phone_code_used')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Scanner son téléphone' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Utiliser ces points' })).not.toBeInTheDocument()
+  expect(sales()).toHaveLength(0)
+})
+
+it('refuses the phone of another customer', async () => {
+  cameraSees(PAY_CODE)
+  const { user } = setup((path, body) =>
+    path === '/phone-taps' ? reply({ customerId: 8, holderName: 'Paul', customerPoints: 50, id: null, token: 'autre' }) : atCounter(path, body),
+  )
+  await chooseNadia(user)
+  await user.click(screen.getByRole('button', { name: 'Encaisser' }))
+  await user.click(await screen.findByRole('button', { name: /^Points/ }))
+  await user.click(screen.getByRole('button', { name: 'Scanner son téléphone' }))
+  expect(await screen.findByText('Ce téléphone n’est pas celui de Nadia Essai.')).toBeInTheDocument()
+})
+
+it('closes only the camera when Back closes it, and keeps the payment open', async () => {
+  cameraSees('2000000000015') // an article, not a phone: the camera stays open
+  const { user } = setup(atCounter)
+  await chooseNadia(user)
+  await user.click(screen.getByRole('button', { name: 'Encaisser' }))
+  await user.click(await screen.findByRole('button', { name: /^Points/ }))
+  await user.click(screen.getByRole('button', { name: 'Scanner son téléphone' }))
+  expect(await screen.findByText(/Ce n’est pas un code Kontwa/)).toBeInTheDocument()
+  fireEvent(screen.getByRole('dialog', { name: 'Scanner son téléphone' }), new Event('close'))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Scanner son téléphone' })).not.toBeInTheDocument())
+  expect(screen.getByRole('dialog', { name: 'Points' })).toBeInTheDocument()
+})
+
+it('asks again for the phone when the API no longer finds its code', async () => {
+  cameraSees(PAY_CODE)
+  const { user } = setup((path, body) =>
+    path === '/phone-taps'
+      ? reply({ customerId: 7, holderName: 'Nadia Essai', customerPoints: 800, id: null, token: 'jeton-du-tel' })
+      : path === '/tickets'
+        ? refusal(404, 'buyer_not_present')
+        : atCounter(path, body),
+  )
+  await chooseNadia(user)
+  await user.click(screen.getByRole('button', { name: 'Encaisser' }))
+  await user.click(await screen.findByRole('button', { name: /^Points/ }))
+  await user.click(screen.getByRole('button', { name: 'Scanner son téléphone' }))
+  await user.click(await screen.findByRole('button', { name: 'Utiliser ces points' }))
+  expect(await screen.findByText('refus buyer_not_present')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Scanner son téléphone' })).toBeInTheDocument()
 })

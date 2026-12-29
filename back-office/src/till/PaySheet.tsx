@@ -105,6 +105,8 @@ export function PaySheet({ basket, saleId, mobile, seller, storeId, onClose, onS
       onSuccess: onSold,
       onError: (error) => {
         onError?.(error)
+        // A phone's code lives five minutes, for one sale: read it again.
+        if (error instanceof ApiError && error.code === 'buyer_not_present') setProof(null)
         if (!isCut(error)) return
         const reason = needsNetwork(body)
         if (reason) return setCut(reason)
@@ -197,7 +199,10 @@ export function PaySheet({ basket, saleId, mobile, seller, storeId, onClose, onS
               (present ? (
                 <Points method={method} has={points} {...way} />
               ) : (
-                <Present buyer={basket.buyer} why="Pour payer avec ses points" onProof={setProof} />
+                <>
+                  <Present buyer={basket.buyer} why="Pour payer avec ses points" onProof={setProof} />
+                  {way.error && <Alert>{way.error.message}</Alert>}
+                </>
               ))}
             {(method.kind === 'card' || method.kind === 'other') && <Other method={method} {...way} />}
             <Button

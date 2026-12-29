@@ -10,11 +10,21 @@ declare global {
   }
 }
 export const canScan = () => window.BarcodeDetector !== undefined && navigator.mediaDevices !== undefined
-const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128']
+const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'qr_code'] // qr_code: the customer's phone
 const PAUSE_MS = 1500 // the same item held in front of the camera is not sold ten times
 
 /** The phone's camera reads codes one after the other until it is closed. */
-export function Scanner({ status, onCode, onClose }: { status: string; onCode: (code: string) => void; onClose: () => void }) {
+export function Scanner({
+  title = 'Scanner un article',
+  status,
+  onCode,
+  onClose,
+}: {
+  title?: string
+  status: string
+  onCode: (code: string) => void
+  onClose: () => void
+}) {
   const video = useRef<HTMLVideoElement>(null)
   const [error, setError] = useState('')
   const latest = useRef(onCode)
@@ -54,7 +64,7 @@ export function Scanner({ status, onCode, onClose }: { status: string; onCode: (
     }
   }, [])
   return (
-    <Sheet title="Scanner un article" onClose={onClose}>
+    <Sheet title={title} onClose={onClose}>
       <div className="flex flex-col gap-4 px-5 py-5">
         {error ? (
           <Alert>{error}</Alert>

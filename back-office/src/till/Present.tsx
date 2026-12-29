@@ -8,6 +8,7 @@ import { api } from '../lib/api'
 import { Button } from '../ui/Button'
 import { Alert, Loading } from '../ui/messages'
 import { Sheet } from '../ui/Sheet'
+import { canScan, Scanner } from './Scanner'
 import { type Buyer, useApprove } from './till'
 
 /** What tells the API the customer is at the counter: their card, read now, or the PIN of someone who may change points. */
@@ -20,12 +21,20 @@ export function useKnownProof(buyer: Buyer | null): Proof | null {
   return buyer?.token ? { customerToken: buyer.token } : null
 }
 
-/** Their card, or a responsible person's PIN. The API checks again: this only shows a mistake before the customer leaves. */
+/** Their card, the code « Payer » of their phone, or a responsible person's PIN. The API checks again: this only shows a mistake before the customer leaves. */
 export function Present({ buyer, why, onProof }: { buyer: Buyer; why: string; onProof: (proof: Proof) => void }) {
   const vouch = useRight('customers')
   const approve = useApprove()
+  const [scan, setScan] = useState(false)
+  const [heard, setHeard] = useState('')
   const read = useMutation({
     mutationFn: async (token: string) => {
+      if (token.startsWith('KW1.')) {
+        // The phone's code is good once: what comes back proves the customer is here, for one sale.
+        const tap = await api<{ customerId: number; token: string }>('/phone-taps', { method: 'POST', body: { code: token } })
+        if (tap.customerId !== buyer.id) throw new Error(`Ce téléphone n’est pas celui de ${buyer.fullName}.`)
+        return tap.token
+      }
       const card = await lookupCard(token)
       if (card.customerId !== buyer.id) throw new Error(`Cette carte n’est pas celle de ${buyer.fullName}.`)
       if (card.status === 'blocked') throw new Error('Cette carte est bloquée.')
@@ -37,9 +46,32 @@ export function Present({ buyer, why, onProof }: { buyer: Buyer; why: string; on
   return (
     <div className="grid gap-5">
       <p>
-        {why}, {buyer.fullName} passe sa carte.
+        {why}, {buyer.fullName} passe sa carte{canScan() && ' ou montre son téléphone'}.
       </p>
       <ReadCard disabled={read.isPending} onToken={read.mutate} />
+      {canScan() && (
+        <Button
+          pending={read.isPending}
+          onClick={() => {
+            setHeard('')
+            setScan(true)
+          }}
+        >
+          Scanner son téléphone
+        </Button>
+      )}
+      {scan && (
+        <Scanner
+          title="Scanner son téléphone"
+          status={heard || 'Visez le code de l’écran « Payer » de son téléphone.'}
+          onCode={(code) => {
+            if (!code.startsWith('KW1.')) return setHeard('Ce n’est pas un code Kontwa. Le client ouvre « Payer ».')
+            setScan(false)
+            read.mutate(code)
+          }}
+          onClose={() => setScan(false)}
+        />
+      )}
       {read.error && <Alert>{read.error.message}</Alert>}
       {vouch.asksPin && (
         <form
