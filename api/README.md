@@ -51,18 +51,20 @@ The table of the "Équipe et rôles" screen, applied by the API (`src/admin/righ
 
 Every sensitive action takes a reason (8 characters at least) and writes a line in `team_audit`, in the same
 transaction, a table that refuses any change or deletion. Grave actions are requests: one founder asks, the other
-approves or refuses, and nobody decides on their own request (also a CHECK in the database).
+approves or refuses, and nobody decides on their own request (also a CHECK in the database). Without the second
+founder nothing happens: a request nobody decided on expires after 7 days, and the journal says so.
 
 ### Subscriptions
 
 One price per shop: 1 000 HTG a month or 250 HTG a week (`src/subscription.ts`). The 7-day trial starts with the first
 sale (a trigger on `tickets`). Payments are typed in by the team (MonCash, NatCash, transfer, cash, with a reference);
-12 months paid give 13. Paid on time or within the 7 days of grace, the new period follows the old due date; later,
-it starts on the day of the payment.
+12 months paid give 13, and there is no other discount. Paid on time or within the 7 days of grace, the new period
+follows the old due date (for a shop that never paid, the last day of its trial); once suspended, it starts on the
+day of the payment.
 
 After the grace, `requireWritable` turns the back-office read-only (`402 subscription_read_only`), in one place, right
 after `requireAuth`. A till, a PIN typed on an installed device, is never stopped: sales, payments, drawers and kitchen
-go on. The owner may still block a device and deactivate an employee.
+go on. The owner may still install or block a till and deactivate an employee.
 
 ### Support view
 
