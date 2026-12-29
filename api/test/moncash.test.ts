@@ -7,8 +7,8 @@ import { createApp } from '../src/app.js'
 import { config } from '../src/config.js'
 import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
-import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_PASSWORD, seed } from '../src/db/seed.js'
-import { CONSOLE, resetTeam, teamMember } from './helpers.js'
+import { DEMO_EMAIL, DEMO_OWNER_EMAIL, DEMO_OWNER_PIN, DEMO_PASSWORD, seed } from '../src/db/seed.js'
+import { CONSOLE, installTill, resetTeam, teamMember } from './helpers.js'
 
 // A stand-in for MonCash, giving the answers of its documentation (https://documenter.getpostman.com/view/1199944/UVeJKju3).
 // It proves that Kontwa follows the documentation, not that MonCash does. Each merchant account has its own keys and token,
@@ -20,7 +20,8 @@ type Order = { account: string; amount: number; paid: boolean; by: string }
 const orders = new Map<string, Order>()
 let asked = 0
 let tokens = 0
-let trouble: 'none' | 'refuses' | 'forgets-to-answer' | 'down' | 'wrong-amount' = 'none'
+let lives = 0 // calls on the live address
+let trouble: 'none' | 'refuses' | 'forgets-to-answer' | 'down' | 'wrong-amount' | 'keys-revoked' | 'not-found' = 'none'
 
 const moncash: Server = createServer((req, res) => {
   let text = ''
@@ -30,8 +31,14 @@ const moncash: Server = createServer((req, res) => {
   req.on('end', () => {
     const reply = (status: number, body: object) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
     if (trouble === 'down') return reply(500, { error: 'INTERNAL_SERVER_ERROR', message: 'down', status: 500 })
+    if (trouble === 'not-found') return reply(404, { error: 'NOT_FOUND', status: 404 })
+    if (req.url?.startsWith('/live/')) {
+      lives++
+      req.url = req.url.slice('/live'.length)
+    }
     if (req.url === '/oauth/token') {
       tokens++
+      if (trouble === 'keys-revoked') return reply(401, { error: 'unauthorized' })
       const basic = Buffer.from(req.headers.authorization?.replace('Basic ', '') ?? '', 'base64').toString()
       const token = ACCOUNTS[basic]
       return token ? reply(200, { access_token: token, token_type: 'bearer', expires_in: 59 }) : reply(401, { error: 'unauthorized' })
@@ -96,6 +103,7 @@ beforeEach(async () => {
   orders.clear()
   asked = 0
   trouble = 'none'
+  lives = 0
   config.mobileSimulator = true
   vi.spyOn(console, 'error').mockImplementation(() => {})
   token = await login(DEMO_EMAIL)
@@ -328,5 +336,74 @@ describe('the support view of the Kontwa team', () => {
       expect(res.status, path).toBe(200)
       for (const piece of [KEYS.clientId, KEYS.clientSecret, 'xyz', 'secretEnd']) expect(res.text, path).not.toContain(piece)
     }
+  })
+})
+
+describe('what could stop the owner, or fool them', () => {
+  it('cuts or changes the keys even when MonCash answers strangely about an open request', async () => {
+    await ask()
+    customerConfirms()
+    trouble = 'wrong-amount'
+    expect((await connect(KEYS)).status).toBe(200)
+    expect((await request(app).delete('/settings/moncash').set(owner())).status).toBe(204)
+  })
+
+  it('takes new keys when the old ones can no longer be read (ENCRYPTION_KEY lost)', async () => {
+    const key = config.encryptionKey
+    config.encryptionKey = Buffer.alloc(32, 7)
+    try {
+      expect((await ask()).body.error.code).toBe('moncash_keys_unreadable')
+      expect((await connect(KEYS)).status).toBe(200)
+      expect((await ask()).body.status).toBe('pending')
+    } finally {
+      config.encryptionKey = key
+    }
+  })
+
+  it('gives the button another name when the owner already has a method called MonCash', async () => {
+    await request(app)
+      .post('/auth/signup')
+      .send({ storeName: 'Lakay', fullName: 'Rose Lakay', email: 'rose@lakay.test', password: 'mot-de-passe-lakay' })
+    const lakay = { Authorization: `Bearer ${await login('rose@lakay.test', 'mot-de-passe-lakay')}` }
+    const { rows } = await pool.query<{ id: number }>(`SELECT store_id AS id FROM employees WHERE email = 'rose@lakay.test'`)
+    // A shop of before: no mobile money, and a method of its own named MonCash, already on its tickets.
+    await pool.query(`UPDATE payment_methods SET kind = 'other', name = 'MONCASH' WHERE store_id = $1 AND kind = 'mobile'`, [rows[0]!.id])
+    expect((await connect(OTHER_KEYS, lakay)).status).toBe(200)
+    const mobile = (await methods(lakay)).filter((m) => m.kind === 'mobile')
+    expect(mobile).toMatchObject([{ name: 'MonCash direct', asksPhone: true }])
+  })
+
+  it('is not changed with an owner PIN typed on a till', async () => {
+    const till = await installTill(1)
+    const pin = (await request(app).post('/auth/pin').send({ device: till, pin: DEMO_OWNER_PIN })).body.token
+    const atTill = { Authorization: `Bearer ${pin}` }
+    expect((await accountOf(atTill)).body.error.code).toBe('office_only')
+    expect((await connect(OTHER_KEYS, atTill)).status).toBe(403)
+    expect((await request(app).delete('/settings/moncash').set(atTill)).status).toBe(403)
+    expect((await accountOf()).body.secretEnd).toBe('xyz')
+  })
+
+  it('real payments go to the live address; a wrong address is not called refused keys', async () => {
+    const live = await connect({ ...KEYS, mode: 'live' })
+    expect(live.body).toMatchObject({ connected: true, mode: 'live' })
+    expect(lives).toBe(1)
+    await ask()
+    expect(lives).toBe(3) // its own token, then the request
+    trouble = 'not-found'
+    expect((await connect(KEYS)).body.error.code).toBe('moncash_unreachable')
+  })
+
+  it('declines a request whose keys MonCash refuses, but never a repeated one that may have gone through', async () => {
+    const clientId = randomUUID()
+    const first = (await ask({ clientId })).body
+    expect(first.status).toBe('pending')
+    await connect(KEYS) // same keys, saved again: a new client, without a token
+    trouble = 'keys-revoked'
+    const again = await ask({ clientId })
+    expect(again.body.error.code).toBe('moncash_keys_refused')
+    expect((await pool.query('SELECT status FROM payment_intents WHERE id = $1', [first.id])).rows).toEqual([{ status: 'pending' }])
+    const fresh = await ask()
+    expect(fresh.body.error.code).toBe('moncash_keys_refused')
+    expect((await pool.query('SELECT status FROM payment_intents WHERE id <> $1', [first.id])).rows).toEqual([{ status: 'declined' }])
   })
 })

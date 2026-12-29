@@ -112,7 +112,9 @@ export async function settleOpen(businessId: number, only: { storeId: number; me
      ORDER BY i.id DESC LIMIT 10`,
     [businessId, only?.storeId ?? null, only?.methodId ?? null],
   )
-  await Promise.all(rows.map((intent) => refresh(businessId, intent.id)))
+  // Best effort: one request MonCash answers strangely must not stop the owner from changing or cutting the keys.
+  const results = await Promise.allSettled(rows.map((intent) => refresh(businessId, intent.id)))
+  for (const result of results) if (result.status === 'rejected') console.error(`MonCash: a last check failed (${String(result.reason?.message)})`)
 }
 
 /** Simulated provider: answers a few seconds later, like a customer confirming on their phone. */
@@ -165,7 +167,8 @@ intentsRouter.post('/payment-intents', async (req, res) => {
       if (!taken) await decide(intent.providerRef, 'declined', amountCents)
     } catch (error) {
       if (!(error instanceof MonCashRefused)) throw error
-      await decide(intent.providerRef, 'declined', amountCents) // no token, so the request never left
+      // No token, so this try never left. A repeated one may have reached MonCash before: it stays open, still checked.
+      if (fresh) await decide(intent.providerRef, 'declined', amountCents)
       throw new HttpError(409, 'moncash_keys_refused', 'MonCash refuse les clés de ce commerce : le propriétaire doit les vérifier dans Réglages')
     }
   } else if (fresh) simulate(intent)

@@ -1,5 +1,6 @@
 import { config } from '../config.js'
 import { pool } from '../db/pool.js'
+import { HttpError } from '../http.js'
 import { seal, unseal } from '../secrets.js'
 import { createMonCash, type MonCash, type MonCashMode } from './moncash.js'
 
@@ -9,6 +10,19 @@ import { createMonCash, type MonCash, type MonCashMode } from './moncash.js'
 /** Sealed to its business: copied to another business's row, the secret no longer opens. */
 const context = (businessId: number) => `moncash:${businessId}`
 export const sealSecret = (businessId: number, secret: string) => seal(secret, context(businessId))
+
+/** Unreadable when ENCRYPTION_KEY changed or was lost: the owner saves the keys again, which needs no old secret. */
+function openSecret(businessId: number, sealed: Buffer): string {
+  try {
+    return unseal(sealed, context(businessId))
+  } catch {
+    throw new HttpError(
+      409,
+      'moncash_keys_unreadable',
+      'Les clés MonCash de ce commerce ne se lisent plus : le propriétaire doit les enregistrer à nouveau',
+    )
+  }
+}
 
 type Connected = { clientId: string; client: MonCash }
 const clients = new Map<number, Connected & { sealed: Buffer }>()
@@ -32,7 +46,7 @@ export async function moncashOf(businessId: number): Promise<Connected | null> {
   const client = createMonCash({
     baseUrl: config.moncash.urls[account.mode],
     clientId: account.clientId,
-    clientSecret: unseal(account.sealed, context(businessId)),
+    clientSecret: openSecret(businessId, account.sealed),
     timeoutMs: config.moncash.timeoutMs,
   })
   const fresh = { clientId: account.clientId, client, sealed: account.sealed }

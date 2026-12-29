@@ -10,7 +10,7 @@ export type MonCashMode = 'sandbox' | 'live'
 export const MONCASH_URLS: Record<MonCashMode, string> = {
   sandbox: 'https://sandbox.moncashbutton.digicelgroup.com/MerChantApi',
   // NOT checked: by analogy with the other MonCash API, whose live address only drops "sandbox.". A wrong one fails at the
-  // owner's "Vérifier et enregistrer", and nothing is saved.
+  // owner's "Vérifier et enregistrer" ("MonCash ne répond pas"), and nothing is saved.
   live: 'https://moncashbutton.digicelgroup.com/MerChantApi',
 }
 
@@ -54,7 +54,8 @@ export function createMonCash(config: MonCashConfig) {
       },
       body: 'scope=read,write&grant_type=client_credentials',
     })
-    if (status >= 400 && status < 500) throw new MonCashRefused(`MonCash refused the keys (${status})`)
+    // Only what says "these keys": a 404 (wrong address) or a 429 (too many calls) says nothing about them.
+    if ([400, 401, 403].includes(status)) throw new MonCashRefused(`MonCash refused the keys (${status})`)
     const answer = tokenAnswer.safeParse(body)
     if (status !== 200 || !answer.success) throw new MonCashUnreachable(`MonCash gave no token (${status})`)
     // A token lives 59 seconds: renewed a little early, so it cannot die on the way.
