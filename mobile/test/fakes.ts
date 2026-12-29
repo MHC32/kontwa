@@ -67,8 +67,35 @@ const mockPrinter = {
 export const printer = mockPrinter
 jest.mock('expo-escpos-printer', () => ({ ...jest.requireActual('expo-escpos-printer'), ...mockPrinter }))
 
-/** The camera, with the permission given. */
-jest.mock('expo-camera', () => ({ CameraView: () => null, useCameraPermissions: () => [{ granted: true, canAskAgain: true }, async () => {}] }))
+/**
+ * The camera, with the permission given and ready at once. `scan` holds a code in front of it; a photo is a file that
+ * `fetch` reads like any address. `props`: what the screen last asked of it.
+ */
+const mockCamera = {
+  sizes: ['320x240', '1280x720', '1600x1200', '4000x3000'],
+  takePictureAsync: jest.fn(async (_options: { quality?: number }) => ({ uri: 'file:///photo.jpg', width: 1280, height: 720 })),
+  props: {} as Record<string, unknown>,
+  scan: (data: string) => (mockCamera.props.onBarcodeScanned as ((code: { data: string }) => void) | undefined)?.({ data }),
+}
+export const camera = mockCamera
+jest.mock('expo-camera', () => {
+  const { useEffect, useImperativeHandle } = jest.requireActual<typeof import('react')>('react')
+  return {
+    CameraView: ({ ref, ...props }: { ref?: unknown; onCameraReady?: () => void }) => {
+      mockCamera.props = props
+      useImperativeHandle(ref as never, () => ({
+        takePictureAsync: mockCamera.takePictureAsync,
+        getAvailablePictureSizesAsync: async () => mockCamera.sizes,
+      }))
+      const { onCameraReady } = props
+      useEffect(() => {
+        onCameraReady?.()
+      }, [onCameraReady])
+      return null
+    },
+    useCameraPermissions: () => [{ granted: true, canAskAgain: true }, async () => {}],
+  }
+})
 
 /** What the address of the screen says after its "?". */
 const mockParams: { current: Record<string, string> } = { current: {} }
@@ -102,7 +129,7 @@ export function fakeApi(answers: Record<string, Answer | ((call: Call) => Answer
     const call = {
       path,
       method: init.method ?? 'GET',
-      body: init.body ? JSON.parse(String(init.body)) : undefined,
+      body: init.body instanceof Blob ? init.body : init.body ? JSON.parse(String(init.body)) : undefined,
       token: headers.Authorization?.replace('Bearer ', '') ?? null,
     }
     calls.push(call)

@@ -34,7 +34,7 @@ export function onOffline(listen: () => void) {
 type Init = { method?: string; body?: unknown; token?: string | null; timeoutMs?: number }
 
 /**
- * Calls the API with JSON. A phone has no cookie: each call carries its token.
+ * Calls the API with JSON, or with a Blob (a photo) as it is. A phone has no cookie: each call carries its token.
  * Silence counts as no network: a till waiting forever on a shop's weak signal is worse than an error.
  */
 export async function api<T>(path: string, { method = 'GET', body, token, timeoutMs = 15_000 }: Init = {}): Promise<T> {
@@ -46,9 +46,9 @@ export async function api<T>(path: string, { method = 'GET', body, token, timeou
       headers: {
         Accept: 'application/json',
         ...(token && { Authorization: `Bearer ${token}` }),
-        ...(body !== undefined && { 'Content-Type': 'application/json' }),
+        ...(body !== undefined && { 'Content-Type': body instanceof Blob ? body.type || 'application/octet-stream' : 'application/json' }),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
     })
   } catch {
     heard(false)
