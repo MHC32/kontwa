@@ -1,99 +1,29 @@
 package app.kontwa.hardware
 
-import android.annotation.SuppressLint
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothManager
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.nfc.NfcAdapter
 import android.nfc.cardemulation.CardEmulation
-import androidx.core.content.ContextCompat
-import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
-import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import java.io.IOException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 
-private class BluetoothOffException : CodedException("BLUETOOTH_OFF", "Bluetooth is off", null)
-private class PrinterUnreachableException(cause: Throwable) : CodedException("PRINTER_UNREACHABLE", "The printer does not answer", cause)
-
-/** What a till and a customer's phone need and React Native has not: the receipt printer, the card reader and the phone as a card. */
+/** What a till and a customer's phone need and React Native has not: the card reader and the phone as a card. The receipt printer is expo-escpos-printer. */
 class KontwaHardwareModule : Module() {
   private val context: Context get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
-  private val printer = ReceiptPrinter()
-  private val oneAtATime = Mutex()
   private var reading = false
   private var cardCode: String? = null
   private val reader = TagReader { sendEvent("onTap", mapOf("kind" to it.kind, "value" to it.value)) }
 
-  @SuppressLint("MissingPermission")
-  private val printerLeft = object : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-      @Suppress("DEPRECATION")
-      val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
-      if (device == null || device.address != printer.connectedTo) return
-      printer.close()
-      sendEvent("onPrinter", mapOf("connected" to false))
-    }
-  }
-
-  private fun bluetooth(): BluetoothAdapter {
-    val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
-    if (adapter?.isEnabled != true) throw BluetoothOffException()
-    return adapter
-  }
-
-  @SuppressLint("MissingPermission")
-  private fun paired() = bluetooth().bondedDevices.map { mapOf("address" to it.address, "name" to (it.name ?: it.address)) }
-
-  private suspend fun <T> withPrinter(work: (BluetoothAdapter) -> T): T =
-    oneAtATime.withLock {
-      withContext(Dispatchers.IO) {
-        try {
-          work(bluetooth()).also { sendEvent("onPrinter", mapOf("connected" to true)) }
-        } catch (error: IOException) {
-          sendEvent("onPrinter", mapOf("connected" to false))
-          throw PrinterUnreachableException(error)
-        }
-      }
-    }
-
   override fun definition() = ModuleDefinition {
     Name("KontwaHardware")
-    Events("onTap", "onRead", "onPrinter")
+    Events("onTap", "onRead")
 
-    OnCreate {
-      ContextCompat.registerReceiver(
-        context,
-        printerLeft,
-        IntentFilter(BluetoothDevice.ACTION_ACL_DISCONNECTED),
-        ContextCompat.RECEIVER_EXPORTED, // sent by the system
-      )
-    }
     OnDestroy {
-      runCatching { context.unregisterReceiver(printerLeft) }
-      printer.close()
       CustomerCardService.code = null
       CustomerCardService.onRead = null
     }
-
-    // The printer is paired in Android's own settings: the list only holds what the person chose there.
-    Function("pairedDevices") { paired() }
-    Function("connectedPrinter") { printer.connectedTo }
-    AsyncFunction("connectPrinter") Coroutine { address: String -> withPrinter { printer.connect(it, address) } }
-    AsyncFunction("print") Coroutine { address: String, data: ByteArray -> withPrinter { printer.print(it, address, data) } }
-    AsyncFunction("forgetPrinter") Coroutine { -> oneAtATime.withLock { printer.close() } }
-    AsyncFunction("rasterImage") Coroutine { url: String, width: Int -> withContext(Dispatchers.IO) { Raster.fromUrl(url, width) } }
 
     Function("nfcState") {
       when (NfcAdapter.getDefaultAdapter(context)?.isEnabled) {

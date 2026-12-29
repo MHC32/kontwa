@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
-// biome-ignore lint/correctness/useReactNativePlatformComponents: only called behind Platform.OS
-import { AppState, PermissionsAndroid, Platform } from 'react-native'
+import { AppState } from 'react-native'
 import KontwaHardware, { type Tap } from '../../modules/kontwa-hardware'
 
 /** Null on a phone, or in a build, without our native module. */
@@ -30,12 +29,4 @@ export function useTaps(on: boolean, onTap: (tap: Tap) => void) {
     const listener = hardware.addListener('onTap', onTap)
     return () => listener.remove()
   }, [on, onTap])
-}
-
-/** Android 12 and later ask the person before an app speaks to a Bluetooth device. */
-export async function mayUseBluetooth(): Promise<boolean> {
-  if (Platform.OS !== 'android') return false
-  if (Number(Platform.Version) < 31) return true
-  const answer = await PermissionsAndroid.request('android.permission.BLUETOOTH_CONNECT')
-  return answer === 'granted'
 }

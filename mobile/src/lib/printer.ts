@@ -1,14 +1,23 @@
+import * as Printer from 'expo-escpos-printer'
+import { type PrinterErrorCode, printerErrorCode, type Raster } from 'expo-escpos-printer'
 import { useSyncExternalStore } from 'react'
 import { imageUrl } from './api'
-import { receiptBytes } from './escpos'
-import { hardware, mayUseBluetooth } from './hardware'
+import { drawerBytes, printJob, receiptBytes } from './escpos'
 import type { Paper } from './receipt'
-import { readPrinter, type SavedPrinter, savePrinter } from './saved'
+import {
+  PRINTER_DEFAULTS,
+  type PrinterSettings,
+  readPrinter,
+  readPrinterSettings,
+  type SavedPrinter,
+  savePrinter,
+  savePrinterSettings,
+} from './saved'
 
 // One printer for the whole app, and one Bluetooth line to it: its state lives here, not in a screen.
 
-type State = { printer: SavedPrinter | null; connected: boolean }
-let state: State = { printer: null, connected: false }
+type State = { printer: SavedPrinter | null; connected: boolean; settings: PrinterSettings }
+let state: State = { printer: null, connected: false, settings: PRINTER_DEFAULTS }
 const listeners = new Set<() => void>()
 const set = (change: Partial<State>) => {
   state = { ...state, ...change }
@@ -19,66 +28,97 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener)
 }
 export const usePrinter = () => useSyncExternalStore(subscribe, () => state)
-hardware?.addListener('onPrinter', ({ connected }) => set({ connected }))
+const isOurs = (address: string | null) => !!address && address === state.printer?.address
+Printer.addConnectionListener(({ address, connected }) => set({ connected: connected && isOurs(address) }))
 
-const SAID: Record<string, string> = {
+/** What the seller reads, for every code the printer module can give. */
+const SAID: Record<PrinterErrorCode, string> = {
+  UNSUPPORTED: 'Ce téléphone ne peut pas imprimer en Bluetooth.',
+  BLUETOOTH_UNAVAILABLE: 'Ce téléphone n’a pas de Bluetooth.',
   BLUETOOTH_OFF: 'Le Bluetooth est éteint. Allumez-le, puis réessayez.',
+  PERMISSION_DENIED: 'Kontwa n’a pas accès au Bluetooth. Autorisez « Appareils à proximité » dans les réglages du téléphone.',
+  INVALID_ADDRESS: 'Cette imprimante n’est plus reconnue. Choisissez-la de nouveau dans la liste.',
+  CONNECT_TIMEOUT: 'L’imprimante ne répond pas. Vérifiez qu’elle est allumée, proche, et libre d’un autre téléphone.',
   PRINTER_UNREACHABLE: 'L’imprimante ne répond pas. Vérifiez qu’elle est allumée et proche.',
+  WRITE_FAILED: 'Rien n’a été imprimé. Réessayez.',
+  PARTIAL_WRITE: 'L’impression s’est coupée en route. Regardez le papier avant de réimprimer.',
+  IMAGE_INVALID: 'Le logo n’a pas pu être lu.',
 }
-export const printerError = (error: unknown) => SAID[(error as { code?: string } | null)?.code ?? ''] ?? 'L’impression a échoué. Réessayez.'
+export const printerError = (error: unknown) => {
+  const code = printerErrorCode(error)
+  return code ? SAID[code] : 'L’impression a échoué. Réessayez.'
+}
+const failed = (error: unknown) => new Error(printerError(error))
 
-/** The printer chosen last time, connected before the first receipt needs it. Silent: no printer never stops a sale. */
+/** Android 12 and later ask the person before an app speaks to a Bluetooth device ("Appareils à proximité"). */
+const mayUseBluetooth = async () => Printer.isSupported() && (await Printer.requestPermissionsAsync()).granted
+
+/**
+ * The printer chosen last time and its settings, published together so that no receipt goes out with the defaults,
+ * then connected before the first receipt needs it. Silent: no printer never stops a sale.
+ */
 export async function wakePrinter(): Promise<void> {
-  const printer = await readPrinter()
-  set({ printer })
-  if (!printer || !hardware || !(await mayUseBluetooth())) return
-  await hardware.connectPrinter(printer.address).catch(() => {})
+  const [printer, settings] = await Promise.all([readPrinter(), readPrinterSettings()])
+  set({ printer, settings, connected: false })
+  if (!printer || !(await mayUseBluetooth().catch(() => false))) return
+  await Printer.connect(printer.address).catch(() => {})
+  set({ connected: isOurs(Printer.connectedAddress()) })
 }
 
-/** What Android knows already: a new printer is paired in the phone's Bluetooth settings, with its own code. */
+/** What Android knows already, printers first: a new printer is paired in the phone's Bluetooth settings, with its own code. */
 export async function pairedPrinters(): Promise<SavedPrinter[]> {
-  if (!hardware) return []
-  if (!(await mayUseBluetooth())) throw new Error('Autorisez Kontwa à utiliser le Bluetooth dans les réglages du téléphone.')
+  if (!Printer.isSupported()) return []
+  if (!(await mayUseBluetooth())) throw new Error(SAID.PERMISSION_DENIED)
   try {
-    return hardware.pairedDevices()
+    const devices = await Printer.pairedDevices()
+    return devices.sort((a, b) => Number(b.likelyPrinter) - Number(a.likelyPrinter)).map(({ address, name }) => ({ address, name }))
   } catch (error) {
-    throw new Error(printerError(error))
+    throw failed(error)
   }
 }
 
 export async function choosePrinter(printer: SavedPrinter | null): Promise<void> {
-  await hardware?.forgetPrinter()
+  await Printer.disconnect()
   set({ connected: false })
-  if (printer) {
-    await hardware?.connectPrinter(printer.address).catch((error) => {
-      throw new Error(printerError(error))
-    })
-  }
+  if (printer) await Printer.connect(printer.address).catch((error) => Promise.reject(failed(error)))
   await savePrinter(printer)
-  set({ printer })
+  // The line's own event came while the old printer was still the chosen one: ask it again.
+  set({ printer, connected: !!printer && Printer.connectedAddress() === printer.address })
+}
+
+/** Kept on the phone at once: the next receipt already follows it. */
+export async function changePrinterSettings(change: Partial<PrinterSettings>): Promise<void> {
+  const settings = { ...state.settings, ...change }
+  set({ settings })
+  await savePrinterSettings(settings)
 }
 
 const LOGO_DOTS = 160 // about 2 cm
-const logos = new Map<string, Uint8Array>()
+const logos = new Map<string, Raster>()
 /** The logo already in dots. Without it, the receipt is printed all the same. */
-async function logoBytes(id: string): Promise<Uint8Array | null> {
+async function logo(id: string): Promise<Raster | null> {
   const known = logos.get(id)
-  if (known || !hardware) return known ?? null
+  if (known) return known
   try {
-    const bytes = await hardware.rasterImage(imageUrl(id), LOGO_DOTS)
-    logos.set(id, bytes)
-    return bytes
+    const raster = await Printer.rasterImage(imageUrl(id), { width: LOGO_DOTS, maxHeight: LOGO_DOTS })
+    logos.set(id, raster)
+    return raster
   } catch {
     return null
   }
 }
 
-export async function printPaper(paper: Paper, logoId: string | null): Promise<void> {
-  if (!state.printer || !hardware) throw new Error('Aucune imprimante choisie.')
-  const logo = logoId ? await logoBytes(logoId) : null
+/**
+ * Prints `copies` of the paper on the roll width of the settings, in one job. `drawer` opens the cash drawer after it;
+ * with no copies, it is all that is sent.
+ */
+export async function printPaper(paper: Paper, logoId: string | null, { copies = 1, drawer = false } = {}): Promise<void> {
+  const printer = state.printer
+  if (!printer) throw new Error('Aucune imprimante choisie.')
+  const receipt = copies > 0 ? receiptBytes(paper, { width: state.settings.paper, logo: logoId ? await logo(logoId) : null }) : new Uint8Array()
   try {
-    await hardware.print(state.printer.address, receiptBytes(paper, logo))
+    await Printer.print(printer.address, printJob(receipt, copies, drawer ? drawerBytes(printer.address) : null))
   } catch (error) {
-    throw new Error(printerError(error))
+    throw failed(error)
   }
 }

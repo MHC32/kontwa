@@ -33,14 +33,39 @@ const mockHardware = {
   startReading: jest.fn(),
   stopReading: jest.fn(),
   beCard: jest.fn((_code: string | null) => {}),
-  pairedDevices: () => [{ address: '00:00:00:00:00:01', name: 'PT-210' }],
-  connectPrinter: jest.fn(async (_address: string) => {}),
-  forgetPrinter: jest.fn(async () => {}),
-  print: jest.fn(async (_address: string, _data: Uint8Array) => {}),
-  rasterImage: jest.fn(async () => new Uint8Array()),
 }
 export const hardware = mockHardware
 jest.mock('../modules/kontwa-hardware', () => ({ __esModule: true, default: mockHardware }))
+
+/** The Bluetooth printer: the real receipt builder, a fake line that keeps what it was sent. */
+const mockLine: { address: string | null; listeners: Set<(change: { address: string; connected: boolean }) => void> } = {
+  address: null,
+  listeners: new Set(),
+}
+const mockPrinter = {
+  isSupported: () => true,
+  requestPermissionsAsync: jest.fn(async () => ({ granted: true, canAskAgain: true, status: 'granted' })),
+  pairedDevices: jest.fn(async () => [
+    { address: '00:00:00:00:00:09', name: 'Casque', likelyPrinter: false },
+    { address: '00:00:00:00:00:01', name: 'PT-210', likelyPrinter: true },
+  ]),
+  connectedAddress: () => mockLine.address,
+  connect: jest.fn(async (address: string) => {
+    mockLine.address = address
+    for (const listener of mockLine.listeners) listener({ address, connected: true })
+  }),
+  disconnect: jest.fn(async () => {
+    mockLine.address = null
+  }),
+  print: jest.fn(async (_address: string, _data: Uint8Array) => {}),
+  rasterImage: jest.fn(async () => ({ width: 8, height: 1, data: Uint8Array.of(0xff) })),
+  addConnectionListener: (listener: (change: { address: string; connected: boolean }) => void) => {
+    mockLine.listeners.add(listener)
+    return { remove: () => void mockLine.listeners.delete(listener) }
+  },
+}
+export const printer = mockPrinter
+jest.mock('expo-escpos-printer', () => ({ ...jest.requireActual('expo-escpos-printer'), ...mockPrinter }))
 
 /** The camera, with the permission given. */
 jest.mock('expo-camera', () => ({ CameraView: () => null, useCameraPermissions: () => [{ granted: true, canAskAgain: true }, async () => {}] }))

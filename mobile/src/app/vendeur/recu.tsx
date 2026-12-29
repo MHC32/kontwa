@@ -16,29 +16,37 @@ import { Icon } from '../../ui/Icon'
 /** A bite every 16 px, as the prototype's mask: wide enough for any phone. */
 const SCALLOPS = Array.from({ length: 40 }, (_, i) => 8 + i * 16)
 
+type Job = { paper: Paper; copies: number; drawer: boolean }
+
 /** The sale is written: the change to give, the receipt, and the next customer. */
 export default function Receipt() {
   const c = useColors()
   const { till, shift } = useSession()
   const { done } = useBasket()
   const texts = useReceiptTexts()
-  const { printer } = usePrinter()
-  const print = useMutation({ mutationFn: ({ paper, logoId }: { paper: Paper; logoId: string | null }) => printPaper(paper, logoId) })
+  const { printer, settings } = usePrinter()
+  const print = useMutation({ mutationFn: ({ paper, copies, drawer }: Job) => printPaper(paper, till?.logoId ?? null, { copies, drawer }) })
   const paper =
     done && till && shift
       ? paperLines(done, till.name, till.address, shift.seller.fullName.trim().split(/\s+/)[0] ?? '', texts.data?.footer ?? '')
       : null
 
-  // By itself, once per sale, when the shop's own words have arrived (or will not).
+  // By itself, once per sale, when the shop's own words have arrived (or will not): the receipts the settings ask for,
+  // and the drawer after cash. Either can be off without the other.
   const printed = useRef<number | null>(null)
   const ready = !!printer && !!paper && !texts.isPending
   useEffect(() => {
     if (!ready || !done || !paper || printed.current === done.id) return
     printed.current = done.id
-    print.mutate({ paper, logoId: till?.logoId ?? null })
+    const copies = settings.auto ? settings.copies : 0
+    const drawer = settings.drawer && done.payments.some((p) => p.tenderedCents !== null) // only cash says what was handed over
+    if (copies > 0 || drawer) print.mutate({ paper, copies, drawer })
   })
   if (!done || !till || !paper) return null
-  const reprint = () => (printer ? print.mutate({ paper, logoId: till.logoId }) : router.push('/vendeur/imprimante'))
+  // One copy, and never the drawer: the money is already in it.
+  const reprint = () => (printer ? print.mutate({ paper, copies: 1, drawer: false }) : router.push('/vendeur/imprimante'))
+  // Nothing said while no receipt was asked for: a drawer that opens shows itself.
+  const receipt = print.variables && print.variables.copies > 0
   const whatsapp = () => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(asText(paper))}`)
 
   return (
@@ -52,7 +60,7 @@ export default function Receipt() {
             Vente enregistrée
           </Text>
           <Text style={[styles.change, { color: c.muted }]}>Rendu : {formatHtg(done.changeCents)}</Text>
-          {printer && (
+          {printer && (receipt || print.error) && (
             <View style={styles.printer} accessibilityRole="alert">
               {!print.error && <View style={[styles.dot, { backgroundColor: print.isSuccess ? '#3fb27f' : c.line }]} />}
               <Text style={[styles.printerText, { color: print.error ? c.danger : c.muted }]}>

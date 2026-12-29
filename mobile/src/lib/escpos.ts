@@ -1,112 +1,68 @@
+import { type Raster, Receipt } from 'expo-escpos-printer'
 import type { Paper } from './receipt'
 
 // The receipt in ESC/POS, the language of thermal printers. Bytes only: no Bluetooth and no screen here, so a test reads
-// exactly what the paper would.
+// exactly what the paper would. The commands themselves come from expo-escpos-printer's `Receipt`.
 
-/** 58 mm paper: 384 dots, 32 letters. */
-export const PAPER = { dots: 384, columns: 32 }
+/** The roll in the printer: 58 mm is 384 dots and 32 letters a line, 80 mm is 576 dots and 48 letters. */
+export type Width = '58mm' | '80mm'
 
-const ESC = 0x1b
-const GS = 0x1d
-const START = [
-  ...[ESC, 0x40], // forget whatever was set before
-  ...[0x1c, 0x2e], // FS . : out of the Chinese mode these printers start in, or two accents become one ideogram
-  ...[ESC, 0x74, 2], // letters of Western Europe (CP850)
-]
-const align = (center: boolean) => [ESC, 0x61, center ? 1 : 0]
-const bold = (on: boolean) => [ESC, 0x45, on ? 1 : 0]
-const double = (on: boolean) => [GS, 0x21, on ? 0x01 : 0] // twice as high, as wide: the columns still line up
-const feed = (lines: number) => [ESC, 0x64, lines]
+// ponytail: one code page for every printer. One that shows other symbols in place of accents numbers its tables
+// differently: give it `{ escT, table }` here, chosen by its address as the drawer is.
+const CODE_PAGE = 'cp858'
 
-// CP850. The small letters sit where they do in CP437, the table a printer keeps when it does not know this one.
-const LETTERS =
-  'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u00ad±‗¾¶§÷¸°¨·¹³²■\u00a0'
-const PLAIN: Record<string, string> = {
-  '’': "'",
-  '‘': "'",
-  '“': '"',
-  '”': '"',
-  '–': '-',
-  '—': '-',
-  '−': '-',
-  '…': '...',
-  œ: 'oe',
-  Œ: 'OE',
-  '€': 'EUR',
-}
-
-/** One byte a letter. What the table does not have is printed as "?", never as something else. */
-export function encode(text: string): number[] {
-  const plain = text
-    .normalize('NFC')
-    .replace(/[\s\u202f]/g, ' ')
-    .replace(/[’‘“”–—−…œŒ€]/g, (ch) => PLAIN[ch] ?? ch)
-  return [...plain].map((ch) => {
-    const code = ch.codePointAt(0)!
-    if (code >= 0x20 && code < 0x7f) return code
-    const at = LETTERS.indexOf(ch)
-    return at < 0 ? 0x3f : 0x80 + at
-  })
-}
-
-/** Cut between words when it can, so that no line is folded by the printer itself. */
-export function wrap(text: string, width = PAPER.columns): string[] {
-  const lines: string[] = []
-  let line = ''
-  for (let word of text.trim().split(/\s+/)) {
-    if (line && line.length + 1 + word.length > width) {
-      lines.push(line)
-      line = ''
-    }
-    while (word.length > width) {
-      lines.push(word.slice(0, width))
-      word = word.slice(width)
-    }
-    line = line ? `${line} ${word}` : word
-  }
-  return [...lines, line]
-}
-
-/** A name on the left, an amount on the right. A long name takes the lines it needs; the amount stays on the last one. */
-export function columns(left: string, right: string, width = PAPER.columns): string[] {
-  const lines = wrap(left, width - right.length - 1)
-  const last = lines.pop()!
-  return [...lines, last.padEnd(width - right.length) + right]
-}
+/** The thousands of an amount are a no-break space on screen: a plain one on paper, where some printers draw 0xFF as a block. */
+const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, ' ')
 
 /** The same receipt as on the screen, with the shop's logo above when there is one. */
-export function receiptBytes(paper: Paper, logo?: Uint8Array | null): Uint8Array {
-  const out: number[] = [...START]
-  const line = (text: string) => out.push(...encode(text), 0x0a)
-  const rows = (left: string, right: string) => {
-    for (const text of columns(left, right)) line(text)
-  }
-  const rule = () => line('-'.repeat(PAPER.columns))
+export function receiptBytes(paper: Paper, { width = '58mm', logo = null }: { width?: Width; logo?: Raster | null } = {}): Uint8Array {
+  const r = new Receipt({ paper: width, codePage: CODE_PAGE })
+  const pair = (left: string, right: string) => r.pair(plain(left), plain(right))
 
-  out.push(...align(true))
-  if (logo) out.push(...logo, 0x0a)
+  r.align('center')
+  if (logo) r.image(logo).line()
   paper.head.forEach((text, i) => {
-    out.push(...bold(i === 0))
-    for (const part of wrap(text)) line(part)
+    r.bold(i === 0).line(plain(text))
   })
-  out.push(...bold(false), ...align(false))
-  rule()
-  rows(...paper.when)
-  rows(paper.labels?.seller ?? 'Servi par', paper.seller)
-  rule()
-  for (const item of paper.items) rows(item.what, item.cents)
-  rule()
-  out.push(...bold(true), ...double(true))
-  rows(paper.labels?.total ?? 'Total', paper.total)
-  out.push(...double(false), ...bold(false))
-  for (const paid of paper.paid) rows(...paid)
-  if (paper.change) rows('Rendu', paper.change)
-  if (paper.footer) {
-    rule()
-    out.push(...align(true), ...bold(true))
-    for (const text of paper.footer.split('\n')) for (const part of wrap(text)) line(part)
-    out.push(...bold(false), ...align(false))
+  r.bold(false).align('left').rule()
+  pair(...paper.when)
+  pair(paper.labels?.seller ?? 'Servi par', paper.seller)
+  r.rule()
+  for (const item of paper.items) pair(item.what, item.cents)
+  r.rule()
+  // Twice as high, not as wide: the columns still line up.
+  r.bold().size(1, 2)
+  pair(paper.labels?.total ?? 'Total', paper.total)
+  r.size(1).bold(false)
+  for (const paid of paper.paid) pair(...paid)
+  if (paper.change) pair('Rendu', paper.change)
+  if (paper.footer) r.rule().align('center').bold().line(plain(paper.footer)).bold(false).align('left')
+  // Past the tear bar. A printer with a blade cuts there, one without ignores it.
+  return r.feed(4).cut().build()
+}
+
+/** Sunmi's built-in printer shows up as a paired device at this made-up address. */
+export const SUNMI_INNER_PRINTER = '00:11:22:33:44:55'
+
+/**
+ * Kicks the cash drawer plugged into the printer. Most printers take ESC p: pin 2, 50 ms on, 500 ms off.
+ * Sunmi's built-in printer only answers its own DLE DC4 command.
+ */
+export const drawerBytes = (address: string): Uint8Array =>
+  address === SUNMI_INNER_PRINTER ? Uint8Array.of(0x10, 0x14, 0x00, 0x00, 0x00) : Uint8Array.of(0x1b, 0x70, 0x00, 0x19, 0xfa)
+
+/**
+ * What one Bluetooth job sends: each copy, then the drawer. One job, never a loop of them: a job that fails before its first
+ * byte printed nothing and can be tried again, where a second job failing would leave the first copy on paper.
+ * The drawer comes last, as on tills, so no copy's reset (ESC @) lands in the middle of its pulse.
+ */
+export function printJob(receipt: Uint8Array, copies: number, drawer: Uint8Array | null = null): Uint8Array {
+  const parts = [...Array.from({ length: copies }, () => receipt), ...(drawer ? [drawer] : [])]
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
+  let at = 0
+  for (const part of parts) {
+    out.set(part, at)
+    at += part.length
   }
-  out.push(...feed(4)) // past the tear bar
-  return Uint8Array.from(out)
+  return out
 }

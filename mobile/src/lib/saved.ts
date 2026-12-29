@@ -53,6 +53,26 @@ const isPrinter = (value: unknown): value is SavedPrinter => {
 export const readPrinter = () => read(PRINTER, isPrinter)
 export const savePrinter = (printer: SavedPrinter | null) => write(PRINTER, printer)
 
+/** How this phone prints: the roll's width, a receipt by itself after each sale, how many, and the drawer after cash. */
+export type PrinterSettings = { paper: '58mm' | '80mm'; auto: boolean; copies: number; drawer: boolean }
+export const PRINTER_DEFAULTS: PrinterSettings = { paper: '58mm', auto: true, copies: 1, drawer: false }
+export const MAX_COPIES = 3
+const SETTINGS = 'kontwa.printer.settings'
+const isSettings = (value: unknown): value is PrinterSettings => {
+  const s = value as Partial<PrinterSettings> | null
+  return (
+    (s?.paper === '58mm' || s?.paper === '80mm') &&
+    typeof s.auto === 'boolean' &&
+    Number.isInteger(s.copies) &&
+    (s.copies as number) >= 1 &&
+    (s.copies as number) <= MAX_COPIES &&
+    typeof s.drawer === 'boolean'
+  )
+}
+/** Never set, or unreadable: the defaults, as on a new phone. */
+export const readPrinterSettings = async () => (await read(SETTINGS, isSettings)) ?? PRINTER_DEFAULTS
+export const savePrinterSettings = (settings: PrinterSettings) => write(SETTINGS, settings)
+
 /** What the shop's code gave this phone: who it is, and what it signs its payments with. `lag`: how far its clock is from the server's. */
 export type SavedPhone = { phoneId: number; token: string; secret: string; lag: number }
 const PHONE = 'kontwa.customer'
