@@ -105,3 +105,14 @@ export const useSaveRights = () => useSettingsChange('rights', (body: ChosenRigh
 export const useShiftRule = () => useQuery({ queryKey: ['shift-rule'], queryFn: () => api<{ required: boolean }>('/settings/shifts') })
 export const useSaveShiftRule = () =>
   useSettingsChange(['shift-rule', 'shifts'], (required: boolean) => api('/settings/shifts', { method: 'PUT', body: { required } }))
+
+export type MonCashKeys = { clientId: string; clientSecret: string; mode: 'sandbox' | 'live' }
+/** The secret never comes back: only its last 3 characters. */
+export type MonCashAccount =
+  { connected: false } | { connected: true; mode: MonCashKeys['mode']; secretEnd: string; verifiedAt: string; connectedBy: string }
+export const useMonCash = () => useQuery({ queryKey: ['moncash'], queryFn: () => api<MonCashAccount>('/settings/moncash') })
+// The tills show or hide their MonCash button with it.
+const MONCASH_KEYS = ['moncash', 'payment-methods', 'till']
+export const useSaveMonCash = () =>
+  useSettingsChange(MONCASH_KEYS, (body: MonCashKeys) => api<MonCashAccount>('/settings/moncash', { method: 'PUT', body }))
+export const useCutMonCash = () => useSettingsChange(MONCASH_KEYS, () => api('/settings/moncash', { method: 'DELETE' }))

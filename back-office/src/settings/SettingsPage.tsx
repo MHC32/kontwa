@@ -20,6 +20,7 @@ import { CardRulesForm } from './CardRulesForm'
 import { Devices } from './Devices'
 import { Discounts, ShiftRule } from './Discounts'
 import { MethodDialog, NewMethodDialog, RULES } from './MethodDialogs'
+import { MonCashAccount } from './MonCashAccount'
 import { PointsForm } from './PointsForm'
 import { RestaurantSettings } from './RestaurantSettings'
 import { type StoreMethod, type Tax, useReceipt, useSaveReceipt, useSaveStore, useStoreMethods, useTaxes, useUpdateMethod } from './settings'
@@ -38,7 +39,7 @@ const KIND_LABEL: Record<StoreMethod['kind'], string> = {
 export function SettingsPage() {
   const me = useMe()
   const receipt = useReceipt()
-  if (me.data && receipt.data) return <Settings store={me.data.store} saved={receipt.data} />
+  if (me.data && receipt.data) return <Settings store={me.data.store} saved={receipt.data} owner={me.data.role === 'owner'} />
   return (
     <>
       <PageHeader title="Réglages" />
@@ -48,7 +49,7 @@ export function SettingsPage() {
 }
 
 /** The drafts live here, above the forms, because the receipt beside them shows what is being typed. */
-function Settings({ store, saved }: { store: Store; saved: PaperTexts }) {
+function Settings({ store, saved, owner }: { store: Store; saved: PaperTexts; owner: boolean }) {
   const [name, setName] = useState(store.name)
   const [address, setAddress] = useState(store.address ?? '')
   const [phone, setPhone] = useState(store.phone ?? '')
@@ -135,6 +136,15 @@ function Settings({ store, saved }: { store: Store; saved: PaperTexts }) {
       <Setting title="Moyens de paiement" help="Les boutons que le vendeur voit à la caisse.">
         <PaymentMethods methods={methods.data?.paymentMethods} error={methods.error} />
       </Setting>
+
+      {owner && (
+        <Setting
+          title="Mon compte MonCash"
+          help="L’argent payé par MonCash arrive sur votre compte marchand, jamais chez Kontwa. Seul le propriétaire voit ce réglage."
+        >
+          <MonCashAccount />
+        </Setting>
+      )}
 
       <Setting title="Taxes" help="Ce que la loi vous demande de prendre au client.">
         <Taxes />

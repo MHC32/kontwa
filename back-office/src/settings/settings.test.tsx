@@ -14,7 +14,7 @@ const METHODS = [
 const TAXES = [{ id: 4, name: 'TCA', rate: 1000, included: true, byDefault: true, storeIds: [1], itemCount: 14 }]
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
-function setup(change: () => Response = () => reply({})) {
+function setup(change: () => Response = () => reply({}), role = 'owner') {
   let receipt = { ...NO_TEXTS, footer: 'Mèsi' }
   let store = { id: 1, name: 'Boutik', address: 'Jacmel', phone: null, logoId: null }
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -37,7 +37,8 @@ function setup(change: () => Response = () => reply({})) {
     if (url === '/api/taxes') return reply({ taxes: TAXES })
     if (url === '/api/settings/rights') return reply({ seller: ['cash'], manager: EVERY_RIGHT })
     if (url === '/api/settings/shifts') return reply({ required: false })
-    return reply({ id: 1, fullName: 'Moi', role: 'owner', rights: EVERY_RIGHT, email: null, store, stores: [store] })
+    if (url === '/api/settings/moncash') return reply({ connected: false })
+    return reply({ id: 1, fullName: 'Moi', role, rights: EVERY_RIGHT, email: null, store, stores: [store] })
   })
   vi.stubGlobal('fetch', fetchMock)
   render(
@@ -194,4 +195,15 @@ it('lets sellers refund on their own, and never offers them the back-office', as
   await user.click(box)
   await user.click(screen.getByRole('button', { name: 'Enregistrer les droits' }))
   expect(changes()).toEqual([{ call: 'PUT /api/settings/rights', body: { seller: ['cash', 'refund'], manager: EVERY_RIGHT } }])
+})
+
+it('shows the MonCash account to the owner only', async () => {
+  setup()
+  expect(await screen.findByRole('heading', { name: 'Mon compte MonCash' })).toBeInTheDocument()
+})
+
+it('never shows the MonCash account to a manager', async () => {
+  setup(undefined, 'manager')
+  expect(await screen.findByRole('heading', { name: 'Moyens de paiement' })).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Mon compte MonCash' })).not.toBeInTheDocument()
 })
