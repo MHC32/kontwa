@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen } from '@testing-library/react-native'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native'
 import { type ReactElement, type ReactNode, useEffect } from 'react'
 import { Alert, Text } from 'react-native'
 import NewItem from '../src/app/vendeur/nouvel-article'
@@ -112,9 +112,12 @@ test('without the right, the code is only said to be unknown: nothing to create'
 
 test('without network, a code unknown to the shelf kept on the phone is said, and creating is refused there already', async () => {
   await remembered(1, SHELF, async () => ({ products: [] }))
-  fakeApi({ 'GET /me': { body: { rights: ['items'] } } })
+  const calls = fakeApi({ 'GET /me': { body: { rights: ['items'] } } })
   await show(<Scan />)
-  await act(async () => {})
+  // The right must be known before the network goes: wait for /me, then let React Query publish its answer
+  // (it does so on a timer), however loaded the machine is.
+  await waitFor(() => expect(calls.some((c) => c.path === '/me')).toBe(true))
+  await act(() => new Promise((done) => setTimeout(done, 0)))
   globalThis.fetch = jest.fn(async () => Promise.reject(new TypeError('Network request failed'))) as unknown as typeof fetch
   await act(async () => camera.scan(CODE))
   expect(await screen.findByText(new RegExp(NO_NETWORK.slice(0, 30)))).toBeOnTheScreen()
