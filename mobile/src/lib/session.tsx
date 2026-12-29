@@ -1,4 +1,6 @@
+import { router } from 'expo-router'
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
+import { leaveShop } from './push'
 import { readSide, readTill, type Side, saveSide, saveTill, type Till } from './saved'
 
 export type Role = 'owner' | 'manager' | 'seller'
@@ -61,4 +63,17 @@ export function useSession(): Session {
   const session = useContext(SessionContext)
   if (!session) throw new Error('useSession outside SessionProvider')
   return session
+}
+
+/** The seller hands the till over: the next person types their own PIN, or the phone turns to the customer's side. */
+export function useLeave() {
+  const { shift, start, chooseSide } = useSession()
+  return async (to: 'seller' | 'customer' = 'seller') => {
+    if (shift) leaveShop(shift.token)
+    start(null)
+    router.replace('/vendeur/pin')
+    if (to === 'seller') return
+    await chooseSide('customer')
+    router.replace('/')
+  }
 }

@@ -81,9 +81,35 @@ export function Cta({ label, onPress, disabled = false }: { label: string; onPre
       disabled={disabled}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
-      style={({ pressed }) => [styles.cta, { backgroundColor: c.mango, opacity: disabled ? 0.6 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }]}
+      style={({ pressed }) => [styles.cta, { backgroundColor: c.mango, opacity: disabled ? 0.45 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }]}
     >
       <Text style={[styles.ctaText, { color: c.onMango }]}>{label}</Text>
+    </Pressable>
+  )
+}
+
+/** The prototype's `.line-btn`: the quiet way out, outlined, at the bottom or `above` the Cta. */
+export function LineCta({
+  label,
+  onPress,
+  above = false,
+  disabled = false,
+}: {
+  label: string
+  onPress: () => void
+  above?: boolean
+  disabled?: boolean
+}) {
+  const c = useColors()
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      style={[styles.lineCta, { borderColor: c.line, bottom: above ? 96 : 22, opacity: disabled ? 0.45 : 1 }]}
+    >
+      <Text style={[styles.lineText, { color: c.text }]}>{label}</Text>
     </Pressable>
   )
 }
@@ -104,4 +130,15 @@ const styles = StyleSheet.create({
   ghost: { fontFamily: font.medium, fontSize: 14.4 },
   cta: { position: 'absolute', left: 18, right: 18, bottom: 22, height: 60, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   ctaText: { fontFamily: font.display, fontSize: 18.4 },
+  lineCta: {
+    position: 'absolute',
+    left: 18,
+    right: 18,
+    height: 56,
+    borderRadius: 19,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lineText: { fontFamily: font.bold, fontSize: 16 },
 })

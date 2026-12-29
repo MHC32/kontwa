@@ -8,13 +8,14 @@ import Sell from '../src/app/vendeur'
 import SellerLayout from '../src/app/vendeur/_layout'
 import Checkout from '../src/app/vendeur/encaisser'
 import CountDrawer from '../src/app/vendeur/fermer'
+import WaitingSales from '../src/app/vendeur/ventes'
 import { BasketProvider } from '../src/lib/basket'
 import type { SaleBody } from '../src/lib/checkout'
 import { keepSale, NEEDS_NETWORK, needsNetwork, remembered, useAutoSend } from '../src/lib/offline'
 import { readHolder } from '../src/lib/pay'
 import { SessionProvider, useSession } from '../src/lib/session'
 import { SHELF } from '../src/lib/shelf'
-import { type Call, fakeApi, keystore, push, replace, sqlite } from './fakes'
+import { type Call, fakeApi, keystore, params, push, replace, sqlite } from './fakes'
 
 const TILL = { storeId: 1, name: 'Boutik Solèy', address: 'Delmas 33', logoId: null, device: 'dev-token' }
 const RICE: Product = {
@@ -96,6 +97,7 @@ beforeEach(() => {
   push.mockClear()
   replace.mockClear()
   alert.mockReset()
+  params.current = {}
   jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
     front = listener
     return { remove: () => {} }
@@ -103,6 +105,13 @@ beforeEach(() => {
 })
 /** The seller comes back to the app: it tries to send. */
 const backToFront = () => act(async () => front?.('active'))
+
+/** No network at all while `cut()`: not even the paths the test does not answer. */
+const nothingAnswers = (cut: () => boolean) => {
+  const answer = globalThis.fetch
+  globalThis.fetch = ((...args: Parameters<typeof fetch>) =>
+    cut() ? Promise.reject(new TypeError('Network request failed')) : answer(...args)) as typeof fetch
+}
 
 const shop = (cut: () => boolean, tickets: (call: Call) => { status?: number; body?: unknown } = () => ({ status: 201, body: TICKET })) => {
   const online =
@@ -215,7 +224,7 @@ test('when the app opens, the oldest leaves first; a cut stops the rest, in orde
   expect(sent.every((c) => c.token === 'next-token' && (c.body as { offline: { employeeId: number } }).offline.employeeId === 7)).toBe(true)
 })
 
-test('a sale the API refuses is set aside with its reason, said once, and does not hold the ones after it', async () => {
+test('a sale the API refuses is set aside with its reason, does not hold the ones after it, and is removed only once confirmed', async () => {
   const ids = kept(RICE, OIL)
   shop(
     () => false,
@@ -224,10 +233,25 @@ test('a sale the API refuses is set aside with its reason, said once, and does n
         ? { status: 409, body: { error: { code: 'offline_total_changed', message: 'Une remise a changé depuis cette vente' } } }
         : { status: 201, body: TICKET },
   )
-  await render(<View />, { wrapper: wrap() })
+  await render(<Sell />, { wrapper: wrap() })
   await waitFor(() => expect(waiting()).toEqual([{ clientId: ids[0], refused: 'Une remise a changé depuis cette vente' }]))
-  expect(alert).toHaveBeenCalledTimes(1)
-  expect(alert.mock.calls[0]![1]).toMatch(/^HC0000000000, 330,00\sHTG : Une remise a changé depuis cette vente\. Elle reste sur ce téléphone\.$/)
+  // No alert in the middle of a sale: the band says it, and leads to the list (screen 16).
+  expect(alert).not.toHaveBeenCalled()
+  await fireEvent.press(await screen.findByRole('button', { name: 'Vente refusée, 1 vente à vérifier' }))
+  expect(push).toHaveBeenCalledWith('/vendeur/ventes')
+
+  await screen.unmount()
+  await render(<WaitingSales />, { wrapper: wrap() })
+  await fireEvent.press(await screen.findByRole('button', { name: /^Vente HC0000000000, 330,00\sHTG, refusée : Une remise a changé/ }))
+  const [title, text, buttons] = alert.mock.calls.at(-1)!
+  expect(title).toBe('Retirer la vente HC0000000000 ?')
+  expect(text).toMatch(/Une remise a changé depuis cette vente\. Retirée, elle ne sera jamais enregistrée/)
+  // “Annuler” keeps it; only “Retirer” takes it off the phone.
+  await act(async () => buttons!.find((b) => b.text === 'Annuler')!.onPress?.())
+  expect(waiting()).toHaveLength(1)
+  await act(async () => buttons!.find((b) => b.text === 'Retirer')!.onPress!())
+  expect(waiting()).toEqual([])
+  expect(await screen.findByText('Plus rien n’attend sur ce téléphone.')).toBeOnTheScreen()
 })
 
 test('an expired session stops the sending and asks for a PIN: the sales wait for the next one', async () => {
@@ -304,26 +328,72 @@ test('without network, what needs the server is refused in words: a card, a phon
   expect(needsNetwork({ ...sale, payments: [{ methodId: 1, tenderedCents: 1_000 }] })).toBeNull()
 })
 
-test('nobody leaves the till while a sale waits: “Réessayer maintenant” lets them go once it has left', async () => {
+test('without network the shelf says so calmly: the band, the sales to send, and the basket’s label', async () => {
+  kept(RICE, OIL)
+  await remembered(1, SHELF, async () => ({ products: [RICE, OIL] }))
+  shop(() => true)
+  nothingAnswers(() => true)
+  await render(<Sell />, { wrapper: wrap() })
+  expect(await screen.findByRole('button', { name: 'Hors ligne, 2 ventes à envoyer' })).toBeOnTheScreen()
+  await fireEvent.press(await screen.findByRole('button', { name: /^Riz 5 lb/ }))
+  expect(screen.getByText('2 ventes attendent le réseau')).toBeOnTheScreen()
+})
+
+test('the band goes once the network is back and every sale has left', async () => {
+  kept(RICE)
+  let cut = true
+  shop(() => cut)
+  nothingAnswers(() => cut)
+  await render(<Sell />, { wrapper: wrap() })
+  expect(await screen.findByRole('button', { name: 'Hors ligne, 1 vente à envoyer' })).toBeOnTheScreen()
+  cut = false
+  await backToFront()
+  await waitFor(() => expect(screen.queryByRole('button', { name: /à envoyer/ })).toBeNull())
+  expect(screen.queryByText(/Hors ligne/)).toBeNull()
+  expect(waiting()).toEqual([])
+})
+
+test('nobody leaves the till while a sale waits: screen 16 holds them, “Réessayer maintenant” lets them go once it has left', async () => {
   kept(RICE)
   let cut = true
   shop(() => cut)
   await render(<Sell />, { wrapper: wrap() })
-  const choose = async (title: string, button: string) => {
-    const call = alert.mock.calls.findLast((c) => c[0] === title)!
-    await act(async () => call[2]!.find((b) => b.text === button)!.onPress!())
-  }
   await fireEvent.press(await screen.findByRole('button', { name: 'Ma caisse, changer de vendeur' }))
-  await choose(TILL.name, 'Changer de vendeur')
-  await waitFor(() =>
-    expect(alert).toHaveBeenLastCalledWith('Ventes à envoyer', expect.stringMatching(/^Une vente faite sans réseau/), expect.any(Array)),
-  )
+  const call = alert.mock.calls.findLast((c) => c[0] === TILL.name)!
+  await act(async () => call[2]!.find((b) => b.text === 'Changer de vendeur')!.onPress!())
+  await waitFor(() => expect(push).toHaveBeenCalledWith('/vendeur/ventes?pour=vendeur'))
   expect(replace).not.toHaveBeenCalledWith('/vendeur/pin')
 
+  await screen.unmount()
+  params.current = { pour: 'vendeur' }
+  await render(<WaitingSales />, { wrapper: wrap() })
+  expect(await screen.findByText('1 vente n’est pas encore envoyée')).toBeOnTheScreen()
+  expect(screen.getByLabelText(/^Vente HC0000000000, 330,00\sHTG, à envoyer$/)).toBeOnTheScreen()
+  const go = screen.getByRole('button', { name: 'Changer de vendeur' })
+  expect(go).toBeDisabled()
+  await fireEvent.press(go)
+  expect(replace).not.toHaveBeenCalledWith('/vendeur/pin')
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Réessayer maintenant' }))
+  expect(waiting()).toHaveLength(1) // still no network
   cut = false
-  await choose('Ventes à envoyer', 'Réessayer maintenant')
-  await waitFor(() => expect(replace).toHaveBeenCalledWith('/vendeur/pin'))
+  await fireEvent.press(screen.getByRole('button', { name: 'Réessayer maintenant' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Changer de vendeur' })).toBeEnabled())
   expect(waiting()).toEqual([])
+  await fireEvent.press(screen.getByRole('button', { name: 'Changer de vendeur' }))
+  await waitFor(() => expect(replace).toHaveBeenCalledWith('/vendeur/pin'))
+})
+
+test('the customer’s side is held the same way, and turns the phone once the sales have left', async () => {
+  kept(RICE)
+  shop(() => false)
+  params.current = { pour: 'client' }
+  await render(<WaitingSales />, { wrapper: wrap() })
+  const go = await screen.findByRole('button', { name: 'Passer côté client' })
+  await waitFor(() => expect(go).toBeEnabled())
+  await fireEvent.press(go)
+  await waitFor(() => expect(replace).toHaveBeenCalledWith('/'))
+  expect(keystore.get('kontwa.side')).toBe('"customer"')
 })
 
 test('the same sale kept twice (a double tap) is one sale on the phone', () => {

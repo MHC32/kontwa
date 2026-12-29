@@ -7,10 +7,10 @@ import { formatHtg, plural } from '../../../../shared/money'
 import { ApiError, imageUrl } from '../../lib/api'
 import { useBasket } from '../../lib/basket'
 import { spoken, useDrawer, usePayRoute } from '../../lib/drawer'
-import { holdsTill, useSendWaiting } from '../../lib/offline'
+import { useSendWaiting } from '../../lib/offline'
 import { usePrinter, wakePrinter } from '../../lib/printer'
-import { followShop, leaveShop } from '../../lib/push'
-import { useSession } from '../../lib/session'
+import { followShop } from '../../lib/push'
+import { useLeave, useSession } from '../../lib/session'
 import { asksFirst, useCategories, useClock, useProducts, useUnread } from '../../lib/shelf'
 import { type Colors, font, useColors } from '../../lib/theme'
 import { Icon } from '../../ui/Icon'
@@ -19,7 +19,7 @@ import { ShopLogo } from '../../ui/ShopLogo'
 /** The shelf: touch an item, it goes into the basket floating at the bottom. */
 export default function Sell() {
   const c = useColors()
-  const { till, shift, start, chooseSide } = useSession()
+  const { till, shift } = useSession()
   const { connected } = usePrinter()
   const { lines, add } = useBasket()
   const [search, setSearch] = useState('')
@@ -40,19 +40,12 @@ export default function Sell() {
     wakePrinter()
   }, [])
 
-  const leave = () => {
-    if (session) leaveShop(session)
-    start(null)
-    router.replace('/vendeur/pin')
-  }
-  // A sale made without network leaves with a session: whoever goes first sends it, or stays (prototype, screen 16).
-  const unlessHeld = (go: () => void) => async () => {
+  const leave = useLeave()
+  // A sale made without network leaves with a session: whoever goes first sends it, or waits on screen 16.
+  const unlessHeld = (to: 'seller' | 'customer') => async () => {
     const left = waiting.pending ? await waiting.send() : 0
-    if (!left) return go()
-    Alert.alert('Ventes à envoyer', `${holdsTill(left)} Restez sur la caisse jusque-là.`, [
-      { text: 'Annuler', style: 'cancel' },
-      { text: 'Réessayer maintenant', onPress: unlessHeld(go) },
-    ])
+    if (!left) return leave(to)
+    router.push(`/vendeur/ventes?pour=${to === 'seller' ? 'vendeur' : 'client'}`)
   }
   // The prototype's head has two tools, the printer and the bell: the drawer and leaving are a touch on the shop.
   // Android shows three buttons at most, hence two questions.
@@ -70,22 +63,15 @@ export default function Sell() {
       'Changer de vendeur : la personne suivante tapera son propre PIN.',
       [
         { text: 'Ma caisse', onPress: askDrawer },
-        {
-          text: 'Côté client',
-          onPress: unlessHeld(async () => {
-            leave()
-            await chooseSide('customer')
-            router.replace('/')
-          }),
-        },
-        { text: 'Changer de vendeur', onPress: unlessHeld(leave) },
+        { text: 'Côté client', onPress: unlessHeld('customer') },
+        { text: 'Changer de vendeur', onPress: unlessHeld('seller') },
       ],
       { cancelable: true },
     )
   // The shift is over (12 h, or the PIN was changed): the next person types theirs.
   const expired = [products.error, categories.error].some((e) => e instanceof ApiError && e.status === 401)
   useEffect(() => {
-    if (expired) leave()
+    if (expired) void leave()
   })
 
   if (!till || !shift) return null
@@ -131,6 +117,8 @@ export default function Sell() {
         </View>
       </View>
 
+      <Band waiting={waiting} c={c} />
+
       <View style={[styles.search, { backgroundColor: c.surface }]}>
         <Icon name="search" color={c.muted} />
         <TextInput
@@ -174,6 +162,11 @@ export default function Sell() {
       {count > 0 && (
         // Two ways out of the bar: the count opens the basket to change it, "Encaisser" goes straight to paying.
         <View style={[styles.cart, { backgroundColor: c.slot }]}>
+          {waiting.pending > 0 && (
+            <Text style={[styles.wait, { backgroundColor: c.mango, color: c.onMango }]}>
+              {`${plural(waiting.pending, 'vente')} ${waiting.pending > 1 ? 'attendent' : 'attend'} le réseau`}
+            </Text>
+          )}
           <Pressable
             onPress={() => router.push('/vendeur/panier')}
             accessibilityRole="button"
@@ -193,6 +186,27 @@ export default function Sell() {
         </View>
       )}
     </SafeAreaView>
+  )
+}
+
+/** Screen 15: a calm band, not an alert. Sales still on the phone, or no answer from the API. Touched, it lists them. */
+function Band({ waiting, c }: { waiting: ReturnType<typeof useSendWaiting>; c: Colors }) {
+  const { offline, pending, refused } = waiting
+  if (!offline && !pending && !refused.length) return null
+  const left = offline ? 'Hors ligne' : pending ? 'Envoi en attente' : refused.length > 1 ? 'Ventes refusées' : 'Vente refusée'
+  const right = pending ? `${plural(pending, 'vente')} à envoyer` : refused.length ? `${plural(refused.length, 'vente')} à vérifier` : ''
+  return (
+    <Pressable
+      onPress={() => router.push('/vendeur/ventes')}
+      disabled={!pending && !refused.length}
+      accessibilityRole="button"
+      accessibilityLabel={[left, right].filter(Boolean).join(', ')}
+      style={[styles.off, { backgroundColor: c.tint }]}
+    >
+      <View style={styles.offDot} />
+      <Text style={[styles.offText, { color: c.onTint }]}>{left}</Text>
+      {right !== '' && <Text style={[styles.offCount, { color: c.onTint }]}>{right}</Text>}
+    </Pressable>
   )
 }
 
@@ -250,6 +264,19 @@ const styles = StyleSheet.create({
   dot: { position: 'absolute', top: 8, right: 8, width: 10, height: 10, borderRadius: 5, borderWidth: 2 },
   ready: { backgroundColor: '#3fb27f' },
   round: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  off: {
+    marginHorizontal: 18,
+    marginBottom: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  offDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: '#e0a33a' },
+  offText: { fontFamily: font.medium, fontSize: 14.4 },
+  offCount: { marginLeft: 'auto', fontFamily: font.bold, fontSize: 14.4 },
   search: {
     marginHorizontal: 18,
     height: 50,
@@ -300,6 +327,17 @@ const styles = StyleSheet.create({
     paddingLeft: 20,
     paddingRight: 8,
     boxShadow: '0 20px 34px -16px #1d2040b0',
+  },
+  wait: {
+    position: 'absolute',
+    top: -12,
+    left: 22,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 11,
+    overflow: 'hidden',
+    fontFamily: font.bold,
+    fontSize: 12.5,
   },
   cartSmall: { color: '#c9cff5', fontFamily: font.text, fontSize: 13.6 },
   cartTotal: { color: '#fff', fontFamily: font.display, fontSize: 20.8 },

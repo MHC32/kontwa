@@ -2,10 +2,9 @@ import { useQueryClient } from '@tanstack/react-query'
 import { router } from 'expo-router'
 import { openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite'
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
-import { Alert, AppState } from 'react-native'
+import { AppState } from 'react-native'
 import { cashDue, type Line, type Method, totals } from '../../../shared/basket'
-import { formatHtg } from '../../../shared/money'
-import { ApiError, api } from './api'
+import { ApiError, api, isOffline, onOffline } from './api'
 import type { Sale, SaleBody } from './checkout'
 import { useSession } from './session'
 
@@ -188,13 +187,17 @@ export async function sendWaiting(storeId: number, token: string): Promise<{ sen
   }
 }
 
-/** The sales of this shop still on the phone, for the screens that show them. `pending`: the ones still to send. */
+/**
+ * The sales of this shop still on the phone, for the screens that show them. `pending`: the ones still to send.
+ * `offline`: the API did not answer the last call.
+ */
 export function useWaiting() {
   const storeId = useSession().till?.storeId
   const all = useSyncExternalStore(subscribe, waitingNow)
+  const offline = useSyncExternalStore(onOffline, isOffline)
   const waiting = all.filter((w) => w.storeId === storeId)
   const refused = waiting.filter((w) => w.refused !== null)
-  return { waiting, refused, pending: waiting.length - refused.length }
+  return { waiting, refused, pending: waiting.length - refused.length, offline }
 }
 
 /** What still holds the till: sales set aside do not, they stay on the phone, listed. */
@@ -211,28 +214,32 @@ export function useSendWaiting() {
   const token = shift?.token
   const send = useCallback(async () => {
     if (!storeId || !token) return null
-    const { sent, refused, expired } = await sendWaiting(storeId, token)
+    // A sale refused now is not said here: it stays listed, and the shelf's band shows it (screens 15 and 16).
+    const { sent, expired } = await sendWaiting(storeId, token)
     if (expired) {
       // As a sale does: the next PIN opens a session, and the sales leave with it.
       start(null)
       router.replace('/vendeur/pin')
     }
     if (sent) for (const queryKey of [['products'], ['drawer'], ['shelf']]) void queryClient.invalidateQueries({ queryKey })
-    for (const sale of refused) {
-      Alert.alert(
-        'Vente refusée par le serveur',
-        `${offlineCode(sale.clientId)}, ${formatHtg(sale.body.offline.totalCents)} : ${sale.refused}. Elle reste sur ce téléphone.`,
-      )
-    }
     return waitingNow().filter((w) => w.storeId === storeId && w.refused === null).length
   }, [storeId, token, start, queryClient])
   return { send, ...useWaiting() }
 }
 
-/** For the seller's screens, once: sends when a seller signs in, when the app comes back to the front, and every 30 s while something waits. */
+/**
+ * For the seller's screens, once: sends when a seller signs in, when the app comes back to the front, and every 30 s
+ * while something waits. Without network and nothing to send, asks for the shelf as often: the band goes once it answers.
+ */
 export function useAutoSend() {
-  const { send, pending } = useSendWaiting()
+  const { send, pending, offline } = useSendWaiting()
+  const queryClient = useQueryClient()
   const some = pending > 0
+  useEffect(() => {
+    if (some || !offline) return
+    const timer = setInterval(() => void queryClient.invalidateQueries({ queryKey: ['shelf'] }), 30_000)
+    return () => clearInterval(timer)
+  }, [some, offline, queryClient])
   useEffect(() => {
     if (!some) return
     void send()
