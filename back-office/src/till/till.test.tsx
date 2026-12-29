@@ -51,6 +51,16 @@ const SOLD = {
   payments: [],
 }
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+/** The search of the API over a few items. */
+const shelf = (path: string, products: Product[]) => {
+  const query = new URLSearchParams(path.split('?')[1])
+  const search = query.get('search')
+  return reply({
+    products: products.filter(
+      (p) => (!search || p.barcode === search || p.name.includes(search)) && (query.get('favorite') !== 'true' || p.favorite),
+    ),
+  })
+}
 const refusal = (status: number, code: string) => reply({ error: { code, message: `refus ${code}` } }, status)
 
 type Sent = { path: string; body: Record<string, unknown>; auth: string | null }
@@ -66,10 +76,7 @@ function setup(answer: (path: string, body: Record<string, unknown>, auth: strin
     if (special) return special
     if (path === '/auth/pin') return reply({ token: 'jeton', employee: { id: 5, fullName: 'Jean Démo', role: 'seller' } })
     if (path === '/tickets') return reply(SOLD, 201)
-    if (path.startsWith('/products')) {
-      const search = new URLSearchParams(path.split('?')[1]).get('search')
-      return reply({ products: [RICE, LOOSE, SOAP].filter((p) => !search || p.barcode === search || p.name.includes(search)) })
-    }
+    if (path.startsWith('/products')) return shelf(path, [RICE, LOOSE, SOAP])
     if (path === '/categories') return reply({ categories: [] })
     if (path === '/payment-methods') {
       return reply({ paymentMethods: [method(1, 'Espèces', 'cash'), method(2, 'MonCash', 'mobile'), method(3, 'Carte du magasin', 'store_card')] })
@@ -374,6 +381,34 @@ it('clocks in under one’s own PIN', async () => {
 const NO_NETWORK = () => {
   throw new TypeError('Failed to fetch')
 }
+
+it('opens on the favorites of the shop, and a search from there looks through every item', async () => {
+  const { user } = setup((path) => (path.startsWith('/products') ? shelf(path, [RICE, LOOSE, { ...SOAP, favorite: true }]) : undefined))
+  expect(await screen.findByRole('radio', { name: 'Favoris' })).toBeChecked()
+  expect(await screen.findByRole('button', { name: /Savon/ })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Riz 5 lb/ })).not.toBeInTheDocument()
+  await user.type(screen.getByLabelText('Chercher un article'), 'Riz')
+  expect(await screen.findByRole('button', { name: /Riz 5 lb/ })).toBeInTheDocument()
+  await user.clear(screen.getByLabelText('Chercher un article'))
+  await user.click(screen.getByRole('radio', { name: 'Tout' }))
+  expect(await screen.findByRole('button', { name: /Riz 5 lb/ })).toBeInTheDocument()
+})
+
+it('shows no favorites tab in a shop without any', async () => {
+  setup()
+  expect(await screen.findByRole('button', { name: /Riz 5 lb/ })).toBeInTheDocument()
+  expect(screen.queryByRole('radio', { name: 'Favoris' })).not.toBeInTheDocument()
+})
+
+it('finds the favorites in the copy of the shelf when the network is cut', async () => {
+  setup((path) => {
+    if (path.includes('favorite=true')) return NO_NETWORK()
+    return path.startsWith('/products') ? shelf(path, [RICE, LOOSE, { ...SOAP, favorite: true }]) : undefined
+  })
+  expect(await screen.findByRole('radio', { name: 'Favoris' })).toBeChecked()
+  expect(await screen.findByRole('button', { name: /Savon/ })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Riz 5 lb/ })).not.toBeInTheDocument()
+})
 async function sellSoap(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: /Savon/ }))
   await user.click(await screen.findByRole('button', { name: /1 article/ }))

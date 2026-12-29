@@ -56,6 +56,7 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
     color: item?.color ?? null,
     modifierIds: item?.modifierIds ?? [],
     taxIds: item?.taxIds ?? null, // null: a new item, with the usual taxes
+    favorite: item?.favorite ?? false,
     parts: item?.components ?? [],
   })
   const set = (change: Partial<typeof form>) => setForm({ ...form, ...change })
@@ -108,6 +109,7 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
           idealStock,
           description: form.description.trim() || null,
           color: form.color,
+          favorite: form.favorite,
           modifierIds: weight ? [] : form.modifierIds,
           ...(form.taxIds && { taxIds: form.taxIds }), // untouched on a new item: the API ticks the usual ones
           components: form.parts.map((p) => ({ productId: p.item.id, quantity: p.quantity })),
@@ -252,6 +254,12 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
           </p>
         )}
         <Check label="Prix saisi à la caisse (recharge, service)" checked={form.priceAtTill} onChange={(priceAtTill) => set({ priceAtTill })} />
+        <Check
+          label="Favori à la caisse"
+          hint="dans le premier onglet, sur le web et l’app"
+          checked={form.favorite}
+          onChange={(favorite) => set({ favorite })}
+        />
 
         {taxes.length > 0 && (
           <fieldset className="grid gap-2">
@@ -383,8 +391,14 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
           onClose={() => setShelf(null)}
           onSaved={(saved) => {
             setShelf(null)
-            // The alert and the ideal of the open shop are also fields of this form: both must say the same.
-            if (saved.storeId === openStoreId) set({ lowStockAt: quantityText(saved.lowStockAt), idealStock: quantityText(saved.idealStock) })
+            // The alert, the ideal and the favorite of the open shop are also fields of this form: both must say the same.
+            // Not sold there any more, the item has left its favorites (the API takes it out).
+            if (saved.storeId === openStoreId)
+              set({
+                lowStockAt: quantityText(saved.lowStockAt),
+                idealStock: quantityText(saved.idealStock),
+                ...(!saved.available && { favorite: false }),
+              })
           }}
         />
       )}

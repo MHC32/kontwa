@@ -154,10 +154,16 @@ export function useSendWaiting(storeId: number) {
 /** The whole shelf, asked once in a while so a copy is there the day the network is not. */
 export const SHELF = '/products?limit=5000'
 /** The search of the API, on that copy. */
-export function searchShelf(products: Product[], { search, categoryId }: { search: string; categoryId: number | null }) {
+export function searchShelf(
+  products: Product[],
+  { search, categoryId, favorite = false }: { search: string; categoryId: number | null; favorite?: boolean },
+) {
   const text = search.toLowerCase()
   return products.filter(
-    (p) => (!text || p.name.toLowerCase().includes(text) || p.barcode === search) && (categoryId === null || p.categoryId === categoryId),
+    (p) =>
+      (!text || p.name.toLowerCase().includes(text) || p.barcode === search) &&
+      (categoryId === null || p.categoryId === categoryId) &&
+      (!favorite || p.favorite),
   )
 }
 

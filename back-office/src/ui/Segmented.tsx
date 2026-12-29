@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef } from 'react'
+import { type ReactNode, useEffect, useId, useRef } from 'react'
 
 type SegmentedProps<T extends string> = {
   legend: string
-  options: ReadonlyArray<{ id: T; label: string; count?: number | undefined }>
+  options: ReadonlyArray<{ id: T; label: string; count?: number | undefined; icon?: ReactNode }>
   value: T
   onChange: (value: T) => void
 }
@@ -28,6 +28,7 @@ export function Segmented<T extends string>({ legend, options, value, onChange }
           }`}
         >
           <input type="radio" name={name} value={option.id} checked={value === option.id} onChange={() => onChange(option.id)} className="sr-only" />
+          {option.icon}
           {option.label} {option.count !== undefined && <span className="ml-0.5 font-medium">{option.count}</span>}
         </label>
       ))}

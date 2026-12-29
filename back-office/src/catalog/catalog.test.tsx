@@ -33,6 +33,7 @@ const RICE: Item = {
   color: null,
   modifierIds: [],
   taxIds: [],
+  favorite: false,
   composite: false,
   components: [],
   sold: true,
@@ -121,6 +122,7 @@ it('creates an item in cents, after the browser refused an incomplete form', asy
   expect(screen.getByText(/Vous gagnez 250,50 HTG par article/)).toBeInTheDocument()
   await user.clear(screen.getByLabelText('Stock de départ'))
   await user.type(screen.getByLabelText('Stock de départ'), '24')
+  await user.click(screen.getByLabelText(/Favori à la caisse/))
   await user.click(create)
   expect(changes()).toEqual([
     {
@@ -139,6 +141,7 @@ it('creates an item in cents, after the browser refused an incomplete form', asy
         stock: 24,
         description: null,
         color: null,
+        favorite: true,
         modifierIds: [],
         components: [],
       },
@@ -348,4 +351,14 @@ it('writes the shopping list as a message', async () => {
   const link = await screen.findByRole('link', { name: 'Envoyer cette liste sur WhatsApp' })
   LIST.counts.low = 0
   expect(new URL(link.getAttribute('href') ?? '').searchParams.get('text')).toBe('À commander pour Boutik :\n- Riz 5 lb : reste 40')
+})
+
+it('takes an item out of the favorites of the till', async () => {
+  const { user, changes } = setup('/articles/1', () => reply({ id: 1 }), { ...RICE, favorite: true })
+  const favorite = await screen.findByLabelText(/Favori à la caisse/)
+  expect(favorite).toHaveAccessibleName(/^Favori à la caisse\s?: dans le premier onglet, sur le web et l’app$/)
+  expect(favorite).toBeChecked()
+  await user.click(favorite)
+  await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+  await vi.waitFor(() => expect(changes()[0]?.body).toMatchObject({ favorite: false }))
 })

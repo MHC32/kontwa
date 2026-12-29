@@ -1,4 +1,4 @@
-import { ChefHat, Lock, ReceiptText, ScanLine, ShoppingBasket, Wallet } from 'lucide-react'
+import { ChefHat, Lock, ReceiptText, ScanLine, ShoppingBasket, Star, Wallet } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { type Option, useModifiers } from '../catalog/modifiers'
 import { Bell } from '../layout/Bell'
@@ -36,6 +36,7 @@ import {
   tiles,
   totals,
   useCategories,
+  useFavorites,
   useOfflineCopies,
   useProducts,
   withItem,
@@ -59,6 +60,7 @@ type Open =
   | null
 
 const headerButton = 'grid size-11 place-items-center rounded-[10px] hover:bg-wall-deep'
+const FAVORITES = 'favoris' // the tab, beside the ids of the categories
 
 export function Sell({ store, seller, basket: saved, onBasket, onLock }: SellProps) {
   const restaurant = useOpenRestaurant()
@@ -67,11 +69,21 @@ export function Sell({ store, seller, basket: saved, onBasket, onLock }: SellPro
   const [cooking, setCooking] = useState(() => savedStation() !== null)
   const wide = useWide()
   const [search, setSearch] = useState('')
-  const [category, setCategory] = useState('')
+  const [chosen, setChosen] = useState<string | null>(null) // null: the till opens on its favorites, if the shop has any
   const [open, setOpen] = useState<Open>(null)
   const [heard, setHeard] = useState('') // what the last scan found
-  const products = useProducts(search, category ? Number(category) : null)
+  const favorites = useFavorites()
+  const anyFavorite = (favorites.data?.products.length ?? 0) > 0
+  // The favorites gone meanwhile, the tab goes with them.
+  const tab = chosen === null || (chosen === FAVORITES && !anyFavorite) ? (anyFavorite ? FAVORITES : '') : chosen
+  // A search from the favorites looks through the whole shop: the first tab must not hide the other items.
+  const onFavorites = tab === FAVORITES && !search
+  const category = tab === FAVORITES ? null : Number(tab) || null
+  const searchedProducts = useProducts(search, category)
+  // Until the favorites are known, nothing: "Tout" would show for a moment, then give way.
+  const products = onFavorites || (chosen === null && favorites.isPending && !search) ? favorites : searchedProducts
   const categories = useCategories()
+  const shelves = categories.data?.categories.filter((c) => c.soldHere) ?? []
   const shift = useMyShift()
   useOfflineCopies()
   useModifiers() // ready before the first item that asks something
@@ -185,16 +197,19 @@ export function Sell({ store, seller, basket: saved, onBasket, onLock }: SellPro
                 </Button>
               )}
             </div>
-            {categories.data && categories.data.categories.length > 0 && (
+            {(anyFavorite || (categories.data && categories.data.categories.length > 0)) && (
               <div className="mt-4">
                 <Segmented
                   legend="Catégorie"
                   options={[
+                    ...(anyFavorite
+                      ? [{ id: FAVORITES, label: 'Favoris', icon: <Star aria-hidden="true" className="mr-1.5 inline size-4 align-[-2px]" /> }]
+                      : []),
                     { id: '', label: 'Tout' },
-                    ...categories.data.categories.filter((c) => c.soldHere).map((c) => ({ id: String(c.id), label: c.name })),
+                    ...shelves.map((c) => ({ id: String(c.id), label: c.name })),
                   ]}
-                  value={category}
-                  onChange={setCategory}
+                  value={tab}
+                  onChange={setChosen}
                 />
               </div>
             )}

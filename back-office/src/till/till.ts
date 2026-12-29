@@ -46,12 +46,13 @@ export const takenOff = ({ open, lines }: Basket) =>
 
 const readShelf = () => api<{ products: Product[] }>(SHELF)
 /** Asks the API; without a connection, searches the copy of the shelf kept on the device. */
-async function readProducts(search: string, categoryId: number | null): Promise<{ products: Product[] }> {
+async function readProducts(search: string, categoryId: number | null, favorite = false): Promise<{ products: Product[] }> {
   try {
-    return await api(`/products?${new URLSearchParams({ limit: '100', search, ...(categoryId && { categoryId: String(categoryId) }) })}`)
+    const query = { limit: '100', search, ...(categoryId && { categoryId: String(categoryId) }), ...(favorite && { favorite: 'true' }) }
+    return await api(`/products?${new URLSearchParams(query)}`)
   } catch (error) {
     if (!isCut(error)) throw error
-    return { products: searchShelf((await readShelf()).products, { search, categoryId }) }
+    return { products: searchShelf((await readShelf()).products, { search, categoryId, favorite }) }
   }
 }
 export const useProducts = (search: string, categoryId: number | null) =>
@@ -61,6 +62,8 @@ export const useProducts = (search: string, categoryId: number | null) =>
     queryFn: () => readProducts(search, categoryId),
     placeholderData: (previous) => previous,
   })
+/** The first tab of the till; without any, the tab is not there. 30 at most, chosen in the back-office for the whole shop. */
+export const useFavorites = () => useQuery({ queryKey: ['till', 'products', 'favorites'], queryFn: () => readProducts('', null, true) })
 /** Read as soon as the till opens, for the copies they leave behind (see public/caisse-sw.js): the network may be gone by the first sale. */
 export function useOfflineCopies() {
   useQuery({ queryKey: ['till', 'shelf'], queryFn: readShelf, refetchInterval: 15 * 60_000, staleTime: 15 * 60_000 })

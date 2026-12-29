@@ -85,11 +85,15 @@ export function Field({ label, hint, children }: { label: string; hint?: string 
   )
 }
 
-export function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+/** `hint`: what the box means, after its label, in small. */
+export function Check({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (checked: boolean) => void }) {
   return (
     <label className="flex items-center gap-3">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-5 accent-strong" />
-      {label}
+      <span>
+        {label}
+        {hint && <small className="text-muted text-sm">&nbsp;: {hint}</small>}
+      </span>
     </label>
   )
 }

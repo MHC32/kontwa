@@ -24,6 +24,7 @@ export type Product = {
   color: string | null
   description: string | null
   modifierIds: number[] // the questions to ask before it goes in the basket
+  favorite?: boolean // on the first tab of the till, in this shop; missing from copies kept before it existed
   taxes: Array<{ id: number; name: string; rate: number; included: boolean; services?: Service[] }> // in this shop
 }
 /** The price is the item's own; its extras come on top. */

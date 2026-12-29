@@ -18,6 +18,7 @@ export type ItemFields = {
   color: string | null // of its tile when it has no photo
   modifierIds: number[]
   taxIds?: number[]
+  favorite: boolean // on the first tab of the tills of the open shop
 }
 
 export type ItemRow = ItemFields & {
