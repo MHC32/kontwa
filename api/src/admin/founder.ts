@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util'
 import { emailSchema } from '../auth.js'
 import { pool, withTransaction } from '../db/pool.js'
+import { audit } from './audit.js'
 import { invite } from './auth.js'
 
 // A founder is never made through the API: whoever took over one founder's account could otherwise give themselves
@@ -13,13 +14,17 @@ const email = emailSchema.parse(values.email)
 const { token, expiresAt } = await withTransaction(async (db) => {
   if (values.reset) {
     // A lost phone or password: both start again, and every open session ends.
-    const { rows } = await db.query<{ id: number }>(
+    const { rows } = await db.query<{ id: number; fullName: string }>(
       `UPDATE team_members SET password_hash = NULL, totp_seed = NULL, totp_enabled_at = NULL, totp_last_window = 0
-       WHERE lower(email) = $1 AND role = 'founder' RETURNING id`,
+       WHERE lower(email) = $1 AND role = 'founder' RETURNING id, full_name AS "fullName"`,
       [email],
     )
     if (!rows[0]) throw new Error(`No founder with the e-mail ${email}`)
     await db.query('DELETE FROM team_sessions WHERE member_id = $1', [rows[0].id])
+    // Written under the founder's own name: the other founder sees it in the journal, nothing happens in silence.
+    const me = { memberId: rows[0].id, fullName: rows[0].fullName, role: 'founder' as const }
+    const summary = 'Mot de passe et double authentification remis à zéro par la commande serveur'
+    await audit(db, me, { type: 'team', action: 'founder.reset', summary })
     return invite(db, rows[0].id)
   }
   const name = values.name?.trim()
@@ -32,6 +37,11 @@ const { token, expiresAt } = await withTransaction(async (db) => {
     [email, name],
   )
   if (!rows[0]) throw new Error('There are two founders already')
+  await audit(
+    db,
+    { memberId: rows[0].id, fullName: name, role: 'founder' },
+    { type: 'team', action: 'founder.created', summary: 'Compte de fondateur créé par la commande serveur' },
+  )
   return invite(db, rows[0].id)
 })
 

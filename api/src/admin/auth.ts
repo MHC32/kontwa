@@ -178,7 +178,17 @@ teamAuthRouter.post('/auth/two-factor/enable', async (req, res) => {
 
 teamAuthRouter.delete('/auth/session', async (req, res) => {
   const token = readCookie(req.headers.cookie)
-  if (token) await pool.query('DELETE FROM team_sessions WHERE token_hash = $1', [hashToken(token)])
+  const member = token ? await sessionMember(req, true) : null
+  await withTransaction(async (db) => {
+    if (token) await db.query('DELETE FROM team_sessions WHERE token_hash = $1', [hashToken(token)])
+    if (member) {
+      await audit(
+        db,
+        { memberId: member.id, fullName: member.fullName, role: member.role },
+        { type: 'login', action: 'logout', summary: 'S’est déconnecté' },
+      )
+    }
+  })
   res.clearCookie(COOKIE, cookieOptions)
   res.status(204).end()
 })

@@ -148,6 +148,7 @@ describe('signing in to the console', () => {
     const member = await teamMember('founder')
     expect((await request(app).delete('/admin/auth/session').set({ Origin: CONSOLE, Cookie: member.cookie })).status).toBe(204)
     expect((await me(member.cookie)).status).toBe(401)
+    expect((await pool.query(`SELECT action, summary FROM team_audit`)).rows).toEqual([{ action: 'logout', summary: 'S’est déconnecté' }])
   })
 
   it('refuses a change that does not come from the console itself', async () => {
