@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { ApiError, api } from '../../lib/api'
+import type { Current } from '../../lib/drawer'
 import { PIN_LENGTH, press } from '../../lib/pin'
 import { type Seller, useSession } from '../../lib/session'
 import { font, useColors } from '../../lib/theme'
@@ -42,6 +43,10 @@ export default function Pin() {
       if (!clocked) {
         start({ token: me.token, seller: me.employee })
         router.replace('/vendeur')
+        // A shop that asks for a drawer: it is opened before the first sale. Unknown, the sale itself will say so.
+        api<Current>('/shifts/current', { token: me.token })
+          .then((drawer) => drawer.required && !drawer.shift && router.push('/vendeur/ouvrir'))
+          .catch(() => {})
         return
       }
       setClocking(false)

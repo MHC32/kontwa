@@ -3,9 +3,10 @@ import { useEffect, useState } from 'react'
 import { Alert, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { type Product, totals } from '../../../../shared/basket'
-import { formatHtg, formatTime, plural } from '../../../../shared/money'
+import { formatHtg, plural } from '../../../../shared/money'
 import { ApiError, imageUrl } from '../../lib/api'
 import { useBasket } from '../../lib/basket'
+import { spoken, useDrawer } from '../../lib/drawer'
 import { usePrinter, wakePrinter } from '../../lib/printer'
 import { followShop, leaveShop } from '../../lib/push'
 import { useSession } from '../../lib/session'
@@ -13,12 +14,6 @@ import { asksFirst, useCategories, useClock, useProducts, useUnread } from '../.
 import { type Colors, font, useColors } from '../../lib/theme'
 import { Icon } from '../../ui/Icon'
 import { ShopLogo } from '../../ui/ShopLogo'
-
-/** "08:02" → "8 h 02", the way the time is said at the counter. */
-const spoken = (iso: string) => {
-  const [hours = '', minutes = ''] = formatTime(iso).match(/\d+/g) ?? []
-  return `${Number(hours)} h ${minutes}`
-}
 
 /** The shelf: touch an item, it goes into the basket floating at the bottom. */
 export default function Sell() {
@@ -32,6 +27,7 @@ export default function Sell() {
   const categories = useCategories()
   const clock = useClock()
   const unread = useUnread().data?.unread ?? 0
+  const drawer = useDrawer().data?.shift
 
   const session = shift?.token
   useEffect(() => {
@@ -46,20 +42,34 @@ export default function Sell() {
     start(null)
     router.replace('/vendeur/pin')
   }
-  // The prototype's head has two tools, the printer and the bell: closing the till is a touch on the shop, and asks first.
+  // The prototype's head has two tools, the printer and the bell: the drawer and leaving are a touch on the shop.
+  // Android shows three buttons at most, hence two questions.
+  const askDrawer = () =>
+    drawer
+      ? Alert.alert('Ma caisse', `Ouverte depuis ${spoken(drawer.openedAt)}.`, [
+          { text: 'Annuler', style: 'cancel' },
+          { text: "Mouvement d'argent", onPress: () => router.push('/vendeur/mouvement') },
+          { text: 'Fermer la caisse', onPress: () => router.push('/vendeur/fermer') },
+        ])
+      : router.push('/vendeur/ouvrir')
   const askLeave = () =>
-    Alert.alert('Fermer la caisse ?', 'La personne suivante tapera son propre PIN.', [
-      { text: 'Annuler', style: 'cancel' },
-      {
-        text: 'Côté client',
-        onPress: async () => {
-          leave()
-          await chooseSide('customer')
-          router.replace('/')
+    Alert.alert(
+      till?.name ?? '',
+      'Changer de vendeur : la personne suivante tapera son propre PIN.',
+      [
+        { text: 'Ma caisse', onPress: askDrawer },
+        {
+          text: 'Côté client',
+          onPress: async () => {
+            leave()
+            await chooseSide('customer')
+            router.replace('/')
+          },
         },
-      },
-      { text: 'Fermer', onPress: leave },
-    ])
+        { text: 'Changer de vendeur', onPress: leave },
+      ],
+      { cancelable: true },
+    )
   // The shift is over (12 h, or the PIN was changed): the next person types theirs.
   const expired = [products.error, categories.error].some((e) => e instanceof ApiError && e.status === 401)
   useEffect(() => {
@@ -75,7 +85,7 @@ export default function Sell() {
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.bg }]} edges={['top']}>
       <View style={styles.head}>
-        <Pressable onPress={askLeave} accessibilityRole="button" accessibilityLabel="Fermer la caisse" style={styles.shopButton}>
+        <Pressable onPress={askLeave} accessibilityRole="button" accessibilityLabel="Ma caisse, changer de vendeur" style={styles.shopButton}>
           <ShopLogo name={till.name} logoId={till.logoId} size={42} />
           <View style={styles.who}>
             <Text style={[styles.shop, { color: c.text }]} numberOfLines={1}>

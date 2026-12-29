@@ -64,6 +64,7 @@ export function usePay() {
             router.replace('/vendeur/pin')
             return
           }
+          if (error instanceof ApiError && error.code === 'shift_required') return router.push('/vendeur/ouvrir')
           onRefused(error)
         },
       },
