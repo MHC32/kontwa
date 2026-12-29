@@ -21,13 +21,13 @@ devicesRouter.get('/devices', requireTeamRight('shops.read'), async (req, res) =
   const { kind, blocked } = z.object({ kind: z.enum(['till', 'phone']).optional(), blocked: z.stringbool().optional() }).parse(req.query)
   const { rows } = await pool.query(
     `SELECT * FROM (
-       SELECT 'till' AS kind, d.id, d.name, b.id AS "businessId", b.name AS "businessName", s.name AS place, d.last_seen_at AS "lastSeenAt",
+       SELECT 'till' AS kind, d.id, d.name, b.id AS "businessId", b.name AS "businessName", s.name AS place, d.last_seen_at AS "lastSeenAt", NULL::timestamptz AS "linkedAt",
               d.blocked_at IS NOT NULL AS blocked, CASE WHEN d.blocked_at IS NOT NULL THEN d.blocked_reason END AS "blockedReason",
               d.blocked_by_team IS NOT NULL AS "blockedByKontwa"
        FROM devices d JOIN stores s ON s.id = d.store_id JOIN businesses b ON b.id = s.business_id
        UNION ALL
-       -- ponytail: a phone has no "last seen" yet; the day it was linked stands in.
-       SELECT 'phone', p.id, 'Téléphone client', b.id, b.name, 'Client : ' || ${CUSTOMER_LABEL}, l.linked_at,
+       -- ponytail: a phone has no "last seen" yet (NULL, never made up); the day it was linked is given apart.
+       SELECT 'phone', p.id, 'Téléphone client', b.id, b.name, 'Client : ' || ${CUSTOMER_LABEL}, NULL, l.linked_at,
               p.blocked_at IS NOT NULL, CASE WHEN p.blocked_at IS NOT NULL THEN p.blocked_reason END, p.blocked_at IS NOT NULL
        FROM customer_phone_links l JOIN customers c ON c.id = l.customer_id JOIN customer_phones p ON p.id = l.phone_id
        JOIN businesses b ON b.id = c.business_id
@@ -88,6 +88,20 @@ const phoneAction =
       if (!rows[0])
         throw new HttpError(409, 'device_unchanged', block ? 'Ce téléphone est déjà bloqué, ou n’existe pas' : 'Ce téléphone n’est pas bloqué')
       const verb = block ? 'bloqué' : 'débloqué'
+      // Every shop that knows this customer is told, as for a till.
+      const { rows: shops } = await db.query<{ storeId: number; customer: string }>(
+        `SELECT s.id AS "storeId", ${CUSTOMER_LABEL} AS customer FROM customer_phone_links l JOIN customers c ON c.id = l.customer_id
+         JOIN stores s ON s.business_id = c.business_id WHERE l.phone_id = $1`,
+        [id.parse(req.params.id)],
+      )
+      for (const shop of shops) {
+        await notify(db, {
+          storeId: shop.storeId,
+          kind: 'device',
+          text: `Kontwa a ${verb} le téléphone de ${shop.customer} : ${reason}`,
+          minRole: 'manager',
+        })
+      }
       await audit(db, me, {
         type: 'device',
         action: block ? 'phone.blocked' : 'phone.unblocked',

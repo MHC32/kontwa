@@ -38,7 +38,11 @@ describe('tills', () => {
   it('a blocked till is out at its next request, and its sale waiting on it is taken once it is unblocked', async () => {
     const block = await post(support, `/admin/devices/tills/${tillId}/block`, { reason: 'Téléphone déclaré volé par le propriétaire' })
     expect(block.status).toBe(204)
-    const waiting = { ...sale, clientId: randomUUID() }
+    // A cash sale made without a network three days ago, still on the till.
+    const { rows: item } = await pool.query(`SELECT price_cents FROM products WHERE id = 1`)
+    const seller = (await pool.query(`SELECT id FROM employees WHERE role = 'seller' ORDER BY id LIMIT 1`)).rows[0].id
+    const soldAt = new Date(Date.now() - 3 * 86_400_000).toISOString()
+    const waiting = { ...sale, clientId: randomUUID(), offline: { soldAt, employeeId: seller, totalCents: item[0].price_cents } }
     const refused = await sell(waiting)
     expect(refused.status).toBe(401)
     expect(refused.body.error.code).toBe('device_blocked')
@@ -112,7 +116,10 @@ describe('customers’ phones', () => {
     expect(tap.body.error.code).toBe('phone_blocked')
 
     const list = (await request(app).get('/admin/devices?kind=phone').set('Cookie', support.cookie)).body.devices
-    expect(list).toMatchObject([{ kind: 'phone', place: 'Client : Fritz D.', blocked: true }])
+    expect(list).toMatchObject([{ kind: 'phone', place: 'Client : Fritz D.', blocked: true, lastSeenAt: null }])
+    expect(list[0].linkedAt).toBeTruthy()
+    const told = await pool.query(`SELECT text FROM notifications WHERE kind = 'device' ORDER BY id DESC LIMIT 1`)
+    expect(told.rows[0].text).toBe('Kontwa a bloqué le téléphone de Fritz D. : Téléphone volé, signalé par Fritz D.')
     expect((await post(support, `/admin/devices/phones/${phone.id}/unblock`, { reason: 'Téléphone retrouvé par Fritz D.' })).status).toBe(204)
     expect((await request(app).get('/customer/me').set('Authorization', `Bearer ${phone.token}`)).status).toBe(200)
   })
