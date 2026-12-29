@@ -39,9 +39,12 @@ export function addMonths(from: string, months: number): string {
 export const todayInHaiti = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE }).format(now)
 
 /** The state of a subscription on a given day. Everything else (lists, counters, the read-only lock) asks this. */
+/** Never paid: the last day of the trial is the due date, so the 7 days of grace apply to it too. */
+const dueOf = (sub: Pick<Subscription, 'paidUntil' | 'trialStartedOn'>) =>
+  sub.paidUntil ?? (sub.trialStartedOn ? addDays(sub.trialStartedOn, TRIAL_DAYS - 1) : null)
+
 export function statusOf(sub: Subscription, today: string): Status {
-  // Never paid: the last day of the trial is the due date, so the 7 days of grace apply to it too.
-  const dueOn = sub.paidUntil ?? (sub.trialStartedOn && addDays(sub.trialStartedOn, TRIAL_DAYS - 1))
+  const dueOn = dueOf(sub)
   if (sub.suspended) return { state: 'suspended', cause: 'team', dueOn, readOnly: true }
   if (!dueOn) return { state: 'trial', trialDay: 0, trialEndsOn: null, dueOn: null, readOnly: false }
   if (!sub.paidUntil && sub.trialStartedOn && today <= dueOn) {
@@ -58,13 +61,16 @@ export function statusOf(sub: Subscription, today: string): Status {
  * nothing is lost, nothing is given. Paid after the grace, or never paid before, it starts on the day of the payment.
  * Read from the dates only, not from a suspension by the team, so that time already paid for is never lost.
  */
-export function nextPaidUntil(sub: Pick<Subscription, 'paidUntil'>, plan: Plan, periods: number, paidOn: string): string {
+export function nextPaidUntil(sub: Pick<Subscription, 'paidUntil' | 'trialStartedOn'>, plan: Plan, periods: number, paidOn: string): string {
   const from = periodStart(sub, paidOn)
   return plan === 'week' ? addDays(from, 7 * periods) : addMonths(from, monthsGiven(periods))
 }
 
-export const periodStart = (sub: Pick<Subscription, 'paidUntil'>, paidOn: string) =>
-  sub.paidUntil && daysBetween(paidOn, sub.paidUntil) <= GRACE_DAYS ? sub.paidUntil : paidOn
+/** Decided by Hantz (29/12/2026): within the grace, from the old due date (the end of the trial included); once suspended, from the payment. */
+export function periodStart(sub: Pick<Subscription, 'paidUntil' | 'trialStartedOn'>, paidOn: string): string {
+  const due = dueOf(sub)
+  return due && daysBetween(paidOn, due) <= GRACE_DAYS ? due : paidOn
+}
 
 /** What the business owes for these periods, every shop counted. */
 export const expectedCents = (plan: Plan, periods: number, stores: number) => PRICE_CENTS[plan] * stores * periods
@@ -84,6 +90,7 @@ export const subscriptionsSql = SUBSCRIPTION
 // What the back-office may still change when it is read-only: what protects the shop, never what runs it.
 const STILL_ALLOWED: [method: string, path: RegExp][] = [
   ['PUT', /^\/devices\/\d+$/], // block a lost phone
+  ['POST', /^\/devices$/], // install a till in place of a broken one: the shop must go on selling
   ['PUT', /^\/employees\/\d+\/active$/], // shut out someone who left
   ['POST', /^\/notifications\/seen$/],
   ['PUT', /^\/push-tokens$/],

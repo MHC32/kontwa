@@ -49,17 +49,21 @@ describe('the rules of a subscription', () => {
 
   it('moves the due date as the console says', () => {
     // On time or late within the grace: the new period follows the old due date.
-    expect(nextPaidUntil({ paidUntil: '2027-01-03' }, 'month', 1, TODAY)).toBe('2027-02-03')
-    expect(nextPaidUntil({ paidUntil: '2026-12-24' }, 'month', 1, TODAY)).toBe('2027-01-24')
+    expect(nextPaidUntil({ trialStartedOn: null, paidUntil: '2027-01-03' }, 'month', 1, TODAY)).toBe('2027-02-03')
+    expect(nextPaidUntil({ trialStartedOn: null, paidUntil: '2026-12-24' }, 'month', 1, TODAY)).toBe('2027-01-24')
     // After the grace: from the day of the payment.
-    expect(nextPaidUntil({ paidUntil: '2026-12-15' }, 'month', 1, TODAY)).toBe('2027-01-29')
-    // Never paid: from the day of the payment too.
-    expect(nextPaidUntil({ paidUntil: null }, 'month', 3, TODAY)).toBe('2027-03-29')
+    expect(nextPaidUntil({ trialStartedOn: null, paidUntil: '2026-12-15' }, 'month', 1, TODAY)).toBe('2027-01-29')
+    // Never paid: the trial's last day is the old due date. Paid during the trial, no free day is lost;
+    // paid within the grace after it, the period follows it; long after it, from the day of the payment.
+    expect(nextPaidUntil({ trialStartedOn: '2026-12-27', paidUntil: null }, 'month', 1, TODAY)).toBe('2027-02-02')
+    expect(nextPaidUntil({ trialStartedOn: '2026-12-20', paidUntil: null }, 'month', 3, TODAY)).toBe('2027-03-26')
+    expect(nextPaidUntil({ trialStartedOn: '2026-11-01', paidUntil: null }, 'month', 3, TODAY)).toBe('2027-03-29')
+    expect(nextPaidUntil({ trialStartedOn: null, paidUntil: null }, 'month', 3, TODAY)).toBe('2027-03-29')
     // Twelve months give thirteen; weeks are seven days.
-    expect(nextPaidUntil({ paidUntil: '2027-04-01' }, 'month', 12, TODAY)).toBe('2028-05-01')
-    expect(nextPaidUntil({ paidUntil: '2026-12-31' }, 'week', 2, TODAY)).toBe('2027-01-14')
+    expect(nextPaidUntil({ trialStartedOn: null, paidUntil: '2027-04-01' }, 'month', 12, TODAY)).toBe('2028-05-01')
+    expect(nextPaidUntil({ trialStartedOn: null, paidUntil: '2026-12-31' }, 'week', 2, TODAY)).toBe('2027-01-14')
     // What counts is the day the money came in, not the day it is typed.
-    expect(nextPaidUntil({ paidUntil: '2026-12-15' }, 'month', 1, '2026-12-20')).toBe('2027-01-15')
+    expect(nextPaidUntil({ trialStartedOn: null, paidUntil: '2026-12-15' }, 'month', 1, '2026-12-20')).toBe('2027-01-15')
   })
 })
 
@@ -122,6 +126,10 @@ describe('with the API', () => {
       const shift = await till('/shifts', { clientId: randomUUID(), floatCents: 100_000 })
       expect(shift.status).toBe(201)
       expect((await till(`/shifts/${shift.body.id}/close`, { countedCents: 100_000 })).status).not.toBe(402)
+    })
+
+    it('the owner can still install a till in place of a broken one', async () => {
+      expect((await office('post', '/devices', { storeId: 1, name: 'Galaxy A16, comptoir' })).status).toBe(201)
     })
 
     it('the owner can still block a lost till', async () => {
