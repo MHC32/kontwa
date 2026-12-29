@@ -81,6 +81,14 @@ describe('the card of a business', () => {
     expect(card.subscription).toMatchObject({ state: 'active', plan: 'month', priceCents: 100_000 })
     expect(card.stores.length * card.subscription.priceCents).toBe(200_000) // one price per shop
     expect(card.payments).toEqual([])
+    expect(card.supportAccesses).toEqual([])
+    const support = await teamMember('support', 'Kervens Louis')
+    await request(app)
+      .post('/admin/businesses/1/support')
+      .set({ Cookie: support.cookie, Origin: 'http://localhost:5174' })
+      .send({ reason: 'L’imprimante ne sort plus le logo.' })
+    const visits = (await get(billing, '/admin/businesses/1')).body.supportAccesses
+    expect(visits).toMatchObject([{ memberName: 'Kervens Louis', memberRole: 'Support', reason: 'L’imprimante ne sort plus le logo.', open: true }])
     expect((await get(billing, '/admin/businesses/999')).status).toBe(404)
   })
 })

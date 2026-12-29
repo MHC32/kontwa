@@ -65,16 +65,36 @@ describe('inside the support view', () => {
   })
 
   it('reads what the owner sees, and never a PIN, a password nor a token', async () => {
+    const day = todayInHaiti()
     const paths = [
       '/me',
       '/stores',
-      `/reports/summary?from=${todayInHaiti()}&to=${todayInHaiti()}`,
+      `/reports/summary?from=${day}&to=${day}`,
+      `/reports/sales?from=${day}&to=${day}&by=item`,
+      `/reports/employees?from=${day}&to=${day}`,
       '/store/tickets',
       '/store/products',
+      '/store/products/1',
       '/categories',
+      '/modifiers',
       '/employees',
       '/employees/1',
       '/devices',
+      '/settings/receipt',
+      '/settings/rights',
+      '/settings/shifts',
+      '/settings/cards',
+      '/settings/points',
+      '/settings/card-rule',
+      '/store/payment-methods',
+      '/taxes',
+      '/discounts',
+      '/store/shifts',
+      '/stock/movements',
+      '/stock/counts',
+      '/stock/transfers',
+      '/stock/value',
+      '/restaurant',
     ]
     const secrets = (
       await pool.query<{ v: string }>(

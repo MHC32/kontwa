@@ -3,11 +3,13 @@ import { z } from 'zod'
 import { pool } from '../../db/pool.js'
 import { HttpError } from '../../http.js'
 import { TIMEZONE } from '../../period.js'
+import { supportVisits } from '../../routes/support-accesses.js'
 import { addDays, PRICE_CENTS, type Status, type Subscription, statusOf, subscriptionsSql, todayInHaiti } from '../../subscription.js'
 import { fold } from '../audit.js'
 import { requireTeamRight, teamOf } from '../auth.js'
 import { can } from '../rights.js'
 import { CUSTOMER_LABEL } from './devices.js'
+import { expireRequests } from './requests.js'
 
 export const businessesRouter = Router()
 businessesRouter.use(['/businesses', '/summary'], requireTeamRight('shops.read'))
@@ -69,6 +71,7 @@ businessesRouter.get('/businesses', async (req, res) => {
 /** The home screen: the four counters, what falls due this week, and what Kontwa received this month. */
 businessesRouter.get('/summary', async (_req, res) => {
   const me = teamOf(res.locals)
+  await expireRequests(pool)
   const all = await allBusinesses()
   const today = todayInHaiti()
   const week = addDays(today, 6)
@@ -103,9 +106,10 @@ businessesRouter.get('/summary', async (_req, res) => {
 /** A business's card: shops, people (accounts only, never a PIN), devices, subscription, payments, support visits. */
 businessesRouter.get('/businesses/:id', async (req, res) => {
   const businessId = id.parse(req.params.id)
+  await expireRequests(pool)
   const business = (await allBusinesses()).find((b) => b.id === businessId) // ponytail: the list's query, for one line
   if (!business) throw new HttpError(404, 'business_not_found', 'Ce commerce n’existe pas')
-  const [stores, employees, tills, phones, payments, requests, extra] = await Promise.all([
+  const [stores, employees, tills, phones, payments, requests, extra, visits] = await Promise.all([
     pool.query(
       `SELECT s.id, s.name, s.address, (SELECT count(*)::int FROM devices d WHERE d.store_id = s.id) AS tills,
               coalesce((SELECT ${NET} FROM tickets t WHERE t.store_id = s.id AND t.status = 'completed' AND t.created_at >= ${MONTH_START}), 0)::float
@@ -141,6 +145,7 @@ businessesRouter.get('/businesses/:id', async (req, res) => {
       businessId,
     ]),
     pool.query<{ suspendedReason: string | null }>('SELECT suspended_reason AS "suspendedReason" FROM businesses WHERE id = $1', [businessId]),
+    supportVisits(businessId), // the same list the owner sees
   ])
   res.json({
     ...business,
@@ -155,5 +160,6 @@ businessesRouter.get('/businesses/:id', async (req, res) => {
     devices: { tills: tills.rows, phones: phones.rows },
     payments: payments.rows,
     pendingRequests: requests.rows,
+    supportAccesses: visits,
   })
 })
