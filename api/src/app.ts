@@ -21,6 +21,7 @@ import { employeesRouter } from './routes/employees.js'
 import { familiesRouter } from './routes/families.js'
 import { imagesRouter, publicImagesRouter } from './routes/images.js'
 import { modifiersRouter } from './routes/modifiers.js'
+import { moncashRouter } from './routes/moncash.js'
 import { openTicketsRouter } from './routes/open-tickets.js'
 import { purchasesRouter } from './routes/purchases.js'
 import { reportsRouter } from './routes/reports.js'
@@ -46,6 +47,7 @@ const shopRouters = [
   devicesRouter,
   imagesRouter,
   settingsRouter,
+  moncashRouter,
   employeesRouter,
   catalogFilesRouter, // before catalogRouter, which would read "export" as an item
   catalogRouter,

@@ -8,7 +8,7 @@ export default defineConfig({
     env: {
       DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres:///kontwa_test',
       FAKE_MOBILE_DELAY_MS: '0',
-      MOBILE_PROVIDER: 'simulator', // never the real one, whatever api/.env says
+      MOBILE_SIMULATOR: 'on', // a shop without MonCash pays through the simulator; MonCash itself is a stand-in (moncash.test.ts)
       ALLOWED_ORIGINS: 'http://localhost:5173',
       ADMIN_ORIGINS: 'http://localhost:5174',
     },

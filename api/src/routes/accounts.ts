@@ -46,8 +46,8 @@ accountsRouter.post('/signup', async (req, res) => {
        VALUES ($1, 'Espèces', 'cash', 500), ($1, 'Carte', 'card', NULL), ($1, 'Carte du magasin', 'store_card', NULL)`,
       [storeId],
     )
-    // MonCash is offered when the server can really ask for it.
-    if (config.moncash) await db.query(`INSERT INTO payment_methods (store_id, name, kind) VALUES ($1, 'MonCash', 'mobile')`, [storeId])
+    // The MonCash button shows at the till once the owner connects their account (Réglages).
+    await db.query(`INSERT INTO payment_methods (store_id, name, kind) VALUES ($1, 'MonCash', 'mobile')`, [storeId])
     return { id: rows[0]!.id, fullName: body.fullName, role: 'owner' as const }
   }).catch(conflict)
   await openSession(res, employee.id)

@@ -91,14 +91,16 @@ settingsRouter.put('/settings/cards', requireRole('owner'), async (req, res) => 
 
 const COLUMNS = 'id, name, kind, active, rounding_step_cents AS "roundingStepCents", rounding_rule AS "roundingRule"'
 
-// What the till shows as payment buttons.
+// What the till shows as payment buttons. Mobile money only with the business's own MonCash account (it asks for the
+// customer's number), or the simulator outside production; otherwise the button is not there (`active` stays the owner's).
 settingsRouter.get('/payment-methods', async (_req, res) => {
-  const { storeId } = authOf(res.locals)
+  const { storeId, businessId } = authOf(res.locals)
   const { rows } = await pool.query(
-    `SELECT id, name, kind, rounding_step_cents AS "roundingStepCents", rounding_rule AS "roundingRule",
-            kind = 'mobile' AND $2 AS "asksPhone"
-     FROM payment_methods WHERE store_id = $1 AND active ORDER BY id`,
-    [storeId, config.moncash !== null],
+    `WITH moncash AS (SELECT EXISTS (SELECT 1 FROM moncash_accounts WHERE business_id = $2) AS connected)
+     SELECT id, name, kind, rounding_step_cents AS "roundingStepCents", rounding_rule AS "roundingRule",
+            kind = 'mobile' AND moncash.connected AS "asksPhone"
+     FROM payment_methods, moncash WHERE store_id = $1 AND active AND (kind <> 'mobile' OR moncash.connected OR $3) ORDER BY id`,
+    [storeId, businessId, config.mobileSimulator],
   )
   res.json({ paymentMethods: rows })
 })

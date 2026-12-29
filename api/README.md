@@ -72,3 +72,21 @@ go on. The owner may still install or block a till and deactivate an employee.
 `GET /admin/support/:accessId/view/<path>` answers with the shop's own GET routes, for an allowed list of screens, with
 the owner's view; anything else is refused, and keys that could hold a secret are removed from the answers. The owner
 lists the visits with `GET /support-accesses`.
+
+## MonCash, one account per business
+
+There is no MonCash key in `.env`: each owner connects their own merchant account, and only the owner sees it
+(`GET`, `PUT` and `DELETE /settings/moncash`, never in the support view).
+
+- `PUT` asks MonCash for a token with the keys (no payment is made). Refused: `422 moncash_refused`; no answer:
+  `502 moncash_unreachable`. In both cases nothing changes, and keys already there keep working.
+- The secret is sealed with **AES-256-GCM** (`src/secrets.ts`) under `ENCRYPTION_KEY`, 64 hexadecimal characters, required
+  in production: `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`. Keep a copy: lost, every
+  owner has to connect MonCash again. The secret never comes back through the API, sealed or not: only its last 3
+  characters (`secretEnd`).
+- Each payment request remembers the account it was made with, and is only checked with that one.
+- A request answers `expiresAt` (10 minutes after it, Kontwa's rule: the Merchant API documents none) and, once paid,
+  MonCash's `transactionId`. `POST /payment-intents/:id/cancel` gives up on a request still waiting; paid meanwhile, it
+  answers `accepted`. Money confirmed after a cancel is still counted, and offered at the till (`/payment-intents/unused`).
+- Without an account, `/payment-methods` leaves mobile money out and a request is refused (`409 moncash_not_connected`),
+  unless the simulator runs: by default outside production only, or with `MOBILE_SIMULATOR=on`.

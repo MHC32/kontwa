@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import request from 'supertest'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from '../src/app.js'
+import { config } from '../src/config.js'
 import { migrate } from '../src/db/migrate.js'
 import { pool } from '../src/db/pool.js'
 import { DEMO_EMAIL, DEMO_PASSWORD, seed } from '../src/db/seed.js'
@@ -29,6 +30,7 @@ const accepted = async () => {
 }
 
 beforeEach(async () => {
+  config.mobileSimulator = true
   await migrate()
   await seed()
   token = (await request(app).post('/auth/login').send({ identifier: DEMO_EMAIL, password: DEMO_PASSWORD })).body.token
@@ -117,5 +119,29 @@ describe('provider callback', () => {
 
   it('answers 404 for an unknown reference', async () => {
     expect((await decide('SIM-unknown', 'accepted')).status).toBe(404)
+  })
+})
+
+describe('without a MonCash account', () => {
+  it('the simulator answers outside production, and the till may cancel', async () => {
+    const methods = (await request(app).get('/payment-methods').set(auth())).body.paymentMethods
+    expect(methods.find((m: { kind: string }) => m.kind === 'mobile')).toMatchObject({ id: mobileId, asksPhone: false })
+    const intent = (await newIntent()).body
+    expect(intent).toMatchObject({ provider: 'simulator', transactionId: null })
+    expect((await request(app).post(`/payment-intents/${intent.id}/cancel`).set(auth())).body.status).toBe('cancelled')
+    // A signed answer that comes later is still counted: the money was received.
+    expect((await decide(intent.providerRef, 'declined')).status).toBe(200)
+    expect((await decide(intent.providerRef, 'accepted')).status).toBe(200)
+    expect((await request(app).get(`/payment-intents/${intent.id}`).set(auth())).body.status).toBe('accepted')
+  })
+
+  it('in production, MonCash is not offered, and a request is refused with a clear message', async () => {
+    config.mobileSimulator = false
+    const methods = (await request(app).get('/payment-methods').set(auth())).body.paymentMethods
+    expect(methods.map((m: { kind: string }) => m.kind)).not.toContain('mobile')
+    const res = await newIntent()
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('moncash_not_connected')
+    expect(Number((await pool.query('SELECT count(*) FROM payment_intents')).rows[0].count)).toBe(0)
   })
 })

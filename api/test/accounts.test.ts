@@ -36,7 +36,8 @@ it('opens a shop of its own, ready to sell, and signs its owner in', async () =>
   expect((await call('get', '/me')).body).toMatchObject({ email: 'rose@kontwa.test', store: { name: 'Chez Rose' }, stores: [{ name: 'Chez Rose' }] })
   expect((await call('get', '/store/products')).body.products).toEqual([]) // nothing of the demo shop
   const methods = (await call('get', '/payment-methods')).body.paymentMethods
-  expect(methods.map((m: { kind: string }) => m.kind)).toEqual(['cash', 'card', 'store_card'])
+  // MonCash shows on the simulator here (tests); in production, once the owner connects their account.
+  expect(methods.map((m: { kind: string }) => m.kind)).toEqual(['cash', 'card', 'store_card', 'mobile'])
 
   const item = { name: 'Savon', categoryId: null, priceCents: 5_000, costCents: null, soldBy: 'unit', sku: null, barcode: null }
   const { body: soap } = await call('post', '/store/products', { ...item, trackStock: true, lowStockAt: null, stock: 3 })

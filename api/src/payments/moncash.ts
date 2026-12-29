@@ -6,7 +6,13 @@ import { z } from 'zod'
 // real customer, because the sandbox refuses every test account. The other answers follow the documentation (see the tests).
 
 export type MonCashConfig = { baseUrl: string; clientId: string; clientSecret: string; timeoutMs: number }
-export const MONCASH_URLS = { sandbox: 'https://sandbox.moncashbutton.digicelgroup.com/MerChantApi' }
+export type MonCashMode = 'sandbox' | 'live'
+export const MONCASH_URLS: Record<MonCashMode, string> = {
+  sandbox: 'https://sandbox.moncashbutton.digicelgroup.com/MerChantApi',
+  // NOT checked: by analogy with the other MonCash API, whose live address only drops "sandbox.". A wrong one fails at the
+  // owner's "Vérifier et enregistrer", and nothing is saved.
+  live: 'https://moncashbutton.digicelgroup.com/MerChantApi',
+}
 
 export type MonCashState = { state: 'paid'; transactionId: string; amountCents: number } | { state: 'pending' } | { state: 'unknown' } // MonCash never heard of this reference
 export type MonCashRequest = { reference: string; phone: string; amountCents: number }
@@ -21,6 +27,10 @@ const paidAnswer = z.object({
 
 /** MonCash did not answer, or not in a way we understand. It says nothing about the payment. */
 export class MonCashUnreachable extends Error {}
+/** MonCash answered, and refuses these keys: wrong, revoked, or of a blocked account. */
+export class MonCashRefused extends Error {}
+
+export type MonCash = ReturnType<typeof createMonCash>
 
 export function createMonCash(config: MonCashConfig) {
   let token: { value: string; until: number } | null = null
@@ -44,6 +54,7 @@ export function createMonCash(config: MonCashConfig) {
       },
       body: 'scope=read,write&grant_type=client_credentials',
     })
+    if (status >= 400 && status < 500) throw new MonCashRefused(`MonCash refused the keys (${status})`)
     const answer = tokenAnswer.safeParse(body)
     if (status !== 200 || !answer.success) throw new MonCashUnreachable(`MonCash gave no token (${status})`)
     // A token lives 59 seconds: renewed a little early, so it cannot die on the way.
@@ -86,5 +97,11 @@ export function createMonCash(config: MonCashConfig) {
     }
   }
 
-  return { ask, check }
+  /** Asks for a token with these keys, and nothing else: no payment is made. Throws MonCashRefused or MonCashUnreachable. */
+  async function verify(): Promise<void> {
+    token = null
+    await accessToken()
+  }
+
+  return { ask, check, verify }
 }
