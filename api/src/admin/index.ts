@@ -3,6 +3,7 @@ import { HttpError } from '../http.js'
 import { checkOrigin, requireTeam, teamAuthRouter, teamOf } from './auth.js'
 import { can, ROLE_LABELS, TEAM_RIGHTS, type TeamRight } from './rights.js'
 import { journalRouter } from './routes/journal.js'
+import { teamRouter } from './routes/team.js'
 
 /** The API of the Kontwa team console, under /admin. Shops never reach it, and it never falls through to theirs. */
 export const adminRouter = Router()
@@ -21,7 +22,7 @@ adminRouter.get('/rights', (_req, res) => {
   res.json({ roles: ROLE_LABELS, rights: TEAM_RIGHTS })
 })
 
-adminRouter.use(journalRouter)
+adminRouter.use(journalRouter, teamRouter)
 
 adminRouter.use(() => {
   throw new HttpError(404, 'not_found', 'Cette adresse n’existe pas dans la console')
