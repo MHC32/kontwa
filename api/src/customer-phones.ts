@@ -36,8 +36,8 @@ export async function readPhone(code: string, till: { businessId: number; storeI
   if (!id) throw unreadable()
   const phoneId = Number(id)
   const usePoints = points === '1'
-  const { rows } = await pool.query<{ token_hash: string; customer_id: number | null }>(
-    `SELECT p.token_hash, (SELECT l.customer_id FROM customer_phone_links l JOIN customers c ON c.id = l.customer_id
+  const { rows } = await pool.query<{ token_hash: string; customer_id: number | null; blocked: boolean }>(
+    `SELECT p.token_hash, p.blocked_at IS NOT NULL AS blocked, (SELECT l.customer_id FROM customer_phone_links l JOIN customers c ON c.id = l.customer_id
                            WHERE l.phone_id = p.id AND c.business_id = $2) AS customer_id
      FROM customer_phones p WHERE p.id = $1`,
     [phoneId, till.businessId],
@@ -52,6 +52,7 @@ export async function readPhone(code: string, till: { businessId: number; storeI
   const window = [current, current - 1, current + 1].find(same)
   if (window === undefined) throw tooOld()
   // Only now, with a true code: a guess tells nothing about who is a customer where.
+  if (phone.blocked) throw phoneBlocked() // the code is made on the phone, offline: the block must hold here too
   if (!phone.customer_id) throw new HttpError(404, 'phone_not_linked', 'Ce téléphone n’est pas encore lié à ce magasin')
   const once = await pool.query('UPDATE customer_phones SET last_window = $2 WHERE id = $1 AND last_window < $2', [phoneId, window])
   if (!once.rowCount) throw tooOld()
@@ -73,12 +74,16 @@ export const newLinkCode = () => Array.from({ length: 8 }, () => LETTERS[randomI
 /** "k7qm 2xpa" is what someone types. */
 export const cleanLinkCode = (typed: string) => typed.toUpperCase().replace(/[^A-Z0-9]/g, '')
 
-export type Phone = { id: number; tokenHash: string }
+export type Phone = { id: number; tokenHash: string; blocked: boolean }
+const phoneBlocked = () => new HttpError(403, 'phone_blocked', 'Ce téléphone est bloqué par Kontwa : le client peut payer autrement')
 
 export async function phoneOf(authorization: string | undefined): Promise<Phone | null> {
   const token = authorization?.replace(/^Bearer /, '')
   if (!token) return null
-  const { rows } = await pool.query<Phone>('SELECT id, token_hash AS "tokenHash" FROM customer_phones WHERE token_hash = $1', [hashToken(token)])
+  const { rows } = await pool.query<Phone>(
+    'SELECT id, token_hash AS "tokenHash", blocked_at IS NOT NULL AS blocked FROM customer_phones WHERE token_hash = $1',
+    [hashToken(token)],
+  )
   return rows[0] ?? null
 }
 
@@ -86,6 +91,7 @@ export async function phoneOf(authorization: string | undefined): Promise<Phone 
 export const requirePhone: RequestHandler = async (req, res, next) => {
   const phone = await phoneOf(req.headers.authorization)
   if (!phone) throw new HttpError(401, 'phone_unknown', 'Ce téléphone n’est plus lié : demandez un nouveau code au magasin')
+  if (phone.blocked) throw phoneBlocked()
   res.locals.phone = phone
   next()
 }

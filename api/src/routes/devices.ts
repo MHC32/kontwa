@@ -39,10 +39,21 @@ devicesRouter.get('/devices', requireRole('manager'), async (_req, res) => {
 // Blocking works at the very next request, even in the middle of a shift (see requireAuth).
 devicesRouter.put('/devices/:id', requireRight('settings'), async (req, res) => {
   const body = z.object({ name, blocked: z.boolean() }).parse(req.body)
-  const { rowCount } = await pool.query(
-    'UPDATE devices SET name = $3, blocked_at = CASE WHEN $4 THEN coalesce(blocked_at, now()) END WHERE id = $1 AND store_id = $2',
-    [id.parse(req.params.id), authOf(res.locals).storeId, body.name, body.blocked],
+  const deviceId = id.parse(req.params.id)
+  const { storeId } = authOf(res.locals)
+  const { rows } = await pool.query<{ kontwa: boolean }>(
+    'SELECT blocked_by_team IS NOT NULL AS kontwa FROM devices WHERE id = $1 AND store_id = $2',
+    [deviceId, storeId],
   )
-  if (!rowCount) throw new HttpError(404, 'device_not_found', 'Appareil introuvable')
+  if (!rows[0]) throw new HttpError(404, 'device_not_found', 'Appareil introuvable')
+  // Blocked by the Kontwa team (a stolen phone, a fraud): only the team lifts it, after checking.
+  if (rows[0].kontwa && !body.blocked)
+    throw new HttpError(403, 'blocked_by_kontwa', 'Kontwa a bloqué cet appareil : contactez Kontwa pour le débloquer')
+  await pool.query('UPDATE devices SET name = $3, blocked_at = CASE WHEN $4 THEN coalesce(blocked_at, now()) END WHERE id = $1 AND store_id = $2', [
+    deviceId,
+    storeId,
+    body.name,
+    body.blocked,
+  ])
   res.status(204).end()
 })

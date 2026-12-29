@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { HttpError } from '../http.js'
 import { checkOrigin, requireTeam, teamAuthRouter, teamOf } from './auth.js'
 import { can, ROLE_LABELS, TEAM_RIGHTS, type TeamRight } from './rights.js'
+import { devicesRouter } from './routes/devices.js'
 import { journalRouter } from './routes/journal.js'
 import { paymentsRouter } from './routes/payments.js'
 import { requestsRouter } from './routes/requests.js'
@@ -24,7 +25,7 @@ adminRouter.get('/rights', (_req, res) => {
   res.json({ roles: ROLE_LABELS, rights: TEAM_RIGHTS })
 })
 
-adminRouter.use(journalRouter, teamRouter, paymentsRouter, requestsRouter)
+adminRouter.use(journalRouter, teamRouter, paymentsRouter, requestsRouter, devicesRouter)
 
 adminRouter.use(() => {
   throw new HttpError(404, 'not_found', 'Cette adresse n’existe pas dans la console')
