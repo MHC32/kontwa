@@ -13,6 +13,7 @@ import { Icon } from '../../ui/Icon'
 import { PillNav } from '../../ui/PillNav'
 import { QrCode } from '../../ui/QrCode'
 import { Sun } from '../../ui/Sun'
+import { Switch } from '../../ui/Switch'
 import { Title } from '../../ui/Title'
 
 const R = 111
@@ -141,16 +142,7 @@ export default function Pay() {
                 {shops ? `Jusqu’à ${formatWhole(most * 100)} sur cet achat` : 'Vos points dans ce magasin'}
               </Text>
             </View>
-            <Pressable
-              accessibilityRole="switch"
-              accessibilityLabel="Utiliser mes points"
-              accessibilityState={{ checked: usePoints }}
-              hitSlop={10}
-              onPress={() => setUsePoints(!usePoints)}
-              style={[styles.switch, { backgroundColor: usePoints ? c.strong : c.line }]}
-            >
-              <View style={[styles.knob, usePoints ? styles.knobOn : styles.knobOff]} />
-            </Pressable>
+            <Switch label="Utiliser mes points" on={usePoints} onChange={setUsePoints} />
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -208,8 +200,4 @@ const styles = StyleSheet.create({
   useText: { flex: 1 },
   useTitle: { fontFamily: font.bold, fontSize: 16 },
   useSmall: { fontFamily: font.text, fontSize: 13.8 },
-  switch: { width: 52, height: 32, borderRadius: 16 },
-  knob: { position: 'absolute', top: 4, width: 24, height: 24, borderRadius: 12, backgroundColor: '#fff' },
-  knobOn: { right: 4 },
-  knobOff: { right: 24 },
 })

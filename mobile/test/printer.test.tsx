@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native'
 import type { PrinterErrorCode } from 'expo-escpos-printer'
 import { type ReactElement, type ReactNode, useEffect } from 'react'
+import PrinterScreen from '../src/app/vendeur/imprimante'
 import Receipt from '../src/app/vendeur/recu'
 import { BasketProvider, useBasket } from '../src/lib/basket'
 import type { Sale } from '../src/lib/checkout'
@@ -137,4 +138,51 @@ test('every error code has its own words for the seller; a cut line says to look
   expect(printerError({ code: 'PARTIAL_WRITE' })).toMatch(/papier avant de réimprimer/)
   expect(printerError({ code: 'BLUETOOTH_OFF' })).toMatch(/Bluetooth est éteint/)
   expect(printerError(new Error('anything'))).toBe('L’impression a échoué. Réessayez.')
+})
+
+test('screen 14: the settings answer at once and are kept on the phone', async () => {
+  await show(<PrinterScreen />)
+  expect(await screen.findByText('PT-210')).toBeOnTheScreen()
+  expect(screen.getByText('Connectée, Bluetooth')).toBeOnTheScreen()
+  // The printer in use is not offered again; the other devices are.
+  expect(await screen.findByRole('button', { name: 'Utiliser Casque' })).toBeOnTheScreen()
+  expect(screen.queryByRole('button', { name: 'Utiliser PT-210' })).toBeNull()
+
+  const minus = screen.getByRole('button', { name: 'Moins' })
+  const plus = screen.getByRole('button', { name: 'Plus' })
+  expect(minus).toBeDisabled()
+  await fireEvent.press(screen.getByRole('button', { name: '80 mm' }))
+  await fireEvent.press(screen.getByRole('switch', { name: 'Après chaque vente' }))
+  await fireEvent.press(plus)
+  await fireEvent.press(plus)
+  await fireEvent.press(screen.getByRole('switch', { name: 'Ouvrir le tiroir' }))
+
+  expect(screen.getByText('3')).toBeOnTheScreen()
+  expect(plus).toBeDisabled()
+  expect(screen.getByRole('button', { name: '80 mm' })).toBeSelected()
+  expect(screen.getByRole('switch', { name: 'Après chaque vente' })).not.toBeChecked()
+  expect(screen.getByRole('switch', { name: 'Ouvrir le tiroir' })).toBeChecked()
+  await waitFor(() => expect(JSON.parse(keystore.get('kontwa.printer.settings')!)).toEqual({ paper: '80mm', auto: false, copies: 3, drawer: true }))
+
+  // The app opened again: the same settings come back from the phone.
+  await wakePrinter()
+  expect(screen.getByText('3')).toBeOnTheScreen()
+  expect(screen.getByRole('button', { name: '80 mm' })).toBeSelected()
+
+  // The test receipt follows the paper chosen.
+  await fireEvent.press(screen.getByRole('button', { name: 'Imprimer un essai' }))
+  await waitFor(() => expect(printer.print).toHaveBeenCalledTimes(1))
+  expect(text(sent(0))).toContain('-'.repeat(48))
+  expect(text(sent(0))).not.toContain(text(DRAWER))
+})
+
+test('screen 14: another paired printer is chosen and kept', async () => {
+  await show(<PrinterScreen />)
+  await fireEvent.press(await screen.findByRole('button', { name: 'Utiliser Casque' }))
+  // PT-210 goes back to the list, Casque into the card.
+  expect(await screen.findByRole('button', { name: 'Utiliser PT-210' })).toBeOnTheScreen()
+  expect(screen.queryByRole('button', { name: 'Utiliser Casque' })).toBeNull()
+  expect(screen.getByText('Casque')).toBeOnTheScreen()
+  expect(printer.connect).toHaveBeenLastCalledWith('00:00:00:00:00:09')
+  expect(JSON.parse(keystore.get('kontwa.printer')!)).toEqual({ address: '00:00:00:00:00:09', name: 'Casque' })
 })
