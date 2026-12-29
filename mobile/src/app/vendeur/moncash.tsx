@@ -50,7 +50,7 @@ export default function MonCash() {
   // Paid to this shop after a seller stopped waiting, never on a ticket: the same amount is likely this customer.
   const late = unused.data?.intents.filter((i) => i.amountCents === amount && !taken.includes(i.id)) ?? []
 
-  const expired = (error: unknown) => {
+  const signedOut = (error: unknown) => {
     if (!(error instanceof ApiError && error.status === 401)) return false
     start(null)
     router.replace('/vendeur/pin')
@@ -68,15 +68,16 @@ export default function MonCash() {
     renewAsk() // the same request would only bring back the same refusal
     setEnded('declined')
   }, [part, dropPart, renewAsk])
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `expired` changes at each render, the error does not
-  useEffect(() => void expired(intent.error), [intent.error])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `signedOut` changes at each render, the error does not
+  useEffect(() => void signedOut(intent.error), [intent.error])
 
   // Time is up: one last question, since the customer may have just confirmed. Never "not paid": MonCash says no such thing.
   const closing = useRef<number>(undefined)
   const timeUp = part?.status === 'pending' && now >= part.until
   useEffect(() => {
-    if (!timeUp || !part || closing.current === part.intentId) return
-    closing.current = part.intentId
+    // Keyed by the end, not the request: the same request asked again has a new one.
+    if (!timeUp || !part || closing.current === part.until) return
+    closing.current = part.until
     intent.refetch().then(({ data }) => {
       if (data?.status !== 'pending') return
       dropPart(part)
@@ -136,7 +137,7 @@ export default function MonCash() {
             until: Date.now() + MONCASH_WAIT_MS,
           })
         },
-        onError: expired,
+        onError: signedOut,
       },
     )
   }

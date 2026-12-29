@@ -18,6 +18,8 @@ const light = {
   onTint: '#7a3521',
   slot: '#2b3060',
   danger: '#b3261e',
+  // Money received, on screen 19.
+  ok: '#2f8f63',
   // The soft light behind the first screen: three blurred discs, no shadows.
   halo1: '#c3cdf7',
   halo2: '#e6daf3',
@@ -39,6 +41,7 @@ const dark: typeof light = {
   onTint: '#ffd0c0',
   slot: '#0b0d1c',
   danger: '#ffb4ab',
+  ok: '#7fd8a8',
   halo1: '#2a3170',
   halo2: '#3a305c',
   halo3: '#6b4358',

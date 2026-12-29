@@ -147,6 +147,12 @@ export default function Checkout() {
             </View>
           </>
         )}
+        {/* Not drawn on screen 4: the way to screen 19, as quiet as the QR code link of screen 5. */}
+        {left > 0 && !asking && (
+          <Pressable accessibilityRole="button" onPress={() => router.push('/vendeur/plusieurs')} style={styles.split}>
+            <Text style={[styles.splitText, { color: c.strong }]}>Payer en plusieurs fois</Text>
+          </Pressable>
+        )}
       </ScrollView>
 
       <Pressable
@@ -203,6 +209,8 @@ const styles = StyleSheet.create({
   way: { width: '48.5%', flexGrow: 1, minHeight: 76, borderRadius: 20, paddingVertical: 13, paddingHorizontal: 14, borderWidth: 2, gap: 6 },
   wayName: { fontFamily: font.bold, fontSize: 16, lineHeight: 23 },
   wayHint: { fontFamily: font.text, fontSize: 13.1, lineHeight: 23 },
+  split: { alignSelf: 'center', marginTop: 6, padding: 10 },
+  splitText: { fontFamily: font.medium, fontSize: 15 },
   cash: { paddingHorizontal: 18, paddingTop: 16 },
   cashTitle: { fontFamily: font.bold, fontSize: 15.2 },
   notes: { flexDirection: 'row', gap: 8, marginTop: 9 },

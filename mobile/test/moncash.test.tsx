@@ -197,6 +197,12 @@ test('no answer in time: one last question, then “Pas de réponse”, never �
   expect(calls.filter((c) => c.path === '/payment-intents/5').length).toBeGreaterThan(asked)
   expect(screen.getByText(/rien ne sera perdu/)).toBeOnTheScreen()
   expect(sales(calls)).toHaveLength(0)
+  // Asked again: the same request, so a customer who pays late is never asked twice; and a new wait.
+  await fireEvent.press(screen.getByRole('button', { name: 'Demander encore' }))
+  await ask()
+  expect(await screen.findByRole('header', { name: 'Le client confirme' })).toBeOnTheScreen()
+  const [first, second] = asks(calls).map((c) => (c.body as { clientId: string }).clientId)
+  expect(second).toBe(first)
 })
 
 test('cancelled: back to the number; the money paid late shows, and “C’est ce client” records it', async () => {
