@@ -35,6 +35,7 @@ import { storesRouter } from './routes/stores.js'
 import { taxesRouter } from './routes/taxes.js'
 import { ticketsRouter } from './routes/tickets.js'
 import { timecardsRouter } from './routes/timecards.js'
+import { requireWritable, subscriptionRouter } from './subscription.js'
 
 export function createApp() {
   const app = express()
@@ -55,6 +56,7 @@ export function createApp() {
   app.use('/customer', customerAppRouter) // the customer's phone has its own token
   app.use(
     requireAuth,
+    requireWritable, // after the grace, an unpaid back-office reads but no longer writes; the till always sells
     storeRouter,
     storesRouter,
     devicesRouter,
@@ -84,6 +86,7 @@ export function createApp() {
     intentsRouter,
     notificationsRouter,
     pushRouter,
+    subscriptionRouter,
   )
 
   app.use(errorHandler)

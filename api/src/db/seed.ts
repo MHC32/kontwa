@@ -73,7 +73,10 @@ export async function seed(): Promise<void> {
   await pool.query(
     'TRUNCATE shift_movements, shifts, discounts, purchase_receipt_items, purchase_receipts, purchase_order_items, purchase_orders, suppliers, stock_movements, stock_transfer_items, stock_transfers, stock_count_items, stock_counts, store_card_events, store_card_movements, store_cards, customers, images, sessions, categories, attempts, payments, payment_intents, payment_methods, ticket_items, tickets, products, employee_stores, store_products, employees, stores, businesses RESTART IDENTITY CASCADE',
   )
-  const business = await pool.query<{ id: number }>(`INSERT INTO businesses (name) VALUES ('Boutik Solèy') RETURNING id`)
+  // Paid a year ahead: the demo must never turn read-only in the middle of a showing.
+  const business = await pool.query<{ id: number }>(
+    `INSERT INTO businesses (name, trial_started_on, paid_until) VALUES ('Boutik Solèy', current_date, current_date + 365) RETURNING id`,
+  )
   const businessId = business.rows[0]!.id
   const store = await pool.query<{ id: number }>(
     `INSERT INTO stores (business_id, name, address, receipt_footer) VALUES ($1, $2, $3, $4) RETURNING id`,
