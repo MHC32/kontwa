@@ -116,6 +116,38 @@ describe('the favorites of a shop', () => {
     await request(app).put(`/store/products/${first}/archived`).set(as(owner)).send({ archived: false })
     expect((await item(first!)).favorite).toBe(false) // back in sale, not back among the favorites
   })
+
+  it('are never given to an item the till does not show', async () => {
+    await request(app).put(`/store/products/${RICE}/archived`).set(as(owner)).send({ archived: true })
+    expect((await save(RICE, { favorite: true })).status).toBe(200) // a sheet opened before it was archived
+    await request(app).put(`/store/products/2/stores/1`).set(as(owner)).send({ priceCents: null, lowStockAt: null, available: false })
+    expect((await save(2, { favorite: true })).status).toBe(200)
+    expect((await pool.query('SELECT count(*)::int AS n FROM store_products WHERE favorite')).rows[0].n).toBe(0)
+  })
+
+  it('leave with every version of a family archived', async () => {
+    const version = (optionValues: string[]) => ({
+      optionValues,
+      priceCents: 500,
+      costCents: null,
+      sku: null,
+      barcode: null,
+      lowStockAt: null,
+      stock: 0,
+    })
+    const family = { name: 'T-shirt', categoryId: null, soldBy: 'unit', trackStock: false, options: ['Taille'] }
+    const { id } = (
+      await request(app)
+        .post('/store/families')
+        .set(as(owner))
+        .send({ ...family, variants: [version(['S']), version(['M'])] })
+    ).body
+    const { rows } = await pool.query<{ id: number }>('SELECT id FROM products WHERE family_id = $1 ORDER BY id', [id])
+    for (const v of rows) expect((await save(v.id, { favorite: true })).status).toBe(200)
+    expect(await tillFavorites()).toHaveLength(2)
+    expect((await request(app).put(`/store/families/${id}/archived`).set(as(owner)).send({ archived: true })).status).toBe(204)
+    expect((await pool.query('SELECT count(*)::int AS n FROM store_products WHERE favorite')).rows[0].n).toBe(0)
+  })
 })
 
 describe('the favorites in the catalog file', () => {
@@ -139,6 +171,12 @@ describe('the favorites in the catalog file', () => {
     await send(`Code;Nom\r\n${RICE};Riz\r\n`)
     expect((await item(RICE)).favorite).toBe(true)
     await send(`Code;Nom;Favori\r\n${RICE};Riz;\r\n`)
+    expect((await item(RICE)).favorite).toBe(false)
+  })
+
+  it('are never given to an archived item', async () => {
+    await request(app).put(`/store/products/${RICE}/archived`).set(as(owner)).send({ archived: true })
+    expect((await send(`Code;Nom;Favori\r\n${RICE};Riz;oui\r\n`)).body.saved).toBe(true)
     expect((await item(RICE)).favorite).toBe(false)
   })
 

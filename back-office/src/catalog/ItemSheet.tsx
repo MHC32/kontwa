@@ -254,12 +254,15 @@ function ItemForm({ item, categories, onClose }: { item: Item | undefined; categ
           </p>
         )}
         <Check label="Prix saisi à la caisse (recharge, service)" checked={form.priceAtTill} onChange={(priceAtTill) => set({ priceAtTill })} />
-        <Check
-          label="Favori à la caisse"
-          hint="dans le premier onglet, sur le web et l’app"
-          checked={form.favorite}
-          onChange={(favorite) => set({ favorite })}
-        />
+        {/* Archived or not sold in this shop, the till does not show it: no favorite either (the API keeps none). */}
+        {(!item || (item.available && !item.archived)) && (
+          <Check
+            label="Favori à la caisse"
+            hint="dans le premier onglet, sur le web et l’app"
+            checked={form.favorite}
+            onChange={(favorite) => set({ favorite })}
+          />
+        )}
 
         {taxes.length > 0 && (
           <fieldset className="grid gap-2">

@@ -6,7 +6,7 @@ import { COST } from '../components.js'
 import { cell, columnsAt, money, parseCsv, plain, sendCsv } from '../csv.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
-import { addItems, assertFavorites, assertNeverSold, catalogConflict, itemFields, wholeUnits } from './catalog.js'
+import { addItems, assertFavorites, assertNeverSold, catalogConflict, favoriteSet, itemFields, wholeUnits } from './catalog.js'
 
 // The whole catalog as a spreadsheet: taken out, changed, and put back.
 export const catalogFilesRouter = Router()
@@ -166,13 +166,11 @@ async function writeRow(db: pg.PoolClient, me: Auth, read: (column: Column) => s
             description = $10 WHERE id = $1`,
     [before.id, item.name, item.categoryId, item.priceCents, item.costCents, item.soldBy, item.sku, item.barcode, item.trackStock, item.description],
   )
-  await db.query('UPDATE store_products SET low_stock_at = $3, ideal_stock = $4, favorite = $5 WHERE store_id = $1 AND product_id = $2', [
-    me.storeId,
-    before.id,
-    item.lowStockAt,
-    item.idealStock,
-    item.favorite,
-  ])
+  await db.query(
+    `UPDATE store_products sp SET low_stock_at = $3, ideal_stock = $4, ${favoriteSet(5)}
+     FROM products p WHERE p.id = sp.product_id AND sp.store_id = $1 AND sp.product_id = $2`,
+    [me.storeId, before.id, item.lowStockAt, item.idealStock, item.favorite],
+  )
   return 'updated'
 }
 

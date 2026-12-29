@@ -199,15 +199,17 @@ familiesRouter.put('/store/families/:id/archived', requireRight('items'), async 
   const { archived } = z.object({ archived: z.boolean() }).parse(req.body)
   const { businessId } = authOf(res.locals)
   const familyId = id.parse(req.params.id)
-  const { rowCount } = await pool.query(
-    'UPDATE products SET archived_at = CASE WHEN $3::boolean THEN coalesce(archived_at, now()) END WHERE family_id = $1 AND business_id = $2',
-    [familyId, businessId, archived],
-  )
-  if (!rowCount) throw familyNotFound()
-  if (archived)
-    await pool.query(
-      'UPDATE store_products SET favorite = false WHERE favorite AND product_id IN (SELECT id FROM products WHERE family_id = $1 AND business_id = $2)',
-      [familyId, businessId],
+  await withTransaction(async (db) => {
+    const { rowCount } = await db.query(
+      'UPDATE products SET archived_at = CASE WHEN $3::boolean THEN coalesce(archived_at, now()) END WHERE family_id = $1 AND business_id = $2',
+      [familyId, businessId, archived],
     )
+    if (!rowCount) throw familyNotFound()
+    if (archived)
+      await db.query(
+        'UPDATE store_products SET favorite = false WHERE favorite AND product_id IN (SELECT id FROM products WHERE family_id = $1 AND business_id = $2)',
+        [familyId, businessId],
+      )
+  })
   res.status(204).end()
 })

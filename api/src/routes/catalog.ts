@@ -94,6 +94,8 @@ export const itemNotFound = () => new HttpError(404, 'product_not_found', 'Artic
 
 /** What a till shows on its first tab. Loyverse keeps as many: more would no longer fit on one screen. */
 export const MAX_FAVORITES = 30
+/** The favorite asked for ($n, null: unchanged), for an item the till of the shop shows: a hidden one would hold a place for nothing. */
+export const favoriteSet = (n: number) => `favorite = coalesce($${n}, sp.favorite) AND sp.available AND p.archived_at IS NULL`
 
 /**
  * Called once the favorites are written, before the end of the transaction. The lock makes two managers who tick the 30th at once
@@ -329,7 +331,8 @@ catalogRouter.put('/store/products/:id', requireRight('items'), async (req, res)
     await setLinks(db, 'modifier', businessId, productId, item.modifierIds)
     if (item.taxIds) await setLinks(db, 'tax', businessId, productId, item.taxIds)
     await db.query(
-      'UPDATE store_products SET low_stock_at = $3, ideal_stock = $4, favorite = coalesce($5, favorite) WHERE store_id = $1 AND product_id = $2',
+      `UPDATE store_products sp SET low_stock_at = $3, ideal_stock = $4, ${favoriteSet(5)}
+       FROM products p WHERE p.id = sp.product_id AND sp.store_id = $1 AND sp.product_id = $2`,
       [storeId, productId, item.lowStockAt, item.idealStock, item.favorite ?? null],
     )
     if (item.favorite) await assertFavorites(db, storeId)
@@ -373,12 +376,14 @@ catalogRouter.put('/store/products/:id/archived', requireRight('items'), async (
   const { businessId } = authOf(res.locals)
   const { archived } = z.object({ archived: z.boolean() }).parse(req.body)
   const productId = id.parse(req.params.id)
-  const { rowCount } = await pool.query(
-    'UPDATE products SET archived_at = CASE WHEN $3::boolean THEN coalesce(archived_at, now()) END WHERE id = $1 AND business_id = $2',
-    [productId, businessId, archived],
-  )
-  if (!rowCount) throw itemNotFound()
-  if (archived) await pool.query('UPDATE store_products SET favorite = false WHERE product_id = $1 AND favorite', [productId])
+  await withTransaction(async (db) => {
+    const { rowCount } = await db.query(
+      'UPDATE products SET archived_at = CASE WHEN $3::boolean THEN coalesce(archived_at, now()) END WHERE id = $1 AND business_id = $2',
+      [productId, businessId, archived],
+    )
+    if (!rowCount) throw itemNotFound()
+    if (archived) await db.query('UPDATE store_products SET favorite = false WHERE product_id = $1 AND favorite', [productId])
+  })
   res.status(204).end()
 })
 
