@@ -6,7 +6,7 @@ import { COST } from '../components.js'
 import { cell, columnsAt, money, parseCsv, plain, sendCsv } from '../csv.js'
 import { pool, withTransaction } from '../db/pool.js'
 import { HttpError } from '../http.js'
-import { addItems, assertNeverSold, catalogConflict, itemFields, wholeUnits } from './catalog.js'
+import { addItems, assertFavorites, assertNeverSold, catalogConflict, itemFields, wholeUnits } from './catalog.js'
 
 // The whole catalog as a spreadsheet: taken out, changed, and put back.
 export const catalogFilesRouter = Router()
@@ -25,6 +25,7 @@ const COLUMNS = {
   lowStockAt: 'Alerte',
   idealStock: 'Quantité idéale',
   description: 'Description',
+  favorite: 'Favori', // in this shop, like the stock and the alert
 }
 type Column = keyof typeof COLUMNS
 const MAX_ROWS = 2000
@@ -34,7 +35,7 @@ catalogFilesRouter.get('/store/products/export', requireRight('items'), async (_
   const { storeId } = authOf(res.locals)
   const { rows } = await pool.query(
     `SELECT p.id, p.name, c.name AS category, p.sku, p.barcode, p.sold_by, p.price_cents, ${COST} AS cost_cents, p.track_stock,
-            sp.stock::float AS stock, sp.low_stock_at::float AS low, sp.ideal_stock::float AS ideal, p.description
+            sp.stock::float AS stock, sp.low_stock_at::float AS low, sp.ideal_stock::float AS ideal, p.description, sp.favorite
      FROM products p JOIN store_products sp ON sp.product_id = p.id AND sp.store_id = $1 LEFT JOIN categories c ON c.id = p.category_id
      WHERE p.archived_at IS NULL ORDER BY c.name NULLS LAST, lower(p.name), p.id`,
     [storeId],
@@ -58,6 +59,7 @@ catalogFilesRouter.get('/store/products/export', requireRight('items'), async (_
       quantity(r.low),
       quantity(r.ideal),
       cell(r.description ?? ''),
+      r.favorite ? 'oui' : 'non',
     ]),
   )
 })
@@ -93,6 +95,7 @@ type Known = {
   lowStockAt: number | null
   idealStock: number | null
   description: string | null
+  favorite: boolean
   familyId: number | null
   composite: boolean
 }
@@ -143,6 +146,7 @@ async function writeRow(db: pg.PoolClient, me: Auth, read: (column: Column) => s
     lowStockAt: value('lowStockAt', (t) => number(t, COLUMNS.lowStockAt), before?.lowStockAt ?? null),
     idealStock: value('idealStock', (t) => number(t, COLUMNS.idealStock), before?.idealStock ?? null),
     description: value('description', (t) => t, before?.description ?? null),
+    favorite: value('favorite', (t) => t !== '' && yesOrNo(t, COLUMNS.favorite), before?.favorite ?? false),
   })
   if (!parsed.success) {
     const [field] = parsed.error.issues[0]!.path
@@ -162,11 +166,12 @@ async function writeRow(db: pg.PoolClient, me: Auth, read: (column: Column) => s
             description = $10 WHERE id = $1`,
     [before.id, item.name, item.categoryId, item.priceCents, item.costCents, item.soldBy, item.sku, item.barcode, item.trackStock, item.description],
   )
-  await db.query('UPDATE store_products SET low_stock_at = $3, ideal_stock = $4 WHERE store_id = $1 AND product_id = $2', [
+  await db.query('UPDATE store_products SET low_stock_at = $3, ideal_stock = $4, favorite = $5 WHERE store_id = $1 AND product_id = $2', [
     me.storeId,
     before.id,
     item.lowStockAt,
     item.idealStock,
+    item.favorite,
   ])
   return 'updated'
 }
@@ -220,7 +225,7 @@ catalogFilesRouter.post('/store/products/import', requireRight('items'), async (
     // ponytail: the whole catalog is held while the file is read; by lots of a hundred if a big shop feels it at the till.
     const { rows: known } = await db.query<Known>(
       `SELECT p.id, p.name, p.category_id AS "categoryId", p.price_cents AS "priceCents", p.cost_cents AS "costCents", p.sold_by AS "soldBy",
-              p.sku, p.barcode, p.track_stock AS "trackStock", sp.low_stock_at::float AS "lowStockAt", sp.ideal_stock::float AS "idealStock", p.description, p.family_id AS "familyId",
+              p.sku, p.barcode, p.track_stock AS "trackStock", sp.low_stock_at::float AS "lowStockAt", sp.ideal_stock::float AS "idealStock", p.description, sp.favorite, p.family_id AS "familyId",
               EXISTS (SELECT 1 FROM product_components pc WHERE pc.product_id = p.id) AS composite
        FROM products p JOIN store_products sp ON sp.product_id = p.id AND sp.store_id = $2 WHERE p.business_id = $1 ORDER BY p.id FOR UPDATE OF p`,
       [me.businessId, me.storeId],
@@ -244,6 +249,8 @@ catalogFilesRouter.post('/store/products/import', requireRight('items'), async (
         result.errors.push({ line: i + 2, message: error.message })
       }
     }
+    // Counted once the whole file is read: a line may take a place another one gives back further down.
+    if (at.favorite >= 0 && !result.errors.length) await assertFavorites(db, me.storeId)
     if (dryRun || result.errors.length) throw new Preview()
   }).catch((error) => {
     if (!(error instanceof Preview)) throw error

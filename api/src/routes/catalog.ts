@@ -52,6 +52,7 @@ export const itemFields = z.object({
   components: componentsSchema.default([]),
   modifierIds: linkIdsSchema.default([]),
   taxIds: linkIdsSchema.optional(), // left out: the usual taxes for a new item, no change for an old one
+  favorite: z.boolean().optional(), // in the open shop; left out: not one for a new item, no change for an old one
 })
 /** Sold by the piece. With a stock of its own it is made ahead; without, a sale takes its components. */
 const composite = (item: { components: unknown[]; soldBy: string }) => !item.components.length || item.soldBy === 'unit'
@@ -78,7 +79,7 @@ export const LOW_STOCK = 'sp.available AND p.track_stock AND p.archived_at IS NU
 const ITEM = `p.id, p.name, p.category_id AS "categoryId", c.name AS "categoryName", c.color AS "categoryColor",
   coalesce(sp.price_cents, p.price_cents) AS "priceCents", ${COST} AS "costCents", p.sold_by AS "soldBy", p.sku, p.barcode,
   sp.stock::float AS stock, sp.available, p.track_stock AS "trackStock", sp.low_stock_at::float AS "lowStockAt", sp.ideal_stock::float AS "idealStock",
-  p.photo_id AS "photoId", p.description, p.color, p.archived_at IS NOT NULL AS archived, (${LOW_STOCK}) AS low,
+  p.photo_id AS "photoId", p.description, p.color, p.archived_at IS NOT NULL AS archived, (${LOW_STOCK}) AS low, sp.favorite,
   p.family_id AS "familyId", f.name AS "familyName", p.option_values AS "optionValues",
   EXISTS (SELECT 1 FROM product_components pc WHERE pc.product_id = p.id) AS composite, ${MODIFIER_IDS} AS "modifierIds", ${TAX_IDS} AS "taxIds"`
 
@@ -90,6 +91,20 @@ export const catalogConflict = wordConflict({
 })
 
 export const itemNotFound = () => new HttpError(404, 'product_not_found', 'Article introuvable')
+
+/** What a till shows on its first tab. Loyverse keeps as many: more would no longer fit on one screen. */
+export const MAX_FAVORITES = 30
+
+/**
+ * Called once the favorites are written, before the end of the transaction. The lock makes two managers who tick the 30th at once
+ * wait for each other, and the count, a statement of its own, sees what the first one saved. NO KEY: a sale in the shop does not wait.
+ */
+export async function assertFavorites(db: pg.PoolClient, storeId: number) {
+  await db.query('SELECT 1 FROM stores WHERE id = $1 FOR NO KEY UPDATE', [storeId])
+  const { rows } = await db.query<{ n: number }>('SELECT count(*)::int AS n FROM store_products WHERE store_id = $1 AND favorite', [storeId])
+  if (rows[0]!.n > MAX_FAVORITES)
+    throw new HttpError(422, 'too_many_favorites', `${MAX_FAVORITES} favoris au plus par magasin : retirez-en un avant d’en ajouter un autre`)
+}
 
 export async function assertCategory(businessId: number, categoryId: number | null) {
   if (categoryId === null) return
@@ -155,7 +170,7 @@ catalogRouter.get('/store/products/:id', requireRole('manager'), async (req, res
   )
   if (!rows[0]) throw itemNotFound()
   const { rows: stores } = await pool.query(
-    `SELECT s.id AS "storeId", s.name, o.stock::float AS stock, o.low_stock_at::float AS "lowStockAt", o.ideal_stock::float AS "idealStock", o.price_cents AS "priceCents", o.available
+    `SELECT s.id AS "storeId", s.name, o.stock::float AS stock, o.low_stock_at::float AS "lowStockAt", o.ideal_stock::float AS "idealStock", o.price_cents AS "priceCents", o.available, o.favorite
      FROM stores s JOIN store_products o ON o.store_id = s.id AND o.product_id = $4 WHERE ${MY_STORES} ORDER BY s.id`,
     [businessId, employeeId, role, rows[0].id],
   )
@@ -174,7 +189,8 @@ catalogRouter.put('/store/products/:id/stores/:storeId', requireRight('items'), 
   const { businessId, employeeId, role } = authOf(res.locals)
   const body = shelfBody.parse(req.body)
   const { rowCount } = await pool.query(
-    `UPDATE store_products sp SET price_cents = $6, low_stock_at = $7, available = $8, ideal_stock = $9 FROM stores s
+    // Not sold here any more: not a favorite either, or it would hold one of the places without showing.
+    `UPDATE store_products sp SET price_cents = $6, low_stock_at = $7, available = $8, ideal_stock = $9, favorite = sp.favorite AND $8 FROM stores s
      WHERE s.id = sp.store_id AND ${MY_STORES} AND sp.store_id = $4 AND sp.product_id = $5`,
     [
       businessId,
@@ -194,9 +210,9 @@ catalogRouter.put('/store/products/:id/stores/:storeId', requireRight('items'), 
 
 type NewItem = Omit<z.infer<typeof createBody>, 'components' | 'modifierIds' | 'taxIds'>
 
-type Details = 'description' | 'color' | 'idealStock'
+type Details = 'description' | 'color' | 'idealStock' | 'favorite'
 
-/** Puts new items on the shelves of every shop. The stock typed in the form is the one of the open shop. */
+/** Puts new items on the shelves of every shop. The stock and the favorite typed in the form are the ones of the open shop: the caller checks the favorites. */
 export async function addItems(
   db: pg.PoolClient,
   { businessId, storeId, employeeId }: Auth,
@@ -228,8 +244,8 @@ export async function addItems(
     )
     const productId = rows[0]!.id
     await db.query(
-      'INSERT INTO store_products (store_id, product_id, low_stock_at, ideal_stock) SELECT id, $2, $3, $4 FROM stores WHERE business_id = $1',
-      [businessId, productId, item.lowStockAt, item.idealStock ?? null],
+      'INSERT INTO store_products (store_id, product_id, low_stock_at, ideal_stock, favorite) SELECT id, $2, $3, $4, id = $5 AND $6 FROM stores WHERE business_id = $1',
+      [businessId, productId, item.lowStockAt, item.idealStock ?? null, storeId, item.favorite ?? false],
     )
     await db.query(
       'INSERT INTO product_taxes (product_id, tax_id) SELECT $1, id FROM taxes WHERE business_id = $2 AND by_default AND archived_at IS NULL',
@@ -251,6 +267,7 @@ catalogRouter.post('/store/products', requireRight('items'), async (req, res) =>
     await startCost(db, productId)
     await setLinks(db, 'modifier', me.businessId, productId, item.modifierIds)
     if (item.taxIds) await setLinks(db, 'tax', me.businessId, productId, item.taxIds)
+    if (item.favorite) await assertFavorites(db, me.storeId)
     return productId
   }).catch(catalogConflict)
   res.status(201).json({ id: created })
@@ -311,12 +328,11 @@ catalogRouter.put('/store/products/:id', requireRight('items'), async (req, res)
     await db.query('UPDATE products SET description = $2, color = $3 WHERE id = $1', [productId, item.description, item.color])
     await setLinks(db, 'modifier', businessId, productId, item.modifierIds)
     if (item.taxIds) await setLinks(db, 'tax', businessId, productId, item.taxIds)
-    await db.query('UPDATE store_products SET low_stock_at = $3, ideal_stock = $4 WHERE store_id = $1 AND product_id = $2', [
-      storeId,
-      productId,
-      item.lowStockAt,
-      item.idealStock,
-    ])
+    await db.query(
+      'UPDATE store_products SET low_stock_at = $3, ideal_stock = $4, favorite = coalesce($5, favorite) WHERE store_id = $1 AND product_id = $2',
+      [storeId, productId, item.lowStockAt, item.idealStock, item.favorite ?? null],
+    )
+    if (item.favorite) await assertFavorites(db, storeId)
   }).catch(catalogConflict)
   res.json({ id: productId })
 })
@@ -352,15 +368,17 @@ catalogRouter.post('/store/products/:id/stock', requireRight('stock'), async (re
   res.json({ stock })
 })
 
-// Never deleted: old tickets point to the item. Archived, it leaves the till and the alerts.
+// Never deleted: old tickets point to the item. Archived, it leaves the till, the alerts and the favorites of every shop.
 catalogRouter.put('/store/products/:id/archived', requireRight('items'), async (req, res) => {
   const { businessId } = authOf(res.locals)
   const { archived } = z.object({ archived: z.boolean() }).parse(req.body)
+  const productId = id.parse(req.params.id)
   const { rowCount } = await pool.query(
     'UPDATE products SET archived_at = CASE WHEN $3::boolean THEN coalesce(archived_at, now()) END WHERE id = $1 AND business_id = $2',
-    [id.parse(req.params.id), businessId, archived],
+    [productId, businessId, archived],
   )
   if (!rowCount) throw itemNotFound()
+  if (archived) await pool.query('UPDATE store_products SET favorite = false WHERE product_id = $1 AND favorite', [productId])
   res.status(204).end()
 })
 

@@ -124,10 +124,11 @@ describe('items', () => {
       taxIds: [],
       description: null,
       color: null,
+      favorite: false,
       sold: false,
       available: true,
       basePriceCents: ITEM.priceCents,
-      stores: [{ storeId: 1, name: 'Boutik Solèy', stock: 24, lowStockAt: 6, idealStock: null, priceCents: null, available: true }],
+      stores: [{ storeId: 1, name: 'Boutik Solèy', stock: 24, lowStockAt: 6, idealStock: null, priceCents: null, available: true, favorite: false }],
     })
     const till = (await request(app).get('/products?search=BIERE').set(as(seller))).body.products
     expect(till).toMatchObject([{ id: res.body.id, priceCents: 15_000 }])
