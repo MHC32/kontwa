@@ -51,9 +51,37 @@ const LIST = `SELECT r.id, r.kind, r.business_id AS "businessId", b.name AS "bus
   FROM team_requests r JOIN businesses b ON b.id = r.business_id JOIN team_members q ON q.id = r.requested_by
   LEFT JOIN team_members d ON d.id = r.decided_by`
 
+/** Without the second founder, no grave action: a request nobody decided on within 7 days expires (Hantz, 29/12/2026). */
+export const REQUEST_DAYS = 7
+
+/**
+ * Expires what is due, written in the journal under its author's name. ponytail: done when requests are read or decided,
+ * not by a clock; a scheduled job if the journal must show it at the very hour.
+ */
+export async function expireRequests(db: pg.PoolClient | pg.Pool): Promise<void> {
+  const { rows } = await db.query<Request & Refund & { reason: string; memberId: number; fullName: string; role: TeamAuth['role'] }>(
+    `UPDATE team_requests r SET state = 'expired', decided_at = now()
+     FROM businesses b, team_members m
+     WHERE b.id = r.business_id AND m.id = r.requested_by AND r.state = 'pending' AND r.requested_at < now() - $1 * interval '1 day'
+     RETURNING r.id, r.kind, r.business_id AS "businessId", b.name AS "businessName", r.months, r.payment_id AS "paymentId",
+               r.amount_cents AS "amountCents", r.reason, m.id AS "memberId", m.full_name AS "fullName", m.role`,
+    [REQUEST_DAYS],
+  )
+  for (const r of rows) {
+    await audit(db, r, {
+      type: 'team',
+      action: 'request.expired',
+      summary: `Demande expirée sans l’accord du second fondateur : ${lowerFirst(describe(r))}`,
+      businessId: r.businessId,
+      reason: r.reason,
+    })
+  }
+}
+
 requestsRouter.get('/requests', async (req, res) => {
-  const { state } = z.object({ state: z.enum(['pending', 'approved', 'refused', 'cancelled']).optional() }).parse(req.query)
+  const { state } = z.object({ state: z.enum(['pending', 'approved', 'refused', 'cancelled', 'expired']).optional() }).parse(req.query)
   const me = teamOf(res.locals)
+  await expireRequests(pool)
   const { rows } = await pool.query(`${LIST} WHERE $1::text IS NULL OR r.state = $1 ORDER BY r.id DESC LIMIT 100`, [state ?? null])
   res.json({ requests: rows.map((r) => ({ ...r, what: describe(r), mine: r.requestedBy === me.memberId })) })
 })
@@ -92,6 +120,7 @@ requestsRouter.post('/businesses/:id/requests', async (req, res) => {
  */
 async function decide(db: pg.PoolClient, me: TeamAuth, requestId: number, state: 'approved' | 'refused' | 'cancelled') {
   const mine = state === 'cancelled'
+  await expireRequests(db)
   const { rows } = await db.query<Request & Refund & { reason: string }>(
     `UPDATE team_requests r SET state = $3, decided_by = CASE WHEN $4::boolean THEN NULL ELSE $2::int END, decided_at = now()
      FROM businesses b WHERE r.id = $1 AND b.id = r.business_id AND r.state = 'pending' AND (r.requested_by = $2) = $4::boolean

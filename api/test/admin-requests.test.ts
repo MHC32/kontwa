@@ -129,6 +129,17 @@ describe('a grave action waits for the other founder', () => {
     ).rejects.toMatchObject({ code: '23514' })
   })
 
+  it('without the second founder, nothing happens: the request expires after 7 days, and the journal says so', async () => {
+    const ask = await post(hantz, '/admin/businesses/1/requests', { kind: 'gift_months', months: 1, reason: 'Parrainage de Restoran Lakou' })
+    await pool.query(`UPDATE team_requests SET requested_at = now() - interval '7 days 1 minute'`)
+    const listed = (await get(jonas, '/admin/requests')).body.requests
+    expect(listed).toMatchObject([{ id: ask.body.id, state: 'expired', decidedByName: null }])
+    expect((await post(jonas, `/admin/requests/${ask.body.id}/approve`)).body.error.code).toBe('request_decided')
+    const { rows } = await pool.query(`SELECT member_name, summary FROM team_audit WHERE action = 'request.expired'`)
+    expect(rows).toEqual([{ member_name: 'Hantz', summary: 'Demande expirée sans l’accord du second fondateur : offrir 1 mois à Boutik Solèy' }])
+    expect((await pool.query(`SELECT count(*)::int AS n FROM subscription_payments`)).rows[0].n).toBe(0)
+  })
+
   it('asks for a reason', async () => {
     expect((await post(hantz, '/admin/businesses/1/requests', { kind: 'suspend', reason: 'non' })).status).toBe(400)
   })
