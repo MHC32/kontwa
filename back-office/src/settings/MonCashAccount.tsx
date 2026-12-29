@@ -74,7 +74,7 @@ function KeysForm({ onSaved }: { onSaved: () => void }) {
       { clientId: clientId.trim(), clientSecret: secret.trim(), mode },
       {
         onSuccess: () => {
-          setSecret('') // no copy left in the page
+          setSecret('') // and the request forgets it too (gcTime: 0)
           onSaved()
           toast('MonCash est branché')
         },

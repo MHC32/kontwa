@@ -113,6 +113,12 @@ export type MonCashAccount =
 export const useMonCash = () => useQuery({ queryKey: ['moncash'], queryFn: () => api<MonCashAccount>('/settings/moncash') })
 // The tills show or hide their MonCash button with it.
 const MONCASH_KEYS = ['moncash', 'payment-methods', 'till']
-export const useSaveMonCash = () =>
-  useSettingsChange(MONCASH_KEYS, (body: MonCashKeys) => api<MonCashAccount>('/settings/moncash', { method: 'PUT', body }))
+export function useSaveMonCash() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: MonCashKeys) => api<MonCashAccount>('/settings/moncash', { method: 'PUT', body }),
+    onSettled: () => Promise.all(MONCASH_KEYS.map((key) => queryClient.invalidateQueries({ queryKey: [key] }))),
+    gcTime: 0, // the typed secret is in its variables: not kept once the screen is done with it
+  })
+}
 export const useCutMonCash = () => useSettingsChange(MONCASH_KEYS, () => api('/settings/moncash', { method: 'DELETE' }))
