@@ -7,7 +7,6 @@ import { formatHtg } from '../../../../shared/money'
 import { api } from '../../lib/api'
 import { type ClosedDrawer, drawerSums } from '../../lib/drawer'
 import { printPaper, usePrinter } from '../../lib/printer'
-import { leaveShop } from '../../lib/push'
 import { asText, drawerPaper, type Paper } from '../../lib/receipt'
 import { useSession } from '../../lib/session'
 import { font, useColors } from '../../lib/theme'
@@ -17,7 +16,7 @@ import { Icon } from '../../ui/Icon'
 export default function ClosedDrawerScreen() {
   const c = useColors()
   const { id } = useLocalSearchParams<{ id: string }>()
-  const { till, shift, start } = useSession()
+  const { till, shift } = useSession()
   const token = shift?.token
   const done = useQuery({
     queryKey: ['drawer', 'closed', id],
@@ -41,12 +40,6 @@ export default function ClosedDrawerScreen() {
   const gap = done.gapCents ?? 0
   const reprint = () => (printer ? print.mutate(paper) : router.push('/vendeur/imprimante'))
   const whatsapp = () => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(asText(paper))}`)
-  // The day of this seller is over: the next person types their own PIN.
-  const finish = () => {
-    leaveShop(token)
-    start(null)
-    router.replace('/vendeur/pin')
-  }
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.bg }]}>
@@ -104,7 +97,7 @@ export default function ClosedDrawerScreen() {
             <Text style={[styles.actText, { color: c.text }]}>WhatsApp</Text>
           </Pressable>
         </View>
-        <Pressable onPress={finish} accessibilityRole="button" style={[styles.next, { backgroundColor: c.mango }]}>
+        <Pressable onPress={() => router.dismissTo('/vendeur')} accessibilityRole="button" style={[styles.next, { backgroundColor: c.mango }]}>
           <Text style={[styles.nextText, { color: c.onMango }]}>Terminé</Text>
         </Pressable>
       </View>

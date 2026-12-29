@@ -100,3 +100,18 @@ test('the bell says how many are new and opens the list', async () => {
   await fireEvent.press(await screen.findByRole('button', { name: 'Notifications, 3 nouvelles' }))
   expect(push).toHaveBeenCalledWith('/vendeur/notifications')
 })
+
+test('a shop that asks for a drawer sends "Encaisser" to opening it first', async () => {
+  fakeApi({
+    'GET /categories': { body: { categories: [] } },
+    'GET /products?limit=100&search=': { body: { products: [item({})] } },
+    'GET /shifts/current': { body: { required: true, shift: null } },
+  })
+  await render(<Sell />, { wrapper: wrap })
+  await fireEvent.press(await screen.findByRole('button', { name: /^Riz 5 lb/ }))
+  await waitFor(async () => {
+    push.mockClear()
+    await fireEvent.press(screen.getByRole('button', { name: 'Encaisser' }))
+    expect(push).toHaveBeenCalledWith('/vendeur/ouvrir')
+  })
+})

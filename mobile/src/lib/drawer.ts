@@ -37,6 +37,12 @@ export function useDrawer() {
   return useQuery({ queryKey: drawerKey(token), queryFn: () => api<Current>('/shifts/current', { token }), enabled: !!token })
 }
 
+/** Where "Encaisser" leads: a shop that asks for a drawer opens it before taking any money. */
+export function usePayRoute() {
+  const data = useDrawer().data
+  return data?.required && !data.shift ? ('/vendeur/ouvrir' as const) : ('/vendeur/encaisser' as const)
+}
+
 export function useRights() {
   const token = useSession().shift?.token
   return useQuery({ queryKey: ['rights', token], queryFn: () => api<{ rights: string[] }>('/me', { token }), enabled: !!token })
@@ -64,7 +70,10 @@ export function useDrawerChange<Body, Answer>(path: string) {
         router.replace('/vendeur/pin')
       }
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['drawer'] }),
+    // Not awaited: the screen moves on without waiting for the drawer to be read again.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['drawer'] })
+    },
   })
 }
 
@@ -82,7 +91,7 @@ export function drawerSums(d: ClosedDrawer, firstName: string): Sum[] {
     ...sometimes('Ventes annulées', -cancelledCents),
     ...sometimes('Cartes du magasin', cardsCents),
     { label: 'Entrées', value: signed(paidInCents) },
-    { label: 'Sorties', value: signed(-paidOutCents) },
+    { label: 'Sorties', value: signed(0 - paidOutCents) }, // never −0,00
     { label: 'Attendu', value: formatAmount(d.expectedCents), kind: 'k' },
     { label: `Compté par ${firstName}`, value: formatAmount(d.countedCents ?? 0), kind: 'k' },
     { label: 'Écart', value: signed(d.gapCents ?? 0), kind: 'gap' },

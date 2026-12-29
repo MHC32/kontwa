@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { router } from 'expo-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { plural } from '../../../../shared/money'
@@ -15,7 +15,11 @@ import { Title } from '../../ui/Title'
 export default function CountDrawer() {
   const c = useColors()
   const queryClient = useQueryClient()
-  const drawer = useDrawer().data?.shift
+  // Kept once read: after a lost answer the drawer may be closed already, and the same count is sent again.
+  const current = useDrawer().data?.shift
+  const seen = useRef(current)
+  if (current) seen.current = current
+  const drawer = seen.current
   const [gourdes, setGourdes] = useState(0)
   const close = useDrawerChange<{ countedCents: number }, ClosedDrawer>(`/shifts/${drawer?.id}/close`)
   if (!drawer) return null

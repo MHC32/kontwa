@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen } from '@testing-library/react-native'
-import { type ReactNode, useEffect } from 'react'
+import { type ReactElement, type ReactNode, useEffect } from 'react'
 import ClosedDrawer from '../src/app/vendeur/caisse-fermee'
 import CountDrawer from '../src/app/vendeur/fermer'
 import MoveCash from '../src/app/vendeur/mouvement'
@@ -24,7 +24,7 @@ function Signed({ children }: { children: ReactNode }) {
   useEffect(() => start({ token: 'shift-token', seller: { id: 7, fullName: 'Nadia Pierre', role: 'seller' } }), [start])
   return shift ? children : null
 }
-const show = (screenToShow: ReactNode) =>
+const show = (screenToShow: ReactElement) =>
   render(screenToShow, {
     wrapper: ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY } } })}>
@@ -116,10 +116,19 @@ test("without the right, the manager's PIN goes with the movement; a wrong one i
 })
 
 test('the count is blind: what the drawer expects is not on screen before the count is sent', async () => {
-  // A manager's answer carries it: the screen still does not show it.
+  // A manager's answer carries it: the screen still does not show it. The first answer is lost on the way back.
+  let lost = true
+  let open = true
   const calls = fakeApi({
-    'GET /shifts/current': { body: { required: false, shift: { ...OPEN, expectedCents: 970_000 } } },
-    'POST /shifts/5/close': { body: CLOSED },
+    'GET /shifts/current': () => ({ body: { required: false, shift: open ? { ...OPEN, expectedCents: 970_000 } : null } }),
+    'POST /shifts/5/close': () => {
+      open = false
+      if (lost) {
+        lost = false
+        throw new Error('network')
+      }
+      return { body: CLOSED }
+    },
   })
   await show(<CountDrawer />)
   expect(await screen.findByText(/Depuis \d+ h 02, 23 ventes/)).toBeOnTheScreen()
@@ -127,36 +136,40 @@ test('the count is blind: what the drawer expects is not on screen before the co
   for (const k of ['9', '6', '5', '0']) await press(k)
   expect(screen.queryByText(/9\s700/)).toBeNull()
   await press('Fermer et comparer')
+  // Closed on the server, the drawer is gone from /shifts/current: the screen stays, and the same count goes again.
+  expect(await screen.findByText(/Pas de connexion/)).toBeOnTheScreen()
+  expect(replace).not.toHaveBeenCalled()
+  await press('Fermer et comparer')
   await act(async () => {})
-  expect(posted(calls, '/shifts/5/close')).toEqual([{ countedCents: 965_000 }])
+  expect(posted(calls, '/shifts/5/close')).toEqual([{ countedCents: 965_000 }, { countedCents: 965_000 }])
   expect(replace).toHaveBeenCalledWith('/vendeur/caisse-fermee?id=5')
 })
 
-test('the closed drawer shows each line and the gap; a right count gets the check, and Terminé hands the till over', async () => {
+test('the closed drawer shows each line and the gap; a right count gets the check, and Terminé goes back to selling', async () => {
   params.current = { id: '5' }
   fakeApi({ 'GET /shifts/5': { body: CLOSED } })
   const shown = await show(<ClosedDrawer />)
   expect(await screen.findByText(/Il manque 50,00\sHTG/)).toBeOnTheScreen()
-  for (const [label, value] of [
-    ['Fond de caisse', '1\u00a0000,00'],
-    ['Ventes en espèces', '8\u00a0450,00'],
-    ['Entrées', '+500,00'],
-    ['Sorties', '−250,00'],
-    ['Attendu', '9\u00a0700,00'],
-    ['Compté par Nadia', '9\u00a0650,00'],
-    ['Écart', '−50,00'],
-  ]) {
-    expect(screen.getByText(label)).toBeOnTheScreen()
-    expect(screen.getByText(value)).toBeOnTheScreen()
-  }
+  const lines = [
+    'Fond de caisse', '1\u00a0000,00',
+    'Ventes en espèces', '8\u00a0450,00',
+    'Entrées', '+500,00',
+    'Sorties', '−250,00',
+    'Attendu', '9\u00a0700,00',
+    'Compté par Nadia', '9\u00a0650,00',
+    'Écart', '−50,00',
+  ]
+  for (const text of lines) expect(screen.getByText(text)).toBeOnTheScreen()
   expect(screen.getByText('!')).toBeOnTheScreen()
   await press('Terminé')
-  expect(replace).toHaveBeenCalledWith('/vendeur/pin')
+  expect(replace).toHaveBeenCalledWith('/vendeur')
   shown.unmount()
 
   params.current = { id: '6' }
-  fakeApi({ 'GET /shifts/6': { body: { ...CLOSED, id: 6, countedCents: 970_000, gapCents: 0 } } })
+  const cash = { ...CLOSED.cash, salesCents: 870_000, paidInCents: 0, paidOutCents: 0 }
+  fakeApi({ 'GET /shifts/6': { body: { ...CLOSED, id: 6, cash, countedCents: 970_000, gapCents: 0 } } })
   await show(<ClosedDrawer />)
   expect(await screen.findByText('Caisse juste')).toBeOnTheScreen()
   expect(screen.queryByText('!')).toBeNull()
+  expect(screen.getAllByText('0,00')).toHaveLength(3) // in, out and the gap: no "−0,00"
 })

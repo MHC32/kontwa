@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { type Line, lineKey, linePrice, totals } from '../../../../shared/basket'
 import { formatHtg, formatQuantity } from '../../../../shared/money'
 import { useBasket } from '../../lib/basket'
+import { usePayRoute } from '../../lib/drawer'
 import { type Colors, font, useColors } from '../../lib/theme'
 import { Button } from '../../ui/Button'
 import { Icon } from '../../ui/Icon'
@@ -14,6 +15,7 @@ export default function BasketScreen() {
   const c = useColors()
   const { lines, done, change, clear } = useBasket()
   const { gross, taxes, total } = totals({ lines, discounts: [] })
+  const payRoute = usePayRoute()
   // The last line taken out: nothing left to show here.
   useEffect(() => {
     // Not after a sale: the receipt is on top, and going back would close it.
@@ -52,7 +54,7 @@ export default function BasketScreen() {
       </ScrollView>
 
       <View style={styles.foot}>
-        <Pressable onPress={() => router.push('/vendeur/encaisser')} accessibilityRole="button" style={[styles.cta, { backgroundColor: c.mango }]}>
+        <Pressable onPress={() => router.push(payRoute)} accessibilityRole="button" style={[styles.cta, { backgroundColor: c.mango }]}>
           <Text style={[styles.ctaText, { color: c.onMango }]}>Encaisser {formatHtg(total)}</Text>
         </Pressable>
         <Button label="Vider le panier" kind="plain" onPress={clear} />

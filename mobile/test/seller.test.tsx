@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import Install from '../src/app/vendeur/installer'
 import Pin from '../src/app/vendeur/pin'
 import { SessionProvider } from '../src/lib/session'
-import { fakeApi, keystore, replace } from './fakes'
+import { fakeApi, keystore, push, replace } from './fakes'
 
 const TILL = { storeId: 1, name: 'Boutik Solèy', address: 'Delmas 33', logoId: null, device: 'dev-token' }
 const NADIA = { id: 7, fullName: 'Nadia Pierre', role: 'seller' }
@@ -94,4 +94,18 @@ test('Pointer, then a PIN: the arrival is noted and no sale opens', async () => 
   expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /auth/pin', 'GET /timecards/mine', 'POST /timecards/in'])
   expect(calls[2]!.token).toBe('shift-token')
   expect(replace).not.toHaveBeenCalledWith('/vendeur')
+})
+
+test('a shop that asks for a drawer opens it right after the PIN', async () => {
+  keystore.set('kontwa.till', JSON.stringify(TILL))
+  push.mockClear()
+  fakeApi({
+    'POST /auth/pin': { body: { token: 'shift-token', employee: NADIA } },
+    'GET /shifts/current': { body: { required: true, shift: null } },
+  })
+  await render(<Pin />, { wrapper: wrap })
+  await type('2222')
+  await act(async () => {})
+  expect(replace).toHaveBeenCalledWith('/vendeur')
+  expect(push).toHaveBeenCalledWith('/vendeur/ouvrir')
 })

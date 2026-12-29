@@ -6,7 +6,7 @@ import { type Product, totals } from '../../../../shared/basket'
 import { formatHtg, plural } from '../../../../shared/money'
 import { ApiError, imageUrl } from '../../lib/api'
 import { useBasket } from '../../lib/basket'
-import { spoken, useDrawer } from '../../lib/drawer'
+import { spoken, useDrawer, usePayRoute } from '../../lib/drawer'
 import { usePrinter, wakePrinter } from '../../lib/printer'
 import { followShop, leaveShop } from '../../lib/push'
 import { useSession } from '../../lib/session'
@@ -28,6 +28,7 @@ export default function Sell() {
   const clock = useClock()
   const unread = useUnread().data?.unread ?? 0
   const drawer = useDrawer().data?.shift
+  const payRoute = usePayRoute()
 
   const session = shift?.token
   useEffect(() => {
@@ -172,7 +173,7 @@ export default function Sell() {
             <Text style={styles.cartTotal}>{formatHtg(total)}</Text>
           </Pressable>
           <Pressable
-            onPress={() => router.push('/vendeur/encaisser')}
+            onPress={() => router.push(payRoute)}
             accessibilityRole="button"
             style={({ pressed }) => [styles.pay, { backgroundColor: c.mango, transform: [{ scale: pressed ? 0.96 : 1 }] }]}
           >

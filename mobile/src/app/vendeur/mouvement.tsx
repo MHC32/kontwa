@@ -94,7 +94,6 @@ export default function MoveCash() {
             value={gourdes ? String(gourdes) : ''}
             onChangeText={(text) => setGourdes(Math.min(9_999_999, Number(text.replace(/\D/g, '')) || 0))}
             keyboardType="number-pad"
-            autoFocus
             accessibilityLabel="Montant"
             caretHidden
             style={styles.typing}
