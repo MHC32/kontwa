@@ -50,10 +50,8 @@ type Member = {
   email: string
   twoFactor: boolean
   seed: string | null
-  lastWindow: number
 }
-const MEMBER = `m.id, m.full_name AS "fullName", m.role, m.email, m.totp_enabled_at IS NOT NULL AS "twoFactor", m.totp_seed AS seed,
-  m.totp_last_window::float AS "lastWindow"`
+const MEMBER = `m.id, m.full_name AS "fullName", m.role, m.email, m.totp_enabled_at IS NOT NULL AS "twoFactor", m.totp_seed AS seed`
 
 /** The member behind this cookie, if the session is open and of the kind asked. */
 async function sessionMember(req: Request, verified: boolean): Promise<Member | null> {

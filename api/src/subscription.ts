@@ -59,9 +59,12 @@ export function statusOf(sub: Subscription, today: string): Status {
  * Read from the dates only, not from a suspension by the team, so that time already paid for is never lost.
  */
 export function nextPaidUntil(sub: Pick<Subscription, 'paidUntil'>, plan: Plan, periods: number, paidOn: string): string {
-  const from = sub.paidUntil && daysBetween(paidOn, sub.paidUntil) <= GRACE_DAYS ? sub.paidUntil : paidOn
+  const from = periodStart(sub, paidOn)
   return plan === 'week' ? addDays(from, 7 * periods) : addMonths(from, monthsGiven(periods))
 }
+
+export const periodStart = (sub: Pick<Subscription, 'paidUntil'>, paidOn: string) =>
+  sub.paidUntil && daysBetween(paidOn, sub.paidUntil) <= GRACE_DAYS ? sub.paidUntil : paidOn
 
 /** What the business owes for these periods, every shop counted. */
 export const expectedCents = (plan: Plan, periods: number, stores: number) => PRICE_CENTS[plan] * stores * periods
