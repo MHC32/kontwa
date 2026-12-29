@@ -42,7 +42,13 @@ export async function api<T>(path: string, { method = 'GET', body, token, timeou
     const data = await res.json().catch(() => null)
     throw new ApiError(res.status, data?.error?.code ?? 'unknown', data?.error?.message ?? 'Une erreur est survenue, réessayez.')
   }
-  return res.status === 204 ? (undefined as T) : ((await res.json().catch(() => null)) as T)
+  if (res.status === 204) return undefined as T
+  // A "yes" that cannot be read (a captive portal's page, a body cut on the way) is no answer: nothing is taken as done.
+  try {
+    return (await res.json()) as T
+  } catch {
+    throw new ApiError(0, 'network', 'Pas de connexion au serveur. Vérifiez le réseau et réessayez.')
+  }
 }
 
 export const imageUrl = (id: string) => `${API_URL}/images/${encodeURIComponent(id)}`

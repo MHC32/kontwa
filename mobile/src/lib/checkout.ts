@@ -61,6 +61,9 @@ export function useReceiptTexts() {
   })
 }
 
+export const LOST_ANSWER =
+  'Pas de réponse du serveur : la vente est peut-être déjà passée. Réessayez avec la même carte avant d’encaisser en espèces.'
+
 /**
  * Sends the sale. The same clientId sent again gets the same ticket back: a lost answer never sells twice.
  * No answer at all: a sale paid in cash is kept on the phone by `keep`, and leaves later; any other is refused, saying why.
@@ -74,8 +77,8 @@ export function useSell() {
         return await api<Sale>('/tickets', { method: 'POST', body, token })
       } catch (error) {
         if (!isCut(error)) throw error
-        const reason = needsNetwork(body)
-        if (reason) throw new Error(reason)
+        // A card or points may have been charged before the answer was lost: the same sale, sent again, is the safe way.
+        if (needsNetwork(body)) throw new Error(LOST_ANSWER)
         try {
           return keep()
         } catch {

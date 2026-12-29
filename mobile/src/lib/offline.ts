@@ -172,7 +172,7 @@ export async function sendWaiting(storeId: number, token: string): Promise<{ sen
         result.sent++
       } catch (error) {
         if (later(error)) {
-          result.expired = error instanceof ApiError && error.status === 401
+          result.expired = error instanceof ApiError && (error.status === 401 || error.code.startsWith('device_'))
           break
         }
         // Kept, with the reason, for someone to settle. The next ones still leave.

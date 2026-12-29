@@ -5,7 +5,9 @@ import { Alert, AppState, type AppStateStatus, View } from 'react-native'
 import type { Line, Product } from '../../shared/basket'
 import { formatHtg } from '../../shared/money'
 import Sell from '../src/app/vendeur'
+import SellerLayout from '../src/app/vendeur/_layout'
 import Checkout from '../src/app/vendeur/encaisser'
+import CountDrawer from '../src/app/vendeur/fermer'
 import { BasketProvider } from '../src/lib/basket'
 import type { SaleBody } from '../src/lib/checkout'
 import { keepSale, NEEDS_NETWORK, needsNetwork, remembered, useAutoSend } from '../src/lib/offline'
@@ -328,4 +330,59 @@ test('the same sale kept twice (a double tap) is one sale on the phone', () => {
   const [id] = kept(RICE)
   kept(RICE)
   expect(waiting()).toEqual([{ clientId: id, refused: null }])
+})
+
+test('a “yes” that cannot be read is no answer: the sale stays on the phone', async () => {
+  kept(RICE)
+  const fetched = jest.fn(async () => new Response('<html>Wi-Fi gratuit</html>', { status: 200 }))
+  globalThis.fetch = fetched as unknown as typeof fetch
+  await render(<View />, { wrapper: wrap() })
+  await waitFor(() => expect(fetched).toHaveBeenCalled())
+  expect(waiting()).toEqual([{ clientId: expect.any(String), refused: null }])
+})
+
+test('as soon as a seller signs in, the layout copies the shelf, the ways to pay and the receipt’s words', async () => {
+  fakeApi({
+    [`GET ${SHELF}`]: { body: { products: [RICE] } },
+    'GET /payment-methods': { body: { paymentMethods: [CASH] } },
+    'GET /settings/receipt': { body: { header: '', footer: 'Mèsi !' } },
+  })
+  await render(<SellerLayout />, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Number.POSITIVE_INFINITY } } })}>
+        <SessionProvider>
+          <Signed>{children}</Signed>
+        </SessionProvider>
+      </QueryClientProvider>
+    ),
+  })
+  await waitFor(() =>
+    expect(sqlite.all('SELECT path FROM copies WHERE store_id = 1 ORDER BY path')).toEqual([
+      { path: '/payment-methods' },
+      { path: SHELF },
+      { path: '/settings/receipt' },
+    ]),
+  )
+})
+
+test('the drawer closes only once the sales made without network have left: they count in it', async () => {
+  kept(RICE)
+  let cut = true
+  const calls = fakeApi({
+    'GET /shifts/current': { body: { required: true, shift: { id: 4, openedAt: '2026-12-21T12:00:00Z', floatCents: 0, saleCount: 2 } } },
+    'POST /tickets': () => (cut ? CUT() : { status: 201, body: TICKET }),
+    'POST /shifts/4/close': { body: {} },
+  })
+  await render(<CountDrawer />, { wrapper: wrap() })
+  const close = await screen.findByRole('button', { name: 'Fermer et comparer' })
+  await fireEvent.press(close)
+  await waitFor(() => expect(alert).toHaveBeenCalledWith('Ventes à envoyer', expect.stringMatching(/Fermez la caisse après/)))
+  expect(calls.some((c) => c.path === '/shifts/4/close')).toBe(false)
+
+  cut = false
+  await fireEvent.press(close)
+  await waitFor(() => expect(calls.some((c) => c.path === '/shifts/4/close')).toBe(true))
+  const order = calls.filter((c) => c.method === 'POST').map((c) => c.path)
+  expect(order.lastIndexOf('/tickets')).toBeLessThan(order.indexOf('/shifts/4/close'))
+  expect(waiting()).toEqual([])
 })
