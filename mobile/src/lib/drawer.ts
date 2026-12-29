@@ -4,6 +4,8 @@ import { useRef } from 'react'
 import { formatAmount, formatTime } from '../../../shared/money'
 import { ApiError, api } from './api'
 import { newClientId } from './checkout'
+import { openDrawer } from './printer'
+import type { DrawerMoment } from './saved'
 import { useSession } from './session'
 
 // The drawer: the cash a seller opens with a float and counts at the end. Not the PIN `shift` of the session.
@@ -58,12 +60,17 @@ export function useSendOnce() {
   }
 }
 
-/** Sends one change of the drawer. An expired session goes back to the PIN, as a sale does. */
-export function useDrawerChange<Body, Answer>(path: string) {
+/**
+ * Sends one change of the drawer. An expired session goes back to the PIN, as a sale does.
+ * Once the API has it, the drawer opens by itself if the printer's settings ask for it at this `moment`.
+ */
+export function useDrawerChange<Body, Answer>(path: string, moment: DrawerMoment) {
   const { shift, start } = useSession()
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (body: Body) => api<Answer>(path, { method: 'POST', body, token: shift?.token }),
+    // Here and not in a screen: it runs once per change written, even when the screen has already moved on.
+    onSuccess: () => void openDrawer(moment),
     onError: (error) => {
       if (error instanceof ApiError && error.status === 401) {
         start(null)

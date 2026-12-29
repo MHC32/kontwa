@@ -15,7 +15,7 @@ export default function OpenDrawer() {
   const { till, shift } = useSession()
   const [gourdes, setGourdes] = useState(0)
   const idFor = useSendOnce()
-  const open = useDrawerChange<{ clientId: string; floatCents: number }, Drawer>('/shifts')
+  const open = useDrawerChange<{ clientId: string; floatCents: number }, Drawer>('/shifts', 'shift')
   if (!till || !shift) return null
 
   const send = () => {

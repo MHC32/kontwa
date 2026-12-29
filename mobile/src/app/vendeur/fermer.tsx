@@ -23,7 +23,7 @@ export default function CountDrawer() {
   const drawer = seen.current
   const [gourdes, setGourdes] = useState(0)
   const waiting = useSendWaiting()
-  const close = useDrawerChange<{ countedCents: number }, ClosedDrawer>(`/shifts/${drawer?.id}/close`)
+  const close = useDrawerChange<{ countedCents: number }, ClosedDrawer>(`/shifts/${drawer?.id}/close`, 'shift')
   if (!drawer) return null
 
   const closed = () => router.replace(`/vendeur/caisse-fermee?id=${drawer.id}`)

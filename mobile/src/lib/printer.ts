@@ -1,10 +1,12 @@
 import * as Printer from 'expo-escpos-printer'
 import { type PrinterErrorCode, printerErrorCode, type Raster } from 'expo-escpos-printer'
 import { useSyncExternalStore } from 'react'
+import { Alert } from 'react-native'
 import { imageUrl } from './api'
 import { drawerBytes, printJob, receiptBytes } from './escpos'
 import type { Paper } from './receipt'
 import {
+  type DrawerMoment,
   PRINTER_DEFAULTS,
   type PrinterSettings,
   readPrinter,
@@ -120,5 +122,23 @@ export async function printPaper(paper: Paper, logoId: string | null, { copies =
     await Printer.print(printer.address, printJob(receipt, copies, drawer ? drawerBytes(printer.address) : null))
   } catch (error) {
     throw failed(error)
+  }
+}
+
+/** Said when the drawer stays shut: the cash is written all the same, and doing it again would count it twice. */
+export const DRAWER_SHUT =
+  'L’opération est bien enregistrée : ne la refaites pas. L’imprimante ne répond pas. Vérifiez qu’elle est allumée et proche, ou ouvrez le tiroir avec sa clé.'
+
+/**
+ * At one of the moments of screen 27, when its box is ticked: the drawer's command alone, nothing printed, once.
+ * Never throws, and is not awaited by the cash screens: the money is already written, a shut drawer must not hold it.
+ */
+export async function openDrawer(moment: DrawerMoment): Promise<void> {
+  const printer = state.printer
+  if (!printer || !state.settings.drawer[moment]) return
+  try {
+    await Printer.print(printer.address, drawerBytes(printer.address))
+  } catch {
+    Alert.alert('Le tiroir est resté fermé', DRAWER_SHUT)
   }
 }

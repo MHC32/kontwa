@@ -28,7 +28,7 @@ export default function MoveCash() {
   const [asking, setAsking] = useState(false) // the manager's PIN
   const [pin, setPin] = useState('')
   const idFor = useSendOnce()
-  const move = useDrawerChange<Move, Drawer>(`/shifts/${drawer?.id}/movements`)
+  const move = useDrawerChange<Move, Drawer>(`/shifts/${drawer?.id}/movements`, 'move')
   if (!shift || !drawer) return null
 
   const reason = (chosen === 'Autre' ? other : (chosen ?? '')).trim()

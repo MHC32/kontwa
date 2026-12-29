@@ -53,24 +53,43 @@ const isPrinter = (value: unknown): value is SavedPrinter => {
 export const readPrinter = () => read(PRINTER, isPrinter)
 export const savePrinter = (printer: SavedPrinter | null) => write(PRINTER, printer)
 
-/** How this phone prints: the roll's width, a receipt by itself after each sale, how many, and the drawer after cash. */
-export type PrinterSettings = { paper: '58mm' | '80mm'; auto: boolean; copies: number; drawer: boolean }
-export const PRINTER_DEFAULTS: PrinterSettings = { paper: '58mm', auto: true, copies: 1, drawer: false }
+/** The moments the cash drawer opens by itself, each with its own box on screen 27. */
+export type DrawerMoments = { sale: boolean; refund: boolean; shift: boolean; move: boolean }
+export type DrawerMoment = keyof DrawerMoments
+/** How this phone prints: the roll's width, a receipt by itself after each sale, how many, and when the drawer opens. */
+export type PrinterSettings = { paper: '58mm' | '80mm'; auto: boolean; copies: number; drawer: DrawerMoments }
+export const PRINTER_DEFAULTS: PrinterSettings = {
+  paper: '58mm',
+  auto: true,
+  copies: 1,
+  drawer: { sale: false, refund: false, shift: false, move: false },
+}
 export const MAX_COPIES = 3
 const SETTINGS = 'kontwa.printer.settings'
-const isSettings = (value: unknown): value is PrinterSettings => {
-  const s = value as Partial<PrinterSettings> | null
+const isMoments = (value: unknown): value is DrawerMoments => {
+  const d = value as Partial<DrawerMoments> | null
+  return [d?.sale, d?.refund, d?.shift, d?.move].every((on) => typeof on === 'boolean')
+}
+/** `drawer` was one switch before screen 27, for cash sales only: a phone set up then keeps it. */
+type Kept = Omit<PrinterSettings, 'drawer'> & { drawer: DrawerMoments | boolean }
+const isSettings = (value: unknown): value is Kept => {
+  const s = value as Partial<Kept> | null
   return (
     (s?.paper === '58mm' || s?.paper === '80mm') &&
     typeof s.auto === 'boolean' &&
     Number.isInteger(s.copies) &&
     (s.copies as number) >= 1 &&
     (s.copies as number) <= MAX_COPIES &&
-    typeof s.drawer === 'boolean'
+    (typeof s.drawer === 'boolean' || isMoments(s.drawer))
   )
 }
 /** Never set, or unreadable: the defaults, as on a new phone. */
-export const readPrinterSettings = async () => (await read(SETTINGS, isSettings)) ?? PRINTER_DEFAULTS
+export async function readPrinterSettings(): Promise<PrinterSettings> {
+  const kept = await read(SETTINGS, isSettings)
+  if (!kept) return PRINTER_DEFAULTS
+  const { drawer } = kept
+  return { ...kept, drawer: typeof drawer === 'boolean' ? { ...PRINTER_DEFAULTS.drawer, sale: drawer } : drawer }
+}
 export const savePrinterSettings = (settings: PrinterSettings) => write(SETTINGS, settings)
 
 /** What the shop's code gave this phone: who it is, and what it signs its payments with. `lag`: how far its clock is from the server's. */

@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { formatAmount } from '../../../../shared/money'
 import { changePrinterSettings, choosePrinter, pairedPrinters, printPaper, usePrinter } from '../../lib/printer'
 import { paperLines } from '../../lib/receipt'
-import { MAX_COPIES, type SavedPrinter } from '../../lib/saved'
+import { type DrawerMoment, MAX_COPIES, type SavedPrinter } from '../../lib/saved'
 import { useSession } from '../../lib/session'
 import { font, useColors } from '../../lib/theme'
 import { Awning } from '../../ui/Awning'
@@ -13,7 +13,15 @@ import { Icon } from '../../ui/Icon'
 import { Switch } from '../../ui/Switch'
 import { Title } from '../../ui/Title'
 
-/** Screen 14. This phone's printer and how it prints. Pairing is done once, in Android's Bluetooth settings; here one is chosen and tried. */
+// Screen 27: the refund box is kept for the day the till refunds; today refunds are made in the back-office, without a drawer.
+const MOMENTS: Array<[DrawerMoment, string]> = [
+  ['sale', 'Après une vente en espèces'],
+  ['refund', 'Après un remboursement en espèces'],
+  ['shift', "À l'ouverture et à la fermeture de la caisse"],
+  ['move', "À chaque entrée ou sortie d'argent"],
+]
+
+/** Screens 14 and 27. This phone's printer and how it prints. Pairing is done once, in Android's Bluetooth settings; here one is chosen and tried. */
 export default function PrinterScreen() {
   const c = useColors()
   const { till, shift } = useSession()
@@ -105,10 +113,26 @@ export default function PrinterScreen() {
               })}
             </View>
           </Setting>
-          <Setting label="Après chaque vente" hint="Le reçu sort tout seul">
+          <Setting label="Après chaque vente" hint="Le reçu sort tout seul" last>
             <Switch label="Après chaque vente" on={settings.auto} onChange={(auto) => changePrinterSettings({ auto })} />
           </Setting>
-          <Setting label="Copies" hint="Une pour le client, une pour vous">
+        </View>
+
+        <Text style={[styles.other, { color: c.muted }]}>Le tiroir s'ouvre tout seul…</Text>
+        <View style={[styles.checks, { backgroundColor: c.surface }]}>
+          {MOMENTS.map(([moment, label], i) => (
+            <Tick
+              key={moment}
+              label={label}
+              on={settings.drawer[moment]}
+              last={i === MOMENTS.length - 1}
+              onChange={(on) => changePrinterSettings({ drawer: { ...settings.drawer, [moment]: on } })}
+            />
+          ))}
+        </View>
+
+        <View style={[styles.set, styles.copiesCard, { backgroundColor: c.surface }]}>
+          <Setting label="Copies" hint="Une pour le client, une pour vous" last>
             <View style={styles.step}>
               <Step sign="−" label="Moins" disabled={settings.copies <= 1} onPress={() => changePrinterSettings({ copies: settings.copies - 1 })} />
               <Text style={[styles.copies, { color: c.text }]} accessibilityLabel={`${settings.copies} copie${settings.copies > 1 ? 's' : ''}`}>
@@ -121,9 +145,6 @@ export default function PrinterScreen() {
                 onPress={() => changePrinterSettings({ copies: settings.copies + 1 })}
               />
             </View>
-          </Setting>
-          <Setting label="Ouvrir le tiroir" hint="Après une vente en espèces" last>
-            <Switch label="Ouvrir le tiroir" on={settings.drawer} onChange={(drawer) => changePrinterSettings({ drawer })} />
           </Setting>
         </View>
 
@@ -177,6 +198,25 @@ function Setting({ label, hint, last = false, children }: { label: string; hint:
   )
 }
 
+/** A line of the prototype's `.k-checks` card: a box ticked or not, and what it means. */
+function Tick({ label, on, last, onChange }: { label: string; on: boolean; last: boolean; onChange: (on: boolean) => void }) {
+  const c = useColors()
+  return (
+    <Pressable
+      onPress={() => onChange(!on)}
+      accessibilityRole="checkbox"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: on }}
+      style={[styles.tick, !last && { borderBottomWidth: 1.5, borderColor: c.line }]}
+    >
+      <View style={[styles.box, on ? { backgroundColor: c.strong, borderColor: c.strong } : { borderColor: c.line }]}>
+        {on && <Icon name="check" color={c.onStrong} size={16} weight={3} />}
+      </View>
+      <Text style={[styles.tickText, { color: c.text }]}>{label}</Text>
+    </Pressable>
+  )
+}
+
 function Step({ sign, label, disabled, onPress }: { sign: string; label: string; disabled: boolean; onPress: () => void }) {
   const c = useColors()
   return (
@@ -214,6 +254,12 @@ const styles = StyleSheet.create({
   setting: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11 },
   label: { fontFamily: font.medium, fontSize: 15.4, lineHeight: 22.3 },
   hint: { fontFamily: font.text, fontSize: 13.1, lineHeight: 23.2 },
+  // The CSS margins of `.other` and `.k-checks` fold into one of 8 px; here they add up.
+  checks: { marginTop: 2, marginHorizontal: 18, paddingVertical: 2, paddingHorizontal: 14, borderRadius: 22 },
+  tick: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
+  box: { width: 24, height: 24, borderRadius: 8, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  tickText: { flex: 1, fontFamily: font.medium, fontSize: 14.9, lineHeight: 21.6 },
+  copiesCard: { marginTop: 10 },
   mini: { flexDirection: 'row', padding: 3, borderRadius: 13 },
   miniButton: { height: 32, paddingHorizontal: 11, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   miniText: { fontFamily: font.bold, fontSize: 13.8 },

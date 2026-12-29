@@ -39,7 +39,7 @@ export default function Receipt() {
     if (!ready || !done || !paper || printed.current === done.id) return
     printed.current = done.id
     const copies = settings.auto ? settings.copies : 0
-    const drawer = settings.drawer && done.payments.some((p) => p.tenderedCents !== null) // only cash says what was handed over
+    const drawer = settings.drawer.sale && done.payments.some((p) => p.tenderedCents !== null) // only cash says what was handed over
     if (copies > 0 || drawer) print.mutate({ paper, copies, drawer })
   })
   if (!done || !till || !paper) return null
