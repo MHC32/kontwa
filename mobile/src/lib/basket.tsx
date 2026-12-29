@@ -9,11 +9,21 @@ export type Buyer = { id: number; name: string; points: number; token: string }
 
 /**
  * A share of the bill already taken (screen 19): cash handed over, or a MonCash request and how it stands.
- * `until`: when the till stops waiting for the customer.
+ * `until`: when the till stops waiting for the customer. `transactionId`: MonCash's number, once paid.
  */
 export type Part =
   | { kind: 'cash'; methodId: number; tenderedCents: number }
-  | { kind: 'mobile'; methodId: number; intentId: number; cents: number; phone: string; reference: string; status: IntentStatus; until: number }
+  | {
+      kind: 'mobile'
+      methodId: number
+      intentId: number
+      cents: number
+      phone: string
+      reference: string
+      status: IntentStatus
+      until: number
+      transactionId?: string | null
+    }
 export type MobilePart = Extract<Part, { kind: 'mobile' }>
 
 type BasketState = {
@@ -34,10 +44,10 @@ type BasketState = {
   addPart: (part: Part) => void
   dropPart: (part: Part) => void
   /** What MonCash answered about one request. */
-  settle: (intentId: number, status: IntentStatus) => void
+  settle: (intentId: number, status: IntentStatus, transactionId?: string | null) => void
   /** The id of a MonCash request: the same content keeps it, so a request sent again is asked once. */
   askId: (content: unknown) => string
-  /** After a refusal: asking again is another request. */
+  /** After a refusal or a cancel: asking again is another request. */
   renewAsk: () => void
   /** The sale just recorded, for the receipt screen; the basket starts again empty. */
   done: Sale | null
@@ -81,11 +91,12 @@ export function BasketProvider({ children }: { children: ReactNode }) {
       // One cash part per ticket, as the API takes it; one part per MonCash request.
       addPart: (part) => setParts((now) => [...now.filter((p) => !same(p, part)), part]),
       dropPart: (part) => setParts((now) => now.filter((p) => !same(p, part))),
-      settle: (intentId, status) =>
+      settle: (intentId, status, transactionId = null) =>
         setParts((now) => {
-          const moved = (p: Part) => p.kind === 'mobile' && p.intentId === intentId && p.status !== status
+          const moved = (p: Part) =>
+            p.kind === 'mobile' && p.intentId === intentId && (p.status !== status || (p.transactionId ?? null) !== transactionId)
           // Nothing new: the same array, so a screen that reports each answer does not draw again for nothing.
-          return now.some(moved) ? now.map((p) => (moved(p) ? { ...p, status } : p)) : now
+          return now.some(moved) ? now.map((p) => (moved(p) ? { ...p, status, transactionId } : p)) : now
         }),
       askId: (content) => {
         const text = JSON.stringify(content)

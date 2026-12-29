@@ -10,7 +10,7 @@ import Split from '../src/app/vendeur/plusieurs'
 import { BasketProvider } from '../src/lib/basket'
 import type { SaleBody } from '../src/lib/checkout'
 import { SessionProvider, useSession } from '../src/lib/session'
-import { type Call, fakeApi, keystore, params, push, replace, sqlite } from './fakes'
+import { answered, type Call, fakeApi, keystore, params, push, replace, sqlite } from './fakes'
 
 const TILL = { storeId: 1, name: 'Boutik Solèy', address: 'Delmas 33', logoId: null, device: 'dev-token' }
 const RICE: Product = {
@@ -250,4 +250,18 @@ test('a refused MonCash share pays nothing: the rest is due again, and asking ag
   await waitFor(() => expect(asks(calls)).toHaveLength(2))
   const [first, second] = asks(calls).map((c) => (c.body as { clientId: string }).clientId)
   expect(second).not.toBe(first)
+})
+
+test('a MonCash share cancelled on the API’s side pays nothing: the rest is due again', async () => {
+  const calls = shop({
+    'POST /payment-intents': { status: 201, body: intent('pending') },
+    'GET /payment-intents/5': { body: intent('cancelled') },
+  })
+  await open(true)
+  await press('3', '7', '1', '2', '4', '5', '8', '8')
+  await fireEvent.press(screen.getByRole('button', { name: 'Envoyer la demande MonCash' }))
+  await answered(calls, '/payment-intents/5')
+  expect(await screen.findByRole('button', { name: 'Envoyer la demande MonCash' })).toBeOnTheScreen()
+  leftToPay(95_000)
+  expect(sales(calls)).toHaveLength(0)
 })

@@ -149,30 +149,21 @@ export default function Split() {
 /** A MonCash share follows its request: the answer is read here too, the same query as screen 18. */
 function MonCashShare({ part, onDrop, c }: { part: MobilePart; onDrop: () => void; c: Colors }) {
   const { settle } = useBasket()
-  const answer = useIntent(part.status === 'pending' ? part.intentId : undefined).data?.status
+  const answer = useIntent(part.status === 'pending' ? part.intentId : undefined).data
   useEffect(() => {
-    if (answer) settle(part.intentId, answer)
+    if (answer) settle(part.intentId, answer.status, answer.transactionId)
   }, [answer, part.intentId, settle])
-  const state = { pending: 'Le client confirme…', accepted: 'Accepté', declined: 'Refusé : touchez pour retirer' }[part.status]
+  const state = {
+    pending: 'Le client confirme…',
+    accepted: 'Accepté',
+    declined: 'Refusé : touchez pour retirer',
+    cancelled: 'Annulé : touchez pour retirer',
+  }[part.status]
+  const over = part.status === 'declined' || part.status === 'cancelled'
   // Money received waits for its ticket: it cannot be taken off. A request still open is watched on its screen.
   const onPress =
-    part.status === 'accepted'
-      ? undefined
-      : part.status === 'declined'
-        ? onDrop
-        : () => router.push(`/vendeur/moncash?demande=${part.intentId}&montant=${part.cents}`)
-  return (
-    <Share
-      icon="phone"
-      name="MonCash"
-      state={state}
-      ok={part.status === 'accepted'}
-      bad={part.status === 'declined'}
-      cents={part.cents}
-      onPress={onPress}
-      c={c}
-    />
-  )
+    part.status === 'accepted' ? undefined : over ? onDrop : () => router.push(`/vendeur/moncash?demande=${part.intentId}&montant=${part.cents}`)
+  return <Share icon="phone" name="MonCash" state={state} ok={part.status === 'accepted'} bad={over} cents={part.cents} onPress={onPress} c={c} />
 }
 
 type ShareProps = { icon: IconName; name: string; state: string; ok?: boolean; bad?: boolean; cents: number; onPress?: () => void; c: Colors }

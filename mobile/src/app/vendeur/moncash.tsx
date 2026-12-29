@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { router, useLocalSearchParams } from 'expo-router'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
@@ -5,8 +6,19 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { formatHtg, formatPhone, formatTime } from '../../../../shared/money'
 import { ApiError } from '../../lib/api'
 import { type MobilePart, useBasket } from '../../lib/basket'
-import { isMonCashNumber, MONCASH_WAIT_MS, spacedNumber, useAskMobile, useIntent, useUnusedIntents, WHOLE_ONLY } from '../../lib/mobile'
-import { isCut, NEEDS_NETWORK } from '../../lib/offline'
+import {
+  isMonCashNumber,
+  mobileError,
+  ownerFix,
+  spacedNumber,
+  useAskMobile,
+  useCancelMobile,
+  useIntent,
+  useUnusedIntents,
+  WHOLE_ONLY,
+  waitUntil,
+} from '../../lib/mobile'
+import { isCut } from '../../lib/offline'
 import { usePay } from '../../lib/pay'
 import { useSession } from '../../lib/session'
 import { type Colors, font, useColors } from '../../lib/theme'
@@ -16,7 +28,11 @@ import { Icon } from '../../ui/Icon'
 import { Title } from '../../ui/Title'
 import { Wave } from '../../ui/Wave'
 
-type Shown = { cents: number; phone: string; reference: string }
+type Shown = { cents: number; phone: string; reference: string; transaction: string | null }
+
+/** Said on screen 17 after a cancel the API never heard: the phone stopped waiting, the request did not. */
+export const CANCEL_OFFLINE =
+  'Pas de réseau : la demande n’a pas pu être annulée, le téléphone arrête seulement d’attendre. Si le client paie quand même, l’argent apparaîtra au prochain paiement MonCash.'
 
 /**
  * MonCash, screens 17 and 18: the customer's number on the pad, then the wait for their answer. The money comes first,
@@ -36,14 +52,16 @@ export default function MonCash() {
   const [ended, setEnded] = useState<'declined' | 'expired' | null>(null)
   const [sold, setSold] = useState(false)
   const [failure, setFailure] = useState<Error | null>(null)
-  const [cancelling, setCancelling] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
   const ask = useAskMobile()
+  const cancelling = useCancelMobile()
+  const queryClient = useQueryClient()
   const part = parts.find((p): p is MobilePart => p.kind === 'mobile' && p.intentId === watching)
   const intent = useIntent(part?.status === 'pending' ? part.intentId : undefined)
   const now = useNow(part?.status === 'pending')
   // What the screen shows of the request: still there once the sale is recorded and the basket emptied.
   const shown = useRef<Shown | null>(null)
-  if (part) shown.current = { cents: part.cents, phone: part.phone, reference: part.reference }
+  if (part) shown.current = { cents: part.cents, phone: part.phone, reference: part.reference, transaction: part.transactionId ?? null }
   const amount = split ? Number(params.montant) : left
   const taken = parts.flatMap((p) => (p.kind === 'mobile' ? [p.intentId] : []))
   const unused = useUnusedIntents(part ? undefined : moncash?.id)
@@ -57,16 +75,17 @@ export default function MonCash() {
     return true
   }
   // Each answer of the API goes into the basket, where screen 19 reads it too.
-  const answer = intent.data?.status
+  const answer = intent.data
   const id = part?.intentId
   useEffect(() => {
-    if (id !== undefined && answer) settle(id, answer)
+    if (id !== undefined && answer) settle(id, answer.status, answer.transactionId)
   }, [id, answer, settle])
   useEffect(() => {
-    if (part?.status !== 'declined') return
+    if (part?.status !== 'declined' && part?.status !== 'cancelled') return
     dropPart(part)
-    renewAsk() // the same request would only bring back the same refusal
-    setEnded('declined')
+    renewAsk() // the same request would only bring back the same answer
+    if (part.status === 'declined') setEnded('declined')
+    else setWatching(undefined) // cancelled: back to the number
   }, [part, dropPart, renewAsk])
   // biome-ignore lint/correctness/useExhaustiveDependencies: `signedOut` changes at each render, the error does not
   useEffect(() => void signedOut(intent.error), [intent.error])
@@ -99,17 +118,20 @@ export default function MonCash() {
     record()
   })
 
+  // The API answers `cancelled`, or `accepted` when the customer paid in the meantime: money received, and the sale goes
+  // on as with any yes. Both go through the basket, as the polled answers do, so the sale is recorded once.
   const cancel = async () => {
-    if (!part || cancelling) return
-    setCancelling(true)
+    if (!part || cancelling.isPending) return
     try {
-      // It may have been accepted a moment ago: then it is money received, not a request to drop.
-      const { data } = await intent.refetch()
-      if (data && data.status !== 'pending') return
+      const got = await cancelling.mutateAsync(part.intentId)
+      settle(got.id, got.status, got.transactionId)
+    } catch (error) {
+      if (signedOut(error)) return
+      // Not cancelled on the API's side: the request stays open, and a payment confirmed later comes back as unused.
+      // The same request is asked again, if asked, so the customer is never asked twice.
       dropPart(part)
       setWatching(undefined)
-    } finally {
-      setCancelling(false)
+      setNotice(isCut(error) ? CANCEL_OFFLINE : mobileError(error as Error))
     }
   }
 
@@ -123,14 +145,21 @@ export default function MonCash() {
           ? 'Ce n’est pas un numéro haïtien : il commence par 2, 3, 4 ou 5.'
           : null
   const ready = !problem && (!moncash?.asksPhone || isMonCashNumber(digits))
-  const request = () => {
+  const request = (again = true) => {
     if (!moncash || !ready || ask.isPending) return
+    setNotice(null)
     const body = { methodId: moncash.id, amountCents: amount, ...(digits && { phone: digits }) }
     // `taken`: a second share of the same amount is another request, not the money already counted.
     ask.mutate(
       { clientId: askId({ saleId, taken, ...body }), ...body },
       {
         onSuccess: (got) => {
+          // A cancel that reached the API but lost its answer: that request is over, the customer gets a new one.
+          if (got.status === 'cancelled') {
+            renewAsk()
+            if (again) request(false)
+            return
+          }
           setEnded(null)
           setWatching(got.id)
           addPart({
@@ -141,10 +170,18 @@ export default function MonCash() {
             phone: digits,
             reference: got.providerRef,
             status: got.status,
-            until: Date.now() + MONCASH_WAIT_MS,
+            until: waitUntil(got.expiresAt),
+            transactionId: got.transactionId ?? null,
           })
         },
-        onError: signedOut,
+        onError: (error) => {
+          if (signedOut(error)) return
+          // Refused keys close that request (declined): once the owner has fixed them, it is another one.
+          if (error instanceof ApiError && error.code === 'moncash_keys_refused') renewAsk()
+          // The owner cut MonCash: the button leaves this till as it left /payment-methods.
+          if (error instanceof ApiError && error.code === 'moncash_not_connected')
+            void queryClient.invalidateQueries({ queryKey: ['payment-methods'] })
+        },
       },
     )
   }
@@ -161,6 +198,7 @@ export default function MonCash() {
       reference: i.providerRef,
       status: 'accepted',
       until: 0,
+      transactionId: i.transactionId ?? null,
     })
   }
   const toReceipt = () => {
@@ -199,10 +237,12 @@ export default function MonCash() {
           MonCash a accepté
         </Text>
         <Text style={[styles.lead, { color: c.muted }]}>{formatHtg(view.cents)} reçus sur le compte du magasin.</Text>
-        {/* The API gives MonCash's reference, not its transaction number. */}
+        {/* MonCash's own number once it gives one; the simulator, and an older API, give only the request's reference. */}
         <View style={[styles.state, { backgroundColor: c.surface }]}>
           <View style={[styles.dot, { backgroundColor: '#3fb27f' }]} />
-          <Text style={[styles.stateText, { color: c.text }]}>Référence {view.reference}</Text>
+          <Text style={[styles.stateText, { color: c.text }]}>
+            {view.transaction ? `Transaction ${view.transaction}` : `Référence ${view.reference}`}
+          </Text>
         </View>
         {failure && (
           <Text accessibilityRole="alert" style={[styles.lead, styles.error, { color: c.danger }]}>
@@ -222,6 +262,8 @@ export default function MonCash() {
     )
   }
   if (part && view) {
+    // The keys can stop working while the customer confirms: checking the request then fails, and only the owner can fix it.
+    const stuck = ownerFix(intent.error)
     const seconds = Math.max(0, Math.ceil((part.until - now) / 1000))
     return (
       <Wait c={c}>
@@ -235,13 +277,19 @@ export default function MonCash() {
         <Text style={[styles.clock, { color: c.muted }]} accessibilityLabel={`Encore ${Math.ceil(seconds / 60)} minutes au plus`}>
           {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
         </Text>
-        <LineCta label="Annuler la demande" onPress={cancel} disabled={cancelling} />
+        {stuck && (
+          <Text accessibilityRole="alert" style={[styles.lead, styles.error, { color: c.danger }]}>
+            {stuck}
+          </Text>
+        )}
+        <LineCta label="Annuler la demande" onPress={cancel} disabled={cancelling.isPending} />
       </Wait>
     )
   }
 
   const typing = (key: string) => setDigits((now) => (key === 'del' ? now.slice(0, -1) : (now + key).slice(0, 8)))
-  const failed = ask.error && (isCut(ask.error) ? NEEDS_NETWORK : ask.error.message)
+  // The owner's fix first: once MonCash is cut, the method is gone and `problem` alone would hide why.
+  const said = ownerFix(ask.error) ?? problem ?? (ask.error ? mobileError(ask.error) : notice)
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.bg }]}>
       <Title text="MonCash" />
@@ -264,13 +312,17 @@ export default function MonCash() {
           </View>
         ))}
         <Keys onKey={typing} last={null} />
-        {(problem || failed) && (
+        {said && (
           <Text accessibilityRole="alert" style={[styles.problem, { color: c.danger }]}>
-            {problem ?? failed}
+            {said}
           </Text>
         )}
       </ScrollView>
-      <Cta label={ask.isPending ? 'Envoi de la demande…' : 'Envoyer la demande MonCash'} onPress={request} disabled={!ready || ask.isPending} />
+      <Cta
+        label={ask.isPending ? 'Envoi de la demande…' : 'Envoyer la demande MonCash'}
+        onPress={() => request()}
+        disabled={!ready || ask.isPending}
+      />
     </SafeAreaView>
   )
 }

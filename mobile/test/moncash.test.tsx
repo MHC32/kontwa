@@ -5,13 +5,13 @@ import type { Product } from '../../shared/basket'
 import { formatHtg } from '../../shared/money'
 import Sell from '../src/app/vendeur'
 import Checkout from '../src/app/vendeur/encaisser'
-import MonCash from '../src/app/vendeur/moncash'
+import MonCash, { CANCEL_OFFLINE } from '../src/app/vendeur/moncash'
 import { BasketProvider } from '../src/lib/basket'
 import type { SaleBody } from '../src/lib/checkout'
-import { MONCASH_WAIT_MS, WHOLE_ONLY } from '../src/lib/mobile'
+import { MONCASH_WAIT_MS, WHOLE_ONLY, waitUntil } from '../src/lib/mobile'
 import { NEEDS_NETWORK } from '../src/lib/offline'
 import { SessionProvider, useSession } from '../src/lib/session'
-import { type Call, fakeApi, keystore, params, push, replace, sqlite } from './fakes'
+import { answered, type Call, fakeApi, keystore, params, push, replace, sqlite } from './fakes'
 
 const TILL = { storeId: 1, name: 'Boutik Solèy', address: 'Delmas 33', logoId: null, device: 'dev-token' }
 const RICE: Product = {
@@ -210,6 +210,7 @@ test('cancelled: back to the number; the money paid late shows, and “C’est c
   const calls = shop({
     'POST /payment-intents': { status: 201, body: intent('pending') },
     'GET /payment-intents/5': { body: intent('pending') },
+    'POST /payment-intents/5/cancel': { body: intent('cancelled') },
     'GET /payment-intents/unused?methodId=2': () => ({ body: { intents: unused } }),
     'POST /tickets': { status: 201, body: TICKET },
   })
@@ -219,7 +220,9 @@ test('cancelled: back to the number; the money paid late shows, and “C’est c
   await screen.findByRole('header', { name: 'Le client confirme' })
   unused = [{ ...intent('accepted'), createdAt: '2026-12-29T14:05:00Z' }]
   await fireEvent.press(screen.getByRole('button', { name: 'Annuler la demande' }))
+  await answered(calls, '/payment-intents/5/cancel')
   expect(await screen.findByRole('button', { name: 'Envoyer la demande MonCash' })).toBeOnTheScreen()
+  expect(screen.queryByRole('alert')).toBeNull() // the API heard it: nothing to warn about
   expect(sales(calls)).toHaveLength(0)
   await fireEvent.press(await screen.findByRole('button', { name: 'C’est ce client' }))
   expect(await screen.findByText('MonCash a accepté')).toBeOnTheScreen()
@@ -290,4 +293,194 @@ test('checkout leads to MonCash, and back to the request while the customer has 
   await screen.findByRole('header', { name: 'Le client confirme' })
   await fireEvent.press(await screen.findByRole('button', { name: 'Voir la demande MonCash' }))
   expect(push).toHaveBeenLastCalledWith('/vendeur/moncash?demande=5')
+})
+
+test('the wait ends when the API says (expiresAt), or after the usual 10 minutes when this phone cannot use it', async () => {
+  const now = Date.parse('2026-12-29T14:00:00Z')
+  expect(waitUntil('2026-12-29T14:04:00Z', now)).toBe(now + 4 * 60_000)
+  expect(waitUntil(undefined, now)).toBe(now + MONCASH_WAIT_MS) // an older API
+  expect(waitUntil('2026-12-29T13:59:00Z', now)).toBe(now + MONCASH_WAIT_MS) // asked again after its end
+  expect(waitUntil('2026-12-29T15:00:00Z', now)).toBe(now + MONCASH_WAIT_MS) // a phone clock an hour behind
+  expect(waitUntil('pas une date', now)).toBe(now + MONCASH_WAIT_MS)
+
+  const calls = shop({
+    'POST /payment-intents': () => ({ status: 201, body: { ...intent('pending'), expiresAt: new Date(Date.now() + 4 * 60_000).toISOString() } }),
+    'GET /payment-intents/5': { body: intent('pending') },
+  })
+  await open()
+  await dial('37124588')
+  await ask()
+  await answered(calls, '/payment-intents')
+  expect(await screen.findByRole('header', { name: 'Le client confirme' })).toBeOnTheScreen()
+  expect(screen.getByText(/^(4:00|3:[45]\d)$/)).toBeOnTheScreen()
+})
+
+test('cancelled by the API: asking again is a new request, as the API wants after a cancel', async () => {
+  let next = 5
+  const calls = shop({
+    'POST /payment-intents': () => ({ status: 201, body: intent('pending', next++) }),
+    'GET /payment-intents/5': { body: intent('pending') },
+    'GET /payment-intents/6': { body: intent('pending', 6) },
+    'POST /payment-intents/5/cancel': { body: intent('cancelled') },
+  })
+  await open()
+  await dial('37124588')
+  await ask()
+  await screen.findByRole('header', { name: 'Le client confirme' })
+  await fireEvent.press(screen.getByRole('button', { name: 'Annuler la demande' }))
+  await answered(calls, '/payment-intents/5/cancel')
+  await ask()
+  await waitFor(() => expect(asks(calls)).toHaveLength(2))
+  expect(await screen.findByRole('header', { name: 'Le client confirme' })).toBeOnTheScreen()
+  const [first, second] = asks(calls).map((c) => (c.body as { clientId: string }).clientId)
+  expect(second).not.toBe(first)
+})
+
+test('paid while the seller cancels: the API answers accepted, the sale is recorded once, with MonCash’s transaction', async () => {
+  const calls = shop({
+    'POST /payment-intents': { status: 201, body: intent('pending') },
+    'GET /payment-intents/5': { body: intent('pending') }, // the poll has not seen it yet
+    'POST /payment-intents/5/cancel': { body: { ...intent('accepted'), transactionId: '2041773300' } },
+    'POST /tickets': { status: 201, body: TICKET },
+  })
+  await open()
+  await dial('37124588')
+  await ask()
+  await screen.findByRole('header', { name: 'Le client confirme' })
+  await fireEvent.press(screen.getByRole('button', { name: 'Annuler la demande' }))
+  await answered(calls, '/payment-intents/5/cancel')
+  expect(await screen.findByText('MonCash a accepté')).toBeOnTheScreen()
+  expect(screen.getByText('Transaction 2041773300')).toBeOnTheScreen()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Voir le reçu' })).toBeEnabled())
+  await answered(calls, '/tickets')
+  expect(sales(calls)).toHaveLength(1)
+  expect(sales(calls)[0]!.payments).toEqual([{ methodId: 2, intentId: 5 }])
+})
+
+test('accepted with a transaction number: “Transaction”, not the reference', async () => {
+  const calls = shop({
+    'POST /payment-intents': { status: 201, body: intent('pending') },
+    'GET /payment-intents/5': { body: { ...intent('accepted'), transactionId: '2041773300' } },
+    'POST /tickets': { status: 201, body: TICKET },
+  })
+  await open()
+  await dial('37124588')
+  await ask()
+  await answered(calls, '/payment-intents/5')
+  expect(await screen.findByText('Transaction 2041773300')).toBeOnTheScreen()
+  expect(screen.queryByText(/^Référence/)).toBeNull()
+  await waitFor(() => expect(sales(calls)).toHaveLength(1))
+})
+
+test('cancel without network: the phone stops waiting and says so; asked again, the same request, or a new one if it was cancelled', async () => {
+  let cut = true
+  let cancelledOnServer = false
+  let next = 6
+  const calls = shop({
+    'POST /payment-intents': (call) => {
+      // The first cancel did reach the API, only its answer was lost.
+      if ((call.body as { clientId: string }).clientId !== firstId()) return { status: 201, body: intent('pending', next++) }
+      return { status: 200, body: intent(cancelledOnServer ? 'cancelled' : 'pending') }
+    },
+    'GET /payment-intents/5': { body: intent('pending') },
+    'GET /payment-intents/6': { body: intent('pending', 6) },
+    'POST /payment-intents/5/cancel': () => (cut ? CUT() : { body: intent('cancelled') }),
+  })
+  const firstId = () => (asks(calls)[0]!.body as { clientId: string }).clientId
+  await open()
+  await dial('37124588')
+  await ask()
+  await screen.findByRole('header', { name: 'Le client confirme' })
+  await fireEvent.press(screen.getByRole('button', { name: 'Annuler la demande' }))
+  await answered(calls, '/payment-intents/5/cancel')
+  expect(await screen.findByRole('alert')).toHaveTextContent(CANCEL_OFFLINE)
+  expect(screen.getByRole('button', { name: 'Envoyer la demande MonCash' })).toBeOnTheScreen()
+
+  // Still open on the API's side: asking again is the same request, the customer is not asked twice.
+  cut = false
+  await ask()
+  await waitFor(() => expect(asks(calls)).toHaveLength(2))
+  expect(await screen.findByRole('header', { name: 'Le client confirme' })).toBeOnTheScreen()
+  expect((asks(calls)[1]!.body as { clientId: string }).clientId).toBe(firstId())
+
+  // That request, cancelled on the API's side after all: a new one is sent at once, under a new id.
+  cancelledOnServer = true
+  cut = true
+  await fireEvent.press(screen.getByRole('button', { name: 'Annuler la demande' }))
+  await waitFor(() => expect(calls.filter((c) => c.path === '/payment-intents/5/cancel')).toHaveLength(2))
+  await screen.findByRole('button', { name: 'Envoyer la demande MonCash' })
+  await ask()
+  await waitFor(() => expect(asks(calls)).toHaveLength(4))
+  expect(await screen.findByRole('header', { name: 'Le client confirme' })).toBeOnTheScreen()
+  const ids = asks(calls).map((c) => (c.body as { clientId: string }).clientId)
+  expect(ids[2]).toBe(firstId())
+  expect(ids[3]).not.toBe(firstId())
+  expect(sales(calls)).toHaveLength(0)
+})
+
+test.each([
+  ['moncash_not_connected', 'MonCash n’est pas branché pour ce magasin : le propriétaire doit le faire dans les Réglages du back-office.'],
+  ['moncash_keys_refused', 'MonCash refuse les clés de ce magasin : le propriétaire doit les vérifier dans les Réglages du back-office.'],
+  ['moncash_keys_unreadable', 'Les clés MonCash de ce magasin ne se lisent plus : le propriétaire doit les enregistrer à nouveau'],
+])('%s: the seller reads who fixes it and where', async (code, words) => {
+  const calls = shop({
+    'POST /payment-intents': { status: 409, body: { error: { code, message: 'message brut de l’API' } } },
+  })
+  await open()
+  await dial('37124588')
+  await ask()
+  await answered(calls, '/payment-intents')
+  expect(await screen.findByRole('alert')).toHaveTextContent(words, { exact: false })
+  expect(screen.getByRole('alert')).toHaveTextContent(/Encaissez autrement en attendant\.$/)
+  expect(sales(calls)).toHaveLength(0)
+})
+
+test('MonCash cut by the owner: the till asks /payment-methods again, the button follows, and the reason stays said', async () => {
+  let connected = true
+  const calls = shop({
+    'GET /payment-methods': () => ({ body: { paymentMethods: connected ? [CASH, MONCASH] : [CASH] } }),
+    'POST /payment-intents': () => {
+      connected = false
+      return { status: 409, body: { error: { code: 'moncash_not_connected', message: 'brut' } } }
+    },
+  })
+  await open()
+  await dial('37124588')
+  await ask()
+  await waitFor(() => expect(calls.filter((c) => c.path === '/payment-methods')).toHaveLength(2))
+  await answered(calls, '/payment-methods')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/MonCash n’est pas branché pour ce magasin/)
+  expect(screen.getByRole('button', { name: 'Envoyer la demande MonCash' })).toBeDisabled()
+})
+
+test('refused keys: once the owner fixes them, asking again is a new request (the API closed that one)', async () => {
+  let refused = true
+  const calls = shop({
+    'POST /payment-intents': () =>
+      refused ? { status: 409, body: { error: { code: 'moncash_keys_refused', message: 'brut' } } } : { status: 201, body: intent('pending') },
+    'GET /payment-intents/5': { body: intent('pending') },
+  })
+  await open()
+  await dial('37124588')
+  await ask()
+  await answered(calls, '/payment-intents')
+  await screen.findByText(/MonCash refuse les clés de ce magasin/)
+  refused = false
+  await ask()
+  expect(await screen.findByRole('header', { name: 'Le client confirme' })).toBeOnTheScreen()
+  const [first, second] = asks(calls).map((c) => (c.body as { clientId: string }).clientId)
+  expect(second).not.toBe(first)
+})
+
+test('keys unreadable while the customer confirms: the wait screen says the owner’s fix', async () => {
+  const calls = shop({
+    'POST /payment-intents': { status: 201, body: intent('pending') },
+    'GET /payment-intents/5': { status: 409, body: { error: { code: 'moncash_keys_unreadable', message: 'brut' } } },
+  })
+  await open()
+  await dial('37124588')
+  await ask()
+  await answered(calls, '/payment-intents/5')
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Les clés MonCash de ce magasin ne se lisent plus/)
+  expect(screen.getByRole('header', { name: 'Le client confirme' })).toBeOnTheScreen()
 })

@@ -52,8 +52,8 @@ export function usePay() {
   const sell = useSell()
   const { total } = totals({ lines, discounts: [] })
   const method = (kind: string) => methods.data?.paymentMethods.find((m) => m.kind === kind)
-  // A refused request pays nothing: it is left out until someone takes it off.
-  const mobile = parts.filter((p): p is MobilePart => p.kind === 'mobile' && p.status !== 'declined')
+  // A refused or cancelled request pays nothing: it is left out until someone takes it off.
+  const mobile = parts.filter((p): p is MobilePart => p.kind === 'mobile' && p.status !== 'declined' && p.status !== 'cancelled')
   const byPhone = mobile.reduce((sum, p) => sum + p.cents, 0)
   /** The points someone can spend here: one is one gourde, and what the phone pays is never paid twice. */
   const spendable = (has: number) => (method('points') ? Math.max(0, Math.min(has, Math.floor((total - byPhone) / POINT_CENTS))) : 0)
